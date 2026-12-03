@@ -17,6 +17,20 @@ const SIT: Record<string, [string, string]> = {
 	ATRASADA: ["Atrasada", "bg-amber-100 text-amber-900"],
 	BLOQUEADA: ["Bloqueada", "bg-red-100 text-red-800"],
 };
+const dataBr = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("pt-BR", { timeZone: "UTC" });
+/** Mesma regra do servidor (primeiroVencimento em src/worker/lib/cobranca.ts). */
+function primeiroVenc(testeAte: string | null, dia: number | null) {
+	const hoje = hojeMais(0);
+	let base = hoje;
+	if (testeAte && testeAte >= hoje) {
+		const x = new Date(`${testeAte}T12:00:00Z`);
+		x.setUTCDate(x.getUTCDate() + 1);
+		base = x.toISOString().slice(0, 10);
+	}
+	if (!dia) return base;
+	const [a, m, d] = base.split("-").map(Number);
+	return new Date(Date.UTC(a, m - 1 + (d > dia ? 1 : 0), dia, 12)).toISOString().slice(0, 10);
+}
 const hojeMais = (dias: number) => new Date(Date.now() - 3 * 3600e3 + dias * 86400e3).toISOString().slice(0, 10);
 interface Resposta { mes: string; planos: Plano[]; notaExtraCent: number; lojas: Loja[]; totalCent: number }
 
@@ -28,19 +42,33 @@ export default function AdminLojas() {
 	const [d, setD] = useState<Resposta | null>(null);
 	const [filtro, setFiltro] = useState("");
 	const [msg, setMsg] = useState<{ ok: boolean; texto: string } | null>(null);
+	/** Assinatura pelo administrador esperando confirmação (mexe na cobrança do cliente no Asaas). */
+	const [confirmar, setConfirmar] = useState<{ l: Loja; plano: string } | null>(null);
+	const [ocupado, setOcupado] = useState(false);
 	const carregar = () => api<Resposta>("/admin/lojas").then(setD).catch((e) => setMsg({ ok: false, texto: (e as Error).message }));
 	useEffect(() => {
 		carregar();
 	}, []);
 
-	async function mudar(l: Loja, plano: string) {
+	async function mudar(l: Loja, plano: string, assinar = false) {
 		setMsg(null);
+		setOcupado(true);
 		try {
-			await api(`/admin/lojas/${l.id}/plano`, { method: "PUT", body: { plano } });
-			setMsg({ ok: true, texto: `${l.nome_fantasia || l.razao_social} agora está no plano ${d!.planos.find((p) => p.codigo === plano)?.nome}.` });
+			await api(`/admin/lojas/${l.id}/plano`, { method: "PUT", body: { plano, assinar } });
+			const nome = d!.planos.find((p) => p.codigo === plano)?.nome;
+			setMsg({
+				ok: true,
+				texto:
+					assinar || l.cobranca === "ASSINANTE"
+						? `${l.nome_fantasia || l.razao_social}: assinatura no plano ${nome} feita no Asaas. O cliente recebe a fatura por e-mail.`
+						: `${l.nome_fantasia || l.razao_social} agora está no plano ${nome} (sem cobrança).`,
+			});
+			setConfirmar(null);
 			await carregar();
 		} catch (e) {
 			setMsg({ ok: false, texto: (e as Error).message });
+		} finally {
+			setOcupado(false);
 		}
 	}
 
@@ -100,6 +128,29 @@ export default function AdminLojas() {
 					))}
 				</div>
 
+				{confirmar && (() => {
+					const p = d.planos.find((x) => x.codigo === confirmar.plano)!;
+					const assinante = confirmar.l.cobranca === "ASSINANTE";
+					return (
+						<div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-emerald-50 p-4 ring-1 ring-emerald-300">
+							<p className="text-sm text-emerald-950">
+								{assinante ? "Mudar" : "Assinar"} <strong>{confirmar.l.nome_fantasia || confirmar.l.razao_social}</strong> no plano <strong>{p.nome}</strong> por{" "}
+								<strong>{brl(p.precoCent)}/mês</strong> no Asaas.{" "}
+								{assinante
+									? "A mensalidade em aberto passa para o novo valor."
+									: `1ª mensalidade em ${dataBr(primeiroVenc(confirmar.l.situacao.testeAte, confirmar.l.dia_vencimento))}; o cliente recebe a fatura por e-mail.`}
+							</p>
+							<div className="flex gap-2">
+								<button disabled={ocupado} onClick={() => mudar(confirmar.l, confirmar.plano, !assinante)} className="rounded-xl bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-500 disabled:opacity-50">
+									{ocupado ? "Aguarde…" : "Confirmar"}
+								</button>
+								<button onClick={() => setConfirmar(null)} className="rounded-xl px-4 py-2 font-medium text-slate-600 hover:bg-white">
+									Cancelar
+								</button>
+							</div>
+						</div>
+					);
+				})()}
 				{msg && <p className={`rounded-xl p-3 text-sm ${msg.ok ? "bg-emerald-50 text-emerald-800" : "bg-red-50 text-red-800"}`}>{msg.texto}</p>}
 
 				<div className="overflow-x-auto rounded-2xl bg-white ring-1 ring-slate-200">
@@ -168,13 +219,21 @@ export default function AdminLojas() {
 											)}
 										</td>
 										<td className="px-4 py-3">
-											<select value={l.plano} disabled={l.cobranca === "ASSINANTE"} title={l.cobranca === "ASSINANTE" ? "Assinante: o plano muda pela própria loja" : undefined} onChange={(e) => mudar(l, e.target.value)} className="rounded-lg bg-white px-2 py-1.5 ring-1 ring-slate-200">
+											<select
+												value={l.plano}
+												title={l.cobranca === "ASSINANTE" ? "Assinante: a assinatura no Asaas acompanha (pede confirmação)" : "Libera os recursos do plano, sem cobrança"}
+												onChange={(e) => (l.cobranca === "ASSINANTE" ? setConfirmar({ l, plano: e.target.value }) : mudar(l, e.target.value))} className="rounded-lg bg-white px-2 py-1.5 ring-1 ring-slate-200">
 												{d.planos.map((x) => (
 													<option key={x.codigo} value={x.codigo}>
 														{x.nome} · {brl(x.precoCent)}
 													</option>
 												))}
 											</select>
+											{l.cobranca === "TESTE" && (
+												<button onClick={() => setConfirmar({ l, plano: l.plano })} className="mt-1 block text-xs font-semibold text-emerald-700 underline hover:text-emerald-900">
+													Assinar pela loja no Asaas
+												</button>
+											)}
 										</td>
 									</tr>
 								);

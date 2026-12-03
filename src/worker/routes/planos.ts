@@ -43,6 +43,63 @@ export async function ehAdmin(c: Context<AppEnv>) {
 
 const catalogo = () => ({ planos: CODIGOS_PLANO.map((codigo) => ({ codigo, ...PLANOS[codigo] })), notaExtraCent: NOTA_EXTRA_CENT });
 
+/**
+ * Assina (ou troca) o plano da loja no Asaas. Usado pelo gerente (tela Plano) e pelo administrador (aba Lojas).
+ * 1ª vez: cria o cliente e a assinatura mensal, vencendo depois do teste (ou no dia fixo da loja).
+ * Já assinante: muda o valor da assinatura, inclusive da mensalidade em aberto.
+ * Todo SQL aqui filtra pela loja `tenantId` (o administrador age em outra loja que não a da sessão).
+ */
+export async function assinarLoja(env: Env, tenantId: string, plano: CodigoPlano, quem: { userId: string; nome: string; emailUserId?: string; admin?: boolean }) {
+	const db = env.DB;
+	const t = await db
+		.prepare("SELECT cnpj, razao_social, telefone, plano, cobranca, teste_ate, asaas_customer_id, asaas_subscription_id, dia_vencimento FROM tenants WHERE id = ?1")
+		.bind(tenantId)
+		.first<LojaCobranca>();
+	if (!t) throw new HTTPException(404, { message: "Loja não encontrada" });
+	if (t.cobranca === "ISENTA") throw new HTTPException(409, { message: quem.admin ? "Loja isenta: dê um período de teste antes de assinar." : "O plano desta loja é definido pela administração da plataforma." });
+	if (t.cobranca === "ASSINANTE" && codigoPlano(t.plano) === plano) throw new HTTPException(409, { message: "A loja já está neste plano." });
+	const ativos = await db.prepare("SELECT COUNT(*) AS n FROM users WHERE tenant_id = ?1 AND ativo = 1").bind(tenantId).first<{ n: number }>();
+	if ((ativos?.n ?? 0) > PLANOS[plano].usuarios) {
+		throw new HTTPException(409, { message: `O plano ${PLANOS[plano].nome} permite ${PLANOS[plano].usuarios} usuários e a loja tem ${ativos?.n} ativos. Desative usuários em Operadores antes de trocar.` });
+	}
+	const valor = PLANOS[plano].precoCent / 100;
+
+	let cliente = t.asaas_customer_id;
+	if (!cliente) {
+		// e-mail de cobrança: o gerente que assinou, ou (pelo administrador) o gerente mais antigo da loja
+		const g = quem.emailUserId
+			? await db.prepare("SELECT email FROM users WHERE tenant_id = ?1 AND id = ?2").bind(tenantId, quem.emailUserId).first<{ email: string | null }>()
+			: await db
+					.prepare("SELECT email FROM users WHERE tenant_id = ?1 AND papel = 'GERENTE' AND ativo = 1 AND email IS NOT NULL ORDER BY criado_em LIMIT 1")
+					.bind(tenantId)
+					.first<{ email: string | null }>();
+		const novo = await asaas<{ id: string }>(env, "POST", "/customers", {
+			name: t.razao_social, cpfCnpj: t.cnpj, email: g?.email ?? undefined, mobilePhone: t.telefone || undefined, externalReference: tenantId,
+		});
+		cliente = novo.id;
+		// grava já: se a assinatura falhar, a próxima tentativa reaproveita o cliente (o Asaas aceita duplicados)
+		await db.prepare("UPDATE tenants SET asaas_customer_id = ?2 WHERE id = ?1").bind(tenantId, cliente).run();
+	}
+
+	let assinatura = t.asaas_subscription_id;
+	if (!assinatura) {
+		const sub = await asaas<{ id: string }>(env, "POST", "/subscriptions", {
+			customer: cliente, billingType: "UNDEFINED", value: valor, nextDueDate: primeiroVencimento(t.teste_ate, hojeBrasilia(), t.dia_vencimento), cycle: "MONTHLY",
+			description: descricaoPlano(plano), externalReference: tenantId,
+		});
+		assinatura = sub.id;
+	} else {
+		await asaas(env, "PUT", `/subscriptions/${encodeURIComponent(assinatura)}`, { value: valor, description: descricaoPlano(plano), updatePendingPayments: true });
+	}
+	await db.batch([
+		db.prepare("UPDATE tenants SET plano = ?2, cobranca = 'ASSINANTE', asaas_subscription_id = ?3 WHERE id = ?1").bind(tenantId, plano, assinatura),
+		db.prepare("INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, 'PLANO_ALTERADO', ?1, ?4)").bind(
+			tenantId, crypto.randomUUID(), quem.userId, JSON.stringify({ plano, de: t.plano, por: quem.nome, admin: !!quem.admin, assinatura }),
+		),
+	]);
+	await sincronizarAssinatura(env, tenantId, assinatura).catch((e) => console.error("sincronizar após assinar", e));
+}
+
 /** Plano da loja e uso do mês (tela Configurações › Plano). */
 export const planoRoutes = new Hono<AppEnv>().get("/", requireGerente, async (c) => {
 	const tdb = c.get("tdb");
@@ -68,46 +125,8 @@ export const planoRoutes = new Hono<AppEnv>().get("/", requireGerente, async (c)
 	 */
 	.post("/assinar", requireGerente, async (c) => {
 		const { plano } = z.object({ plano: z.enum(CODIGOS_PLANO as [CodigoPlano, ...CodigoPlano[]]) }).parse(await c.req.json());
-		const tdb = c.get("tdb");
 		const { tenantId, userId, nome } = c.get("auth");
-		const t = await tdb.tenant<LojaCobranca>("cnpj, razao_social, telefone, plano, cobranca, teste_ate, asaas_customer_id, asaas_subscription_id, dia_vencimento");
-		if (!t) throw new HTTPException(404, { message: "Loja não encontrada" });
-		if (t.cobranca === "ISENTA") throw new HTTPException(409, { message: "O plano desta loja é definido pela administração da plataforma." });
-		if (t.cobranca === "ASSINANTE" && codigoPlano(t.plano) === plano) throw new HTTPException(409, { message: "A loja já está neste plano." });
-		const ativos = await tdb.first<{ n: number }>("SELECT COUNT(*) AS n FROM users WHERE tenant_id = ?1 AND ativo = 1");
-		if ((ativos?.n ?? 0) > PLANOS[plano].usuarios) {
-			throw new HTTPException(409, { message: `O plano ${PLANOS[plano].nome} permite ${PLANOS[plano].usuarios} usuários e a loja tem ${ativos?.n} ativos. Desative usuários em Operadores antes de trocar.` });
-		}
-		const valor = PLANOS[plano].precoCent / 100;
-
-		let cliente = t.asaas_customer_id;
-		if (!cliente) {
-			const g = await tdb.first<{ email: string | null }>("SELECT email FROM users WHERE tenant_id = ?1 AND id = ?2", userId);
-			const novo = await asaas<{ id: string }>(c.env, "POST", "/customers", {
-				name: t.razao_social, cpfCnpj: t.cnpj, email: g?.email ?? undefined, mobilePhone: t.telefone || undefined, externalReference: tenantId,
-			});
-			cliente = novo.id;
-			// grava já: se a assinatura falhar, a próxima tentativa reaproveita o cliente (o Asaas aceita duplicados)
-			await c.env.DB.prepare("UPDATE tenants SET asaas_customer_id = ?2 WHERE id = ?1").bind(tenantId, cliente).run();
-		}
-
-		let assinatura = t.asaas_subscription_id;
-		if (!assinatura) {
-			const sub = await asaas<{ id: string }>(c.env, "POST", "/subscriptions", {
-				customer: cliente, billingType: "UNDEFINED", value: valor, nextDueDate: primeiroVencimento(t.teste_ate, hojeBrasilia(), t.dia_vencimento), cycle: "MONTHLY",
-				description: descricaoPlano(plano), externalReference: tenantId,
-			});
-			assinatura = sub.id;
-		} else {
-			await asaas(c.env, "PUT", `/subscriptions/${encodeURIComponent(assinatura)}`, { value: valor, description: descricaoPlano(plano), updatePendingPayments: true });
-		}
-		await c.env.DB.batch([
-			c.env.DB.prepare("UPDATE tenants SET plano = ?2, cobranca = 'ASSINANTE', asaas_subscription_id = ?3 WHERE id = ?1").bind(tenantId, plano, assinatura),
-			c.env.DB.prepare("INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, 'PLANO_ALTERADO', ?1, ?4)").bind(
-				tenantId, crypto.randomUUID(), userId, JSON.stringify({ plano, de: t.plano, por: nome, assinatura }),
-			),
-		]);
-		await sincronizarAssinatura(c.env, tenantId, assinatura).catch((e) => console.error("sincronizar após assinar", e));
+		await assinarLoja(c.env, tenantId, plano, { userId, nome, emailUserId: userId });
 		return c.json({ ok: true, plano });
 	})
 
@@ -150,13 +169,23 @@ export const adminRoutes = new Hono<AppEnv>()
 		const lojas = results.map((l) => ({ ...l, plano: codigoPlano(l.plano), conta: contaDoMes(l.plano, l.nfce), situacao: situacao(l.cobranca, l.teste_ate, l.atraso) }));
 		return c.json({ mes, ...catalogo(), lojas, totalCent: lojas.reduce((a, l) => a + l.conta.totalCent, 0) });
 	})
+	/**
+	 * Plano da loja escolhido pelo administrador.
+	 * - assinante: troca o plano e a assinatura no Asaas acompanha;
+	 * - em teste com `assinar: true`: assina pela loja no Asaas (o cliente recebe a fatura);
+	 * - em teste sem `assinar`, ou isenta: só libera os recursos do plano, sem cobrança.
+	 */
 	.put("/lojas/:id/plano", async (c) => {
-		const { plano } = z.object({ plano: z.enum(CODIGOS_PLANO as [string, ...string[]]) }).parse(await c.req.json());
+		const { plano, assinar } = z
+			.object({ plano: z.enum(CODIGOS_PLANO as [CodigoPlano, ...CodigoPlano[]]), assinar: z.boolean().default(false) })
+			.parse(await c.req.json());
 		const id = c.req.param("id");
 		const t = await c.env.DB.prepare("SELECT cobranca FROM tenants WHERE id = ?1").bind(id).first<{ cobranca: string }>();
 		if (!t) throw new HTTPException(404, { message: "Loja não encontrada" });
-		// assinante paga pelo Asaas: o plano dele muda pela própria loja (para o valor da assinatura acompanhar)
-		if (t.cobranca === "ASSINANTE") throw new HTTPException(409, { message: "Loja assinante: o plano muda pela tela Plano da própria loja (a assinatura no Asaas acompanha)." });
+		if (t.cobranca === "ASSINANTE" || assinar) {
+			await assinarLoja(c.env, id, plano, { userId: c.get("auth").userId, nome: c.get("auth").nome, admin: true });
+			return c.json({ ok: true, assinou: true });
+		}
 		await c.env.DB.prepare("UPDATE tenants SET plano = ?2 WHERE id = ?1").bind(id, plano).run();
 		// registro na auditoria da PRÓPRIA loja alterada (quem mudou e para qual plano)
 		await c.env.DB.prepare("INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, 'PLANO_ALTERADO', ?1, ?4)")

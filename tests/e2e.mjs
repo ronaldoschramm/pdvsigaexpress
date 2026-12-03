@@ -580,7 +580,11 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 			await F("/users", { body: { nome: "Op2", pin: "5552" } });
 			r = await F("/tenant/plano/assinar", { body: { plano: "BASICO" } });
 			ok(r.status === 409 && /Desative usuários/.test(r.json.erro), "não desce para o Básico com 3 usuários ativos");
-			ok((await mudarPlano(F, "BASICO")).status === 409, "administrador não muda o plano de assinante por fora do Asaas");
+			r = await mudarPlano(F, "BASICO");
+			ok(r.status === 409 && /Desative usuários/.test(r.json.erro), "administrador também respeita o limite de usuários");
+			r = await mudarPlano(F, "ESSENCIAL");
+			ok(r.status === 200 && r.json.assinou && sub.value === 29 && (await F("/tenant/plano")).json.plano === "ESSENCIAL", "administrador muda o plano do assinante e a assinatura no Asaas acompanha");
+			ok((await mudarPlano(F, "PRATA")).status === 200 && sub.value === 79, "administrador volta o assinante para o Prata");
 
 			const prodF = (await F("/products", { body: { descricao: "Pão", precoCent: 100, ncm: "19059090" } })).json.id;
 			const atrasada = { id: `pay_atraso_${sfx}`, customer: cus.id, subscription: sub.id, value: 79, dueDate: dia(-10), status: "OVERDUE", invoiceUrl: "https://asaas.test/i/atraso", description: "Mensalidade" };
@@ -633,6 +637,19 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 			r = await ADM(`/admin/lojas/${fid}/vencimento`, { method: "PUT", body: { dia: 5 } });
 			ok(r.status === 200 && sub.nextDueDate === r.json.proximoVencimento && r.json.proximoVencimento.endsWith("-05") && r.json.proximoVencimento > dia(14), `assinante: Asaas passa a vencer todo dia 5, depois da mensalidade já gerada (${r.status} ${JSON.stringify(r.json)} sub=${sub.nextDueDate})`);
 			ok((await ADM(`/admin/lojas/${fid}/vencimento`, { method: "PUT", body: { dia: null } })).status === 200 && (await F("/tenant/plano")).json.cobranca.diaVencimento === null, "voltar ao vencimento automático");
+
+			// Administrador assina pela loja
+			const I = client(true);
+			const cnpjI = `66554430${sfx}`;
+			await I("/auth/signup", { body: { cnpj: cnpjI, razaoSocial: "Loja Assinada Pelo Admin Ltda", uf: "SP", nome: "Iris", email: `iris${sfx}@i.test`, senha: "senha1234", pin: "1234" } });
+			const iid = (await I("/auth/me")).json.tenant.id;
+			ok((await ADM(`/admin/lojas/${iid}/plano`, { method: "PUT", body: { plano: "ESSENCIAL" } })).status === 200 && !m.customers.some((c) => c.cpfCnpj === cnpjI), "admin muda o plano de loja em teste sem assinar: nada no Asaas");
+			r = await ADM(`/admin/lojas/${iid}/plano`, { method: "PUT", body: { plano: "ESSENCIAL", assinar: true } });
+			const cusI = m.customers.find((c) => c.cpfCnpj === cnpjI), subI = m.subs.find((x) => x.customer === cusI?.id);
+			ok(r.status === 200 && cusI?.email === `iris${sfx}@i.test` && subI?.value === 29 && subI.nextDueDate === dia(14), "admin assina pela loja: cliente com o e-mail do gerente, 1ª mensalidade depois do teste");
+			pl = (await I("/tenant/plano")).json;
+			ok(pl.plano === "ESSENCIAL" && pl.cobranca.estado === "EM_DIA" && pl.cobranca.pagamentos[0]?.link, "gerente vê a assinatura e o link de pagamento na tela dele");
+			ok((await ADM(`/admin/lojas/${gid}/plano`, { method: "PUT", body: { plano: "PRATA", assinar: true } })).status === 409, "loja isenta não é assinada sem antes dar um teste");
 		} finally {
 			srv.close();
 		}
