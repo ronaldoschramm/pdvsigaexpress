@@ -5,6 +5,7 @@ import { TenantDb } from "../lib/tenant-db";
 import { DevNotaProvider, MockProvider, type Ambiente, type CancelResultado, type FiscalProvider, type NfcePayload } from "../fiscal/provider";
 import { traduzirRejeicao } from "../fiscal/mensagens";
 import { CRT, type Regime } from "../lib/fiscal-templates";
+import { grupoIbsCbs, hojeBrasilia, type GrupoIbsCbs } from "../fiscal/ibscbs";
 
 interface TenantFiscal {
 	cnpj: string;
@@ -17,6 +18,11 @@ interface TenantFiscal {
 	endereco_json: string | null;
 	devnota_token_enc: string | null;
 	devnota_company_uuid: string | null;
+	ibs_simples_pct: number | null;
+	cbs_simples_pct: number | null;
+	cbs_pct: number | null;
+	ibs_uf_pct: number | null;
+	ibs_mun_pct: number | null;
 }
 
 /** Prazo para cancelar NFC-e após a autorização (regra nacional da NFC-e). */
@@ -142,9 +148,9 @@ export class TenantDO extends DurableObject<Env> {
 			);
 		}
 
-		const itens = await tdb.all<{ seq: number; product_id: string | null; descricao: string; qtd_milesimos: number; preco_cent: number; desconto_cent: number; unidade: string; ncm: string; cfop: string; csosn_cst: string; ean: string | null; cest: string | null; codigo: string | null; pis_cofins_cst: string | null; origem: number | null }>(
+		const itens = await tdb.all<{ seq: number; product_id: string | null; descricao: string; qtd_milesimos: number; preco_cent: number; desconto_cent: number; unidade: string; ncm: string; cfop: string; csosn_cst: string; ean: string | null; cest: string | null; codigo: string | null; pis_cofins_cst: string | null; origem: number | null; ibscbs_cst: string | null; ibscbs_cclasstrib: string | null; ibscbs_reducao_pct: number | null }>(
 			`SELECT i.seq, i.product_id, i.descricao, i.qtd_milesimos, i.preco_cent, i.desconto_cent, i.unidade, i.ncm, i.cfop, i.csosn_cst,
-			        p.ean, p.cest, p.codigo, f.pis_cofins_cst, f.origem
+			        p.ean, p.cest, p.codigo, f.pis_cofins_cst, f.origem, f.ibscbs_cst, f.ibscbs_cclasstrib, f.ibscbs_reducao_pct
 			   FROM sale_items i
 			   LEFT JOIN products p ON p.tenant_id = i.tenant_id AND p.id = i.product_id
 			   LEFT JOIN fiscal_profiles f ON f.tenant_id = i.tenant_id AND f.id = COALESCE(p.fiscal_profile_id,
@@ -155,6 +161,16 @@ export class TenantDO extends DurableObject<Env> {
 		const pags = await tdb.all<{ forma: string; valor_cent: number; troco_cent: number }>(
 			"SELECT forma, valor_cent, troco_cent FROM sale_payments WHERE tenant_id = ?1 AND sale_id = ?2 ORDER BY seq", saleId,
 		);
+
+		// IBS/CBS (reforma tributária): monta o grupo de cada item ou para aqui, antes de gastar numeração,
+		// quando a nota certamente seria rejeitada (ex.: regime normal em 2027 sem alíquota da CBS).
+		const dia = hojeBrasilia();
+		const ibsCbs: (GrupoIbsCbs | null)[] = [];
+		for (const i of itens) {
+			const g = grupoIbsCbs(tenant, i, dia);
+			if ("erro" in g) return { ok: false as const, status: "REJEITADA", mensagem: `Item ${i.seq} (${i.descricao}): ${g.erro}` };
+			ibsCbs.push(g.grupo);
+		}
 
 		let prov: FiscalProvider;
 		try {
@@ -186,6 +202,7 @@ export class TenantDO extends DurableObject<Env> {
 				seq: i.seq, codigo: i.codigo || i.product_id || String(i.seq), ean: i.ean, descricao: i.descricao, ncm: i.ncm, cest: i.cest,
 				cfop: i.cfop, csosnCst: i.csosn_cst, pisCofinsCst: i.pis_cofins_cst ?? "49", origem: i.origem ?? 0, unidade: i.unidade,
 				quantidade: i.qtd_milesimos / 1000, valorUnitario: i.preco_cent / 100, desconto: (i.desconto_cent + rateio[k]) / 100,
+				ibsCbs: ibsCbs[k],
 			})),
 			pagamentos: pags.map((p) => ({ forma: p.forma, valor: (p.valor_cent - p.troco_cent) / 100, troco: p.troco_cent / 100 })),
 		};

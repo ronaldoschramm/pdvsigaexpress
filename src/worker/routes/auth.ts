@@ -79,7 +79,7 @@ export const authRoutes = new Hono<AppEnv>()
 				.bind(userId, tenantId, d.nome, d.email, await hashSecret(d.senha), await hashSecret(d.pin)),
 			...perfis.map((p) =>
 				db
-					.prepare("INSERT INTO fiscal_profiles (id, tenant_id, nome, cfop, csosn_cst, pis_cofins_cst, padrao) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")
+					.prepare("INSERT INTO fiscal_profiles (id, tenant_id, nome, cfop, csosn_cst, pis_cofins_cst, padrao, ibscbs_cst, ibscbs_cclasstrib) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '000', '000001')")
 					.bind(uuid(), tenantId, p.nome, p.cfop, p.csosn_cst, p.pis_cofins_cst, p.padrao),
 			),
 		]);

@@ -269,3 +269,33 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 	ok(r.json.arquivos.length === nNotas && r.json.arquivos.every((a) => a.xml.includes(a.chave)), `${nNotas} XML(s) devolvidos, cada um com a sua chave`);
 	ok((await B(`/relatorios/contador?mes=2026-13`)).status === 400, "mês inválido recusado");
 }
+
+// Reforma tributária (IBS/CBS)
+{
+	let r = await B("/tenant/fiscal/ibscbs");
+	ok(r.status === 200 && r.json.loja.regime === "SIMPLES" && r.json.perfis.every((p) => p.ibscbs_cst === "000" && p.ibscbs_cclasstrib === "000001"), "perfis novos já vêm com 000/000001 (tributação integral)");
+	ok(r.json.obrigatorioDesde === "2027-01-01" && r.json.prontidao.pendencias.some((p) => /DAS/.test(p)), "Simples: obrigatório em 01/01/2027 e aponta as alíquotas do DAS");
+	ok((await B("/tenant/fiscal/ibscbs/aliquotas", { method: "PUT", body: { ibsSimplesPct: 0.5, cbsSimplesPct: 1.2, cbsPct: null, ibsUfPct: null, ibsMunPct: null } })).status === 200, "salva as alíquotas do DAS");
+	ok((await B("/tenant/fiscal/ibscbs")).json.prontidao.pendencias.length === 0, "Simples com alíquotas: pronto para 2027");
+	const perfil = r.json.perfis[0].id;
+	ok((await B(`/tenant/fiscal/ibscbs/perfis/${perfil}`, { method: "PUT", body: { cst: "200", cclasstrib: "000001" } })).status === 400, "cClassTrib de outro CST recusado");
+	ok((await M(`/tenant/fiscal/ibscbs/perfis/${perfil}`, { method: "PUT", body: { cst: "000", cclasstrib: "000001" } })).status === 404, "não altera perfil de outra loja");
+	if ((await A("/auth/me")).json.user.papel === "OPERADOR") ok((await A("/tenant/fiscal/ibscbs")).status === 403, "operador não vê a configuração fiscal");
+	r = await B("/tenant/fiscal/ibscbs/classificacoes");
+	ok(r.status === 200 && r.json.tabela.some((t) => t.cst === "000" && t.classificacoes.some((c) => c.cClassTrib === "000001")), "tabela de CST/cClassTrib disponível");
+
+	// Regime normal: o grupo IBSCBS sai em cada item (o emissor simulado rejeita com 1115 sem ele)
+	const N = client();
+	r = await N("/auth/signup", { body: { cnpj: `77888999${sfx}`, razaoSocial: "Mercado Normal Ltda", uf: "SP", regime: "NORMAL", nome: "Nina", email: `nina${sfx}@n.test`, senha: "senha1234", pin: "1234" } });
+	ok(r.status === 201, "loja do regime normal criada");
+	const prod = (await N("/products", { body: { descricao: "Arroz 5kg", codigo: "10", precoCent: 2990, unidade: "UN", ncm: "10063021" } })).json.id;
+	await N("/caixa/abrir", { body: { fundoCent: 0 } });
+	const vid = crypto.randomUUID();
+	await N("/sales/sync", { body: { sales: [{ id: vid, tipo: "FISCAL", criadoEm: new Date().toISOString(), itens: [{ productId: prod, qtdMilesimos: 1000, precoCent: 2990 }], pagamentos: [{ forma: "PIX", valorCent: 2990, trocoCent: 0 }] }] } });
+	r = await N(`/sales/${vid}/nfce`, { method: "POST" });
+	ok(r.json.status === "AUTORIZADA", `regime normal: NFC-e autorizada com o grupo IBS/CBS (${r.json.status} ${r.json.mensagem ?? ""})`);
+	const pn = (await N("/tenant/fiscal/ibscbs")).json;
+	ok(pn.prontidao.pendencias.some((p) => /CBS/.test(p)), "regime normal: avisa que a CBS de 2027 precisa ser informada");
+	await N(`/tenant/fiscal/ibscbs/perfis/${pn.perfis[0].id}`, { method: "PUT", body: { cst: "200", cclasstrib: "200028", reducaoPct: 60 } });
+	ok((await N("/tenant/fiscal/ibscbs")).json.perfis[0].ibscbs_reducao_pct === 60, "perfil com redução de 60% salvo");
+}

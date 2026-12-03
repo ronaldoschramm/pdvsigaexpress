@@ -66,7 +66,7 @@ No pagamento: D dinheiro · P Pix · B débito · C crédito · Enter confirma.
 - [x] Relatórios (faturamento por dia/hora, forma de pagamento, operador, produtos; planilha CSV) e pacote do contador (.zip com XMLs das NFC-e do mês, resumo e LEIA-ME)
 - [x] App instalável (PWA) e offline: app guardado pelo service worker; produtos, sessão e fila de vendas no IndexedDB; envio automático quando a conexão volta
 - [ ] Emitir a 1ª NFC-e real no sandbox e em homologação da DevNota
-- [ ] Grupo IBS/CBS: obrigatório no Simples a partir de 01/01/2027 (configurar o padrão no cadastro da empresa na DevNota)
+- [x] Grupo IBS/CBS (reforma tributária): CST/cClassTrib por perfil fiscal (padrão 000/000001), alíquotas do DAS (Simples) ou da CBS/IBS (regime normal) em Configurações › Reforma tributária; enviado em `itens[].impostos.ibsCbs`. Obrigatório no regime normal desde 03/08/2026 e no Simples a partir de 01/01/2027; MEI não informa. **Revisar com o contador da loja.**
 - [ ] Tela de troca de operador por PIN — a API `POST /api/auth/pin` já existe
 - [ ] Fila offline em IndexedDB (hoje em localStorage) + Service Worker (PWA)
 - [ ] DANFE NFC-e com QR Code renderizado e Pix QR (BR Code)

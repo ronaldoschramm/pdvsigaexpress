@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../lib/api";
 import CadastroFiscal from "./CadastroFiscal";
+import ReformaTributaria from "./ReformaTributaria";
 import { normalizarChavePix } from "../lib/pix";
 
 interface Tenant {
@@ -143,6 +144,7 @@ export default function Configuracoes({ onSalvo }: { onSalvo: () => void }) {
 						onSalvo();
 					}}
 				/>
+				<ReformaTributaria />
 			</div>
 		</div>
 	);

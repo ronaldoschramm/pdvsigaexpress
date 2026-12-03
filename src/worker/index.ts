@@ -8,6 +8,7 @@ import { salesRoutes } from "./routes/sales";
 import { fiscalRoutes } from "./routes/fiscal";
 import { caixaRoutes } from "./routes/caixa";
 import { relatoriosRoutes } from "./routes/relatorios";
+import { ibscbsRoutes } from "./routes/ibscbs";
 import { credenciaisDevNota, devnotaAdmin } from "./fiscal/devnota-admin";
 import type { AppEnv } from "./types";
 
@@ -29,6 +30,7 @@ app.route("/auth", authRoutes);
 
 // Tudo abaixo exige sessão e roda preso ao tenant da sessão.
 app.use("/*", requireAuth);
+app.route("/tenant/fiscal/ibscbs", ibscbsRoutes);
 app.route("/tenant/fiscal", fiscalRoutes);
 app.route("/tenant", tenantRoutes);
 app.route("/products", productRoutes);

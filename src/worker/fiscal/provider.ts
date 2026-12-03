@@ -20,6 +20,8 @@ export interface NfceItem {
 	quantidade: number; // decimal (ex.: 0.350)
 	valorUnitario: number; // reais
 	desconto: number; // reais (já inclui o rateio do desconto no total)
+	/** Grupo IBS/CBS da reforma tributária (formato DevNota); null = não informar. */
+	ibsCbs?: Record<string, unknown> | null;
 }
 
 export interface NfcePayload {
@@ -87,6 +89,8 @@ export type CancelResultado =
 export class MockProvider implements FiscalProvider {
 	readonly nome = "simulado";
 	async emitir(p: NfcePayload): Promise<EmissaoResultado> {
+		const semIbsCbs = p.emitente.crt === 3 && p.itens.find((i) => !i.ibsCbs);
+		if (semIbsCbs) return { status: "REJEITADA", codigo: "1115", motivo: `Grupo IBSCBS não informado [nItem:${semIbsCbs.seq}]` };
 		const ruim = p.itens.find((i) => i.ncm === "00000000");
 		if (ruim) return { status: "REJEITADA", codigo: "778", motivo: `Informado NCM inexistente [nItem:${ruim.seq}]` };
 		const chave = `35${new Date().toISOString().slice(2, 7).replace("-", "")}${p.emitente.cnpj}65${String(p.serie).padStart(3, "0")}${String(p.numero).padStart(9, "0")}1${String(p.numero).padStart(8, "0")}`.padEnd(44, "0").slice(0, 44);
@@ -211,6 +215,7 @@ export class DevNotaProvider implements FiscalProvider {
 					// Simples/MEI: PIS/COFINS sem destaque (valor 0). Regime normal com alíquota fica para quando houver loja piloto nesse regime.
 					pis: { situacaoTributaria: i.pisCofinsCst, ...(simples ? { valor: 0 } : { baseCalculo: 0, aliquota: 0 }) },
 					cofins: { situacaoTributaria: i.pisCofinsCst, ...(simples ? { valor: 0 } : { baseCalculo: 0, aliquota: 0 }) },
+					...(i.ibsCbs ? { ibsCbs: i.ibsCbs } : {}),
 				},
 			})),
 		};

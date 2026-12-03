@@ -1,0 +1,24 @@
+import { grupoIbsCbs, prontidaoIbsCbs, validarClassificacao, hojeBrasilia } from "../src/worker/fiscal/ibscbs.ts";
+let falhas = 0;
+const ok = (c: boolean, m: string) => { console.log(c ? "ok -" : "FALHOU:", m); if (!c) falhas++; };
+const perfil = { ibscbs_cst: "000", ibscbs_cclasstrib: "000001", ibscbs_reducao_pct: null };
+const loja = (regime: string, x = {}) => ({ regime, ibs_simples_pct: null, cbs_simples_pct: null, cbs_pct: null, ibs_uf_pct: null, ibs_mun_pct: null, ...x });
+const g = (r: unknown) => (r as { grupo: Record<string, unknown> | null }).grupo;
+
+ok(g(grupoIbsCbs(loja("MEI"), perfil, "2027-05-01")) === null, "MEI nunca envia o grupo");
+ok(g(grupoIbsCbs(loja("SIMPLES"), perfil, "2026-12-03")) === null, "Simples em 2026 sem alíquotas: não envia (opcional)");
+let r = g(grupoIbsCbs(loja("SIMPLES", { ibs_simples_pct: 0.5, cbs_simples_pct: 1.2 }), perfil, "2026-12-03"));
+ok(JSON.stringify(r) === JSON.stringify({ situacaoTributaria: "000", classificacaoTributaria: "000001", simplesNacional: { aliquotaIBS: 0.5, aliquotaCBS: 1.2 } }), "Simples com alíquotas do DAS: grupo gTribSN");
+r = g(grupoIbsCbs(loja("SIMPLES"), perfil, "2027-01-01"));
+ok(r?.situacaoTributaria === "000" && !("simplesNacional" in r), "Simples em 2027 sem alíquotas: envia CST/cClassTrib (vale o padrão do cadastro na DevNota)");
+r = g(grupoIbsCbs(loja("NORMAL"), perfil, "2026-12-03"));
+ok(JSON.stringify(r) === JSON.stringify({ situacaoTributaria: "000", classificacaoTributaria: "000001" }), "Normal em 2026: só CST/cClassTrib (alíquotas de referência do ano)");
+ok("erro" in grupoIbsCbs(loja("NORMAL"), perfil, "2027-01-01"), "Normal em 2027 sem CBS: bloqueia antes de gastar numeração");
+r = g(grupoIbsCbs(loja("NORMAL", { cbs_pct: 8.7 }), { ...perfil, ibscbs_reducao_pct: 60 }, "2027-03-10"));
+ok(r?.aliquotaCBS === 8.7 && r?.percentualReducaoCBS === 60 && r?.percentualReducaoIBSEstadual === 60, "Normal em 2027 com CBS e redução de 60%");
+ok("erro" in grupoIbsCbs(loja("NORMAL"), { ibscbs_cst: null, ibscbs_cclasstrib: null, ibscbs_reducao_pct: null }, "2026-12-03"), "perfil sem classificação: erro claro");
+ok(validarClassificacao("200", "000001") !== null && validarClassificacao("000", "000001") === null, "cClassTrib precisa começar pelo CST");
+ok(prontidaoIbsCbs(loja("SIMPLES"), [{ nome: "Revenda", ...perfil }]).pendencias.length === 1, "prontidão do Simples aponta alíquotas do DAS");
+ok(prontidaoIbsCbs(loja("NORMAL", { cbs_pct: 8.7 }), [{ nome: "Revenda", ...perfil }]).pendencias.length === 0, "Normal com CBS configurada: pronto");
+ok(hojeBrasilia(new Date("2027-01-01T02:30:00Z")) === "2026-12-31", "23h30 de 31/12 em Brasília ainda é 2026");
+process.exitCode = falhas ? 1 : 0;
