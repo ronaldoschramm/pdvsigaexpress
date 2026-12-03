@@ -6,7 +6,7 @@ interface Loja {
 	id: string; cnpj: string; razao_social: string; nome_fantasia: string | null; uf: string; plano: string;
 	ambiente: string; criado_em: string; usuarios: number; nfce: number; ultima_venda: string | null;
 	conta: { extras: number; extrasCent: number; totalCent: number };
-	cobranca: string; situacao: SituacaoCobranca;
+	cobranca: string; situacao: SituacaoCobranca; dia_vencimento: number | null;
 }
 
 const SIT: Record<string, [string, string]> = {
@@ -50,6 +50,19 @@ export default function AdminLojas() {
 		try {
 			await api(`/admin/lojas/${l.id}/cobranca`, { method: "PUT", body });
 			setMsg({ ok: true, texto: `${l.nome_fantasia || l.razao_social}: ${valor === "ISENTA" ? "isenta de cobrança" : `teste grátis até ${new Date(`${body.testeAte}T12:00:00Z`).toLocaleDateString("pt-BR", { timeZone: "UTC" })}`}.` });
+			await carregar();
+		} catch (e) {
+			setMsg({ ok: false, texto: (e as Error).message });
+		}
+	}
+
+	async function vencimento(l: Loja, valor: string) {
+		setMsg(null);
+		const dia = valor ? Number(valor) : null;
+		try {
+			const r = await api<{ proximoVencimento: string | null }>(`/admin/lojas/${l.id}/vencimento`, { method: "PUT", body: { dia } });
+			const prox = r.proximoVencimento ? ` Próxima mensalidade: ${new Date(`${r.proximoVencimento}T12:00:00Z`).toLocaleDateString("pt-BR", { timeZone: "UTC" })}.` : "";
+			setMsg({ ok: true, texto: `${l.nome_fantasia || l.razao_social}: ${dia ? `vencimento todo dia ${dia}.` : "vencimento automático (dia seguinte ao fim do teste)."}${prox}` });
 			await carregar();
 		} catch (e) {
 			setMsg({ ok: false, texto: (e as Error).message });
@@ -130,6 +143,21 @@ export default function AdminLojas() {
 												{SIT[l.situacao.estado]?.[0] ?? l.situacao.estado}
 											</span>
 											{l.situacao.testeAte && l.situacao.estado === "TESTE" && <div className="text-xs text-slate-500">até {new Date(`${l.situacao.testeAte}T12:00:00Z`).toLocaleDateString("pt-BR", { timeZone: "UTC" })}</div>}
+											{l.cobranca !== "ISENTA" && (
+												<select
+													value={l.dia_vencimento ?? ""}
+													onChange={(e) => vencimento(l, e.target.value)}
+													title="Dia do vencimento da mensalidade"
+													className="mt-1 block rounded-lg bg-white px-2 py-1 text-xs ring-1 ring-slate-200"
+												>
+													<option value="">Vence: automático</option>
+													{Array.from({ length: 28 }, (_, i) => i + 1).map((n) => (
+														<option key={n} value={n}>
+															Vence todo dia {n}
+														</option>
+													))}
+												</select>
+											)}
 											{l.cobranca !== "ASSINANTE" && (
 												<select value="" onChange={(e) => e.target.value && cobranca(l, e.target.value)} className="mt-1 block rounded-lg bg-white px-2 py-1 text-xs ring-1 ring-slate-200">
 													<option value="">Alterar…</option>

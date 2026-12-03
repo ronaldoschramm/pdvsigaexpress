@@ -1,4 +1,4 @@
-import { situacao, primeiroVencimento, somaDias, hojeBrasilia, tokenConfere } from "../src/worker/lib/cobranca.ts";
+import { situacao, primeiroVencimento, proximoDia, somaDias, hojeBrasilia, tokenConfere } from "../src/worker/lib/cobranca.ts";
 let falhas = 0;
 const ok = (c: boolean, m: string) => { console.log(c ? "ok -" : "FALHOU:", m); if (!c) falhas++; };
 
@@ -22,4 +22,6 @@ s = situacao("ASSINANTE", null, "2026-11-27", H);
 ok(s.estado === "BLOQUEADA" && s.bloqueado, "8 dias de atraso: bloqueada");
 ok(primeiroVencimento("2026-12-16", H) === "2026-12-17" && primeiroVencimento("2026-12-01", H) === H && primeiroVencimento(null, H) === H, "1º vencimento: dia seguinte ao teste, ou hoje");
 ok(tokenConfere("abc123", "abc123") && !tokenConfere("abc124", "abc123") && !tokenConfere(undefined, "abc") && !tokenConfere("x", undefined), "token do webhook");
+ok(proximoDia(10, "2026-12-03") === "2026-12-10" && proximoDia(10, "2026-12-10") === "2026-12-10" && proximoDia(10, "2026-12-17") === "2027-01-10" && proximoDia(5, "2027-12-20") === "2028-01-05", "próximo dia fixo (inclusive, vira mês e ano)");
+ok(primeiroVencimento("2026-12-16", H, 10) === "2027-01-10" && primeiroVencimento("2026-12-01", H, 20) === "2026-12-20" && primeiroVencimento(null, H, 3) === "2026-12-03" && primeiroVencimento(null, H, 2) === "2027-01-02", "1º vencimento com dia fixo: primeiro dia fixo depois do teste");
 process.exitCode = falhas ? 1 : 0;

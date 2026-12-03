@@ -51,8 +51,21 @@ export function situacao(cobranca: string | null, testeAte: string | null, atras
 	return { ...base, estado: bloqueado ? "BLOQUEADA" : "ATRASADA", bloqueado, diasTeste: emTeste, atrasoDesde, bloqueiaEm };
 }
 
-/** Primeiro vencimento da assinatura: o dia seguinte ao fim do teste, ou hoje se o teste já acabou. */
-export const primeiroVencimento = (testeAte: string | null, hoje = hojeBrasilia()) => (testeAte && testeAte >= hoje ? somaDias(testeAte, 1) : hoje);
+/** Primeira data com o dia do mês `dia` (1 a 28) a partir de `de`, inclusive. */
+export function proximoDia(dia: number, de: string) {
+	const [a, m, d] = de.split("-").map(Number);
+	const alvo = new Date(Date.UTC(a, m - 1 + (d > dia ? 1 : 0), dia, 12));
+	return alvo.toISOString().slice(0, 10);
+}
+
+/**
+ * Primeiro vencimento da assinatura: o dia seguinte ao fim do teste (ou hoje, se o teste já acabou).
+ * Com dia fixo, o primeiro dia fixo a partir daí.
+ */
+export function primeiroVencimento(testeAte: string | null, hoje = hojeBrasilia(), diaFixo: number | null = null) {
+	const base = testeAte && testeAte >= hoje ? somaDias(testeAte, 1) : hoje;
+	return diaFixo ? proximoDia(diaFixo, base) : base;
+}
 
 /** Status do Asaas que significam "pago". Um evento atrasado não pode desfazer o pagamento. */
 export const PAGO = ["RECEIVED", "CONFIRMED", "RECEIVED_IN_CASH", "DUNNING_RECEIVED"];

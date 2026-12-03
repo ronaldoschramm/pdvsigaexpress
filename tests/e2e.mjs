@@ -542,8 +542,8 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 				return env(200, x);
 			}
 			if ((x = u.pathname.match(/^\/v3\/subscriptions\/([^/]+)$/)) && req.method === "PUT") {
-				const s = m.subs.find((s) => s.id === x[1]); Object.assign(s, { value: b.value, description: b.description });
-				if (b.updatePendingPayments) m.pays.filter((p) => p.subscription === s.id && p.status === "PENDING").forEach((p) => Object.assign(p, { value: b.value, description: b.description }));
+				const s = m.subs.find((s) => s.id === x[1]); const { updatePendingPayments, ...campos } = b; Object.assign(s, campos);
+				if (updatePendingPayments) m.pays.filter((p) => p.subscription === s.id && p.status === "PENDING").forEach((p) => Object.assign(p, { value: b.value, description: b.description }));
 				return env(200, s);
 			}
 			if ((x = u.pathname.match(/^\/v3\/subscriptions\/([^/]+)\/payments$/))) return env(200, { data: m.pays.filter((p) => p.subscription === x[1]) });
@@ -616,6 +616,23 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 			ok((await ADM(`/admin/lojas/${gid}/cobranca`, { method: "PUT", body: { cobranca: "ISENTA" } })).status === 200 && (await G("/products")).status === 200, "admin isenta: libera");
 			ok((await G("/tenant/plano/assinar", { body: { plano: "PRATA" } })).status === 409, "loja isenta não assina sozinha");
 			ok((await ADM(`/admin/lojas/${me.tenant.id === gid ? (await F("/auth/me")).json.tenant.id : ""}/cobranca`, { method: "PUT", body: { cobranca: "ISENTA" } })).status === 409, "assinante não é isentado sem cancelar no Asaas");
+
+			// Dia fixo de vencimento escolhido pelo administrador
+			const proxDia = (diaN, de) => { const [a, mm, dd] = de.split("-").map(Number); return new Date(Date.UTC(a, mm - 1 + (dd > diaN ? 1 : 0), diaN, 12)).toISOString().slice(0, 10); };
+			const H = client(true);
+			const cnpjH = `66554431${sfx}`;
+			await H("/auth/signup", { body: { cnpj: cnpjH, razaoSocial: "Loja Dia Fixo Ltda", uf: "SP", nome: "Hugo", email: `hugo${sfx}@h.test`, senha: "senha1234", pin: "1234" } });
+			const hid = (await H("/auth/me")).json.tenant.id;
+			ok((await ADM(`/admin/lojas/${hid}/vencimento`, { method: "PUT", body: { dia: 31 } })).status === 400, "dia de vencimento só de 1 a 28");
+			r = await ADM(`/admin/lojas/${hid}/vencimento`, { method: "PUT", body: { dia: 10 } });
+			ok(r.status === 200 && r.json.proximoVencimento === null && (await H("/tenant/plano")).json.cobranca.diaVencimento === 10, "admin fixa o vencimento no dia 10 (loja ainda em teste)");
+			ok((await H("/tenant/plano/assinar", { body: { plano: "BASICO" } })).status === 200, "loja com dia fixo assina");
+			const subH = m.subs.find((s) => s.customer === m.customers.find((c) => c.cpfCnpj === cnpjH)?.id);
+			ok(subH?.nextDueDate === proxDia(10, dia(14)), `1ª mensalidade no primeiro dia 10 depois do teste (${subH?.nextDueDate})`);
+			const fid = (await F("/auth/me")).json.tenant.id;
+			r = await ADM(`/admin/lojas/${fid}/vencimento`, { method: "PUT", body: { dia: 5 } });
+			ok(r.status === 200 && sub.nextDueDate === r.json.proximoVencimento && r.json.proximoVencimento.endsWith("-05") && r.json.proximoVencimento > dia(14), `assinante: Asaas passa a vencer todo dia 5, depois da mensalidade já gerada (${r.status} ${JSON.stringify(r.json)} sub=${sub.nextDueDate})`);
+			ok((await ADM(`/admin/lojas/${fid}/vencimento`, { method: "PUT", body: { dia: null } })).status === 200 && (await F("/tenant/plano")).json.cobranca.diaVencimento === null, "voltar ao vencimento automático");
 		} finally {
 			srv.close();
 		}

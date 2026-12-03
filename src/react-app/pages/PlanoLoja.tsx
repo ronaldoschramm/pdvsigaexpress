@@ -6,7 +6,7 @@ interface Resposta {
 	plano: string; planos: Plano[]; notaExtraCent: number;
 	uso: { mes: string; nfce: number; usuarios: number };
 	conta: { extras: number; extrasCent: number; totalCent: number };
-	cobranca: SituacaoCobranca & { carenciaDias: number; testeDias: number; configurada: boolean; pagamentos: Pagamento[] };
+	cobranca: SituacaoCobranca & { diaVencimento: number | null; carenciaDias: number; testeDias: number; configurada: boolean; pagamentos: Pagamento[] };
 }
 interface Pagamento { id: string; descricao: string | null; valor_cent: number; vencimento: string; status: string; link: string | null; pago_em: string | null }
 
@@ -38,6 +38,11 @@ export function AvisoCobranca({ c }: { c: SituacaoCobranca }) {
 							: ["bg-slate-50 text-slate-700 ring-slate-200", "Plano definido pela administração da plataforma."];
 	return <p className={`rounded-xl px-3 py-2.5 text-sm ring-1 ${cor}`}>{texto}</p>;
 }
+/** Mesma regra do servidor (src/worker/lib/cobranca.ts): primeira data com o dia `dia` a partir de `de`. */
+const proximoDia = (dia: number, de: string) => {
+	const [a, m, d] = de.split("-").map(Number);
+	return new Date(Date.UTC(a, m - 1 + (d > dia ? 1 : 0), dia, 12)).toISOString().slice(0, 10);
+};
 const addDia = (d: string, n: number) => {
 	const x = new Date(`${d}T12:00:00Z`);
 	x.setUTCDate(x.getUTCDate() + n);
@@ -79,7 +84,8 @@ export default function PlanoLoja({ onMudou }: { onMudou?: () => void }) {
 	const cob = d.cobranca;
 	const assinante = cob.estado === "EM_DIA" || cob.estado === "ATRASADA" || cob.estado === "BLOQUEADA";
 	const podeEscolher = cob.estado !== "ISENTA" && cob.configurada;
-	const primeiroVenc = cob.testeAte && cob.diasTeste ? addDia(cob.testeAte, 1) : new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+	const baseVenc = cob.testeAte && cob.diasTeste ? addDia(cob.testeAte, 1) : new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+	const primeiroVenc = cob.diaVencimento ? proximoDia(cob.diaVencimento, baseVenc) : baseVenc;
 
 	async function acao(fn: () => Promise<unknown>, ok: string) {
 		setErro("");
@@ -193,7 +199,7 @@ export default function PlanoLoja({ onMudou }: { onMudou?: () => void }) {
 							</>
 						) : (
 							<>
-								Assinar o plano <strong>{escolhido.nome}</strong> por <strong>{brl(escolhido.precoCent)}/mês</strong>. A 1ª mensalidade vence em <strong>{dataBr(primeiroVenc)}</strong>
+								Assinar o plano <strong>{escolhido.nome}</strong> por <strong>{brl(escolhido.precoCent)}/mês</strong>. A 1ª mensalidade vence em <strong>{dataBr(primeiroVenc)}</strong> e depois todo dia {Number(primeiroVenc.slice(8))}
 								{cob.diasTeste ? " (o teste grátis continua até lá)" : ""} e você paga por Pix, boleto ou cartão. Cancela quando quiser.
 							</>
 						)}
