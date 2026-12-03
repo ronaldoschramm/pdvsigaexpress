@@ -337,9 +337,9 @@ export default function Pdv({ me }: { me: Me }) {
 	}
 
 	return (
-		<div className="flex h-full flex-col gap-2 overflow-hidden bg-slate-100 p-2 sm:gap-3 sm:p-3 lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-4 lg:p-4 xl:grid-cols-[minmax(0,1fr)_400px]">
+		<div className="flex h-full flex-col gap-2 overflow-hidden bg-slate-100 p-2 sm:gap-3 sm:p-3 lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-4 lg:p-4 lg:baixa:gap-2.5 lg:baixa:p-2.5 xl:grid-cols-[minmax(0,1fr)_400px]">
 			{/* ===== Esquerda: busca, item em destaque, lista ===== */}
-			<section className="flex min-h-0 flex-1 flex-col gap-2 sm:gap-3 lg:gap-4">
+			<section className="flex min-h-0 flex-1 flex-col gap-2 sm:gap-3 lg:gap-4 lg:baixa:gap-2.5">
 				<div className="relative">
 					<div className="flex items-center gap-2 rounded-2xl bg-white pl-4 pr-2 shadow-sm ring-1 ring-slate-200 focus-within:ring-2 focus-within:ring-emerald-500 sm:gap-3 sm:px-5">
 						<IconeScanner />
@@ -351,7 +351,7 @@ export default function Pdv({ me }: { me: Me }) {
 							onChange={(e) => setBusca(e.target.value)}
 							onKeyDown={(e) => e.key === "Enter" && lancar()}
 							placeholder={TOQUE ? "Código ou nome do produto" : "Bipe o código de barras ou digite o nome do produto"}
-							className="h-12 min-w-0 flex-1 bg-transparent text-base placeholder:text-slate-400 focus:outline-none sm:h-16 sm:text-xl"
+							className="h-12 min-w-0 flex-1 bg-transparent text-base placeholder:text-slate-400 focus:outline-none sm:h-16 sm:text-xl lg:baixa:h-12 lg:baixa:text-lg"
 						/>
 						{cameraDisponivel() && (
 							<button
@@ -387,7 +387,7 @@ export default function Pdv({ me }: { me: Me }) {
 				</div>
 
 				{/* Item em destaque (último lançado ou selecionado) */}
-				<div className="hidden items-center gap-5 rounded-2xl bg-white px-6 py-5 shadow-sm ring-1 ring-slate-200 lg:flex">
+				<div className="hidden items-center gap-5 rounded-2xl bg-white px-6 py-5 shadow-sm ring-1 ring-slate-200 lg:flex lg:baixa:py-3 lg:muitobaixa:hidden">
 					{ultimo ? (
 						<>
 							<div className="grid size-14 shrink-0 place-items-center rounded-xl bg-emerald-50 text-xl font-bold text-emerald-700">
@@ -487,14 +487,14 @@ export default function Pdv({ me }: { me: Me }) {
 			</section>
 
 			{/* ===== Direita: total, atalhos e finalização ===== */}
-			<aside className="flex shrink-0 flex-col gap-2 sm:gap-3 lg:min-h-0">
-				<div className="rounded-2xl bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950 p-3 text-white shadow-lg sm:p-4 lg:p-6">
-					<div className="hidden space-y-1.5 text-sm lg:block">
+			<aside className="flex shrink-0 flex-col gap-2 sm:gap-3 lg:min-h-0 lg:baixa:gap-2">
+				<div className="rounded-2xl bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950 p-3 text-white shadow-lg sm:p-4 lg:p-6 lg:baixa:p-4">
+					<div className="hidden space-y-1.5 text-sm lg:block lg:muitobaixa:hidden">
 						<Linha rotulo="Itens" valor={`${carrinho.length} ${carrinho.length === 1 ? "item" : "itens"} · ${Number(qtdVolumes.toFixed(3)).toLocaleString("pt-BR")} vol.`} />
 						<Linha rotulo="Subtotal" valor={brl(brutoVenda)} />
 						{descontoItens + descontoCent > 0 && <Linha rotulo="Descontos" valor={`− ${brl(descontoItens + descontoCent)}`} destaque />}
 					</div>
-					<div className="flex items-end justify-between gap-3 lg:mt-4 lg:block lg:border-t lg:border-white/10 lg:pt-4">
+					<div className="flex items-end justify-between gap-3 lg:mt-4 lg:block lg:border-t lg:border-white/10 lg:pt-4 lg:baixa:mt-2 lg:baixa:pt-2 lg:muitobaixa:mt-0 lg:muitobaixa:border-0 lg:muitobaixa:pt-0">
 						<div>
 							<div className="text-xs font-medium uppercase tracking-[0.2em] text-emerald-300/80">Total a pagar</div>
 							<div className="text-xs text-slate-400 lg:hidden">
@@ -502,17 +502,18 @@ export default function Pdv({ me }: { me: Me }) {
 								{descontoItens + descontoCent > 0 && ` · desconto ${brl(descontoItens + descontoCent)}`}
 							</div>
 						</div>
-						<div className="text-3xl font-bold tracking-tight tabular-nums sm:text-4xl lg:mt-1 lg:text-5xl">{brl(Math.max(total, 0))}</div>
+						<div className="text-3xl font-bold tracking-tight tabular-nums sm:text-4xl lg:mt-1 lg:text-5xl lg:baixa:text-4xl">{brl(Math.max(total, 0))}</div>
 					</div>
 					<button
 						onClick={() => executar("F3")}
-						className="mt-2 flex w-full items-center justify-between gap-2 rounded-xl bg-white/5 px-3 py-2 text-left text-sm ring-1 ring-white/10 hover:bg-white/10 lg:mt-4"
+						className="mt-2 flex w-full items-center justify-between gap-2 rounded-xl bg-white/5 px-3 py-2 text-left text-sm ring-1 ring-white/10 hover:bg-white/10 lg:mt-4 lg:baixa:mt-2 lg:baixa:py-1.5"
 					>
 						<span className="text-slate-300">CPF/CNPJ na nota</span>
 						<span className="font-medium tabular-nums">{cpf ? formatarDoc(cpf) : <span className="text-slate-500">não informado<span className="hidden lg:inline"> · F3</span></span>}</span>
 					</button>
 				</div>
 
+				<div className="flex min-h-0 flex-col gap-2 sm:gap-3 lg:-m-1 lg:flex-1 lg:overflow-y-auto lg:p-1 lg:baixa:gap-2">
 				{aviso && (
 					<div
 						className={`whitespace-pre-line rounded-2xl px-4 py-3 text-sm ring-1 ${
@@ -538,7 +539,7 @@ export default function Pdv({ me }: { me: Me }) {
 					</button>
 				)}
 
-				<div className="grid grid-cols-4 gap-1.5 sm:gap-2 lg:grid-cols-2">
+				<div className="grid grid-cols-4 gap-1.5 sm:gap-2 lg:grid-cols-2 lg:muitobaixa:gap-1.5">
 					{(
 						[
 							["F2", "Buscar produto", "F2"], ["F3", "CPF/CNPJ", "F3"], ["F4", "Desconto", "F4"], ["F6", "Quantidade", "F6"],
@@ -549,7 +550,7 @@ export default function Pdv({ me }: { me: Me }) {
 							key={k}
 							onClick={() => executar(tecla)}
 							disabled={!["F2", "F3", "F5", "F10"].includes(tecla) && vazio}
-							className={`flex min-h-11 items-center justify-center gap-2.5 rounded-xl bg-white px-1.5 py-2 text-center text-xs font-medium leading-tight shadow-sm ring-1 ring-slate-200 transition hover:ring-slate-300 disabled:opacity-40 sm:text-sm lg:justify-start lg:px-3 lg:py-2.5 lg:text-left`}
+							className={`flex min-h-11 items-center justify-center gap-2.5 rounded-xl bg-white px-1.5 py-2 text-center text-xs font-medium leading-tight shadow-sm ring-1 ring-slate-200 transition hover:ring-slate-300 disabled:opacity-40 sm:text-sm lg:justify-start lg:px-3 lg:py-2.5 lg:text-left lg:baixa:min-h-9 lg:baixa:py-1.5 lg:muitobaixa:min-h-8 lg:muitobaixa:gap-1.5 lg:muitobaixa:px-2 lg:muitobaixa:py-1 lg:muitobaixa:text-xs`}
 						>
 							<span className="hidden lg:inline">
 								<Tecla>{k}</Tecla>
@@ -559,11 +560,13 @@ export default function Pdv({ me }: { me: Me }) {
 					))}
 				</div>
 
-				<div className="mt-auto grid grid-cols-[2fr_3fr] gap-2 lg:block lg:space-y-2">
+				</div>
+
+				<div className="mt-auto grid shrink-0 grid-cols-[2fr_3fr] gap-2 lg:block lg:space-y-2">
 					<button
 						disabled={vazio}
 						onClick={() => setModal({ pagar: "GERENCIAL" })}
-						className="flex w-full items-center justify-center rounded-2xl bg-white px-3 py-4 font-semibold lg:justify-between lg:px-5 shadow-sm ring-1 ring-slate-200 hover:ring-slate-300 disabled:opacity-40"
+						className="flex w-full items-center justify-center rounded-2xl bg-white px-3 py-4 font-semibold lg:justify-between lg:px-5 lg:baixa:py-2.5 shadow-sm ring-1 ring-slate-200 hover:ring-slate-300 disabled:opacity-40"
 					>
 						<span>
 							<span className="lg:hidden">Gerencial</span>
@@ -577,7 +580,7 @@ export default function Pdv({ me }: { me: Me }) {
 						disabled={vazio || semNota}
 						title={semNota ? "O plano Básico não emite NFC-e" : undefined}
 						onClick={() => setModal({ pagar: "FISCAL" })}
-						className="flex w-full items-center justify-center rounded-2xl bg-emerald-600 px-3 py-4 text-base font-bold text-white sm:text-lg lg:justify-between lg:px-5 lg:py-5 shadow-lg shadow-emerald-600/25 transition hover:bg-emerald-500 disabled:opacity-40 disabled:shadow-none"
+						className="flex w-full items-center justify-center rounded-2xl bg-emerald-600 px-3 py-4 text-base font-bold text-white sm:text-lg lg:justify-between lg:px-5 lg:py-5 lg:baixa:py-3 shadow-lg shadow-emerald-600/25 transition hover:bg-emerald-500 disabled:opacity-40 disabled:shadow-none"
 					>
 						<span>
 							<span className="lg:hidden">{semNota ? "NFC-e (plano Básico)" : "NFC-e"}</span>

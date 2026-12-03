@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+/* Notebooks com tela baixa (ex.: 1366×768 com a barra do navegador): caixa em modo compacto */
+@custom-variant baixa (@media (max-height: 800px));
+@custom-variant muitobaixa (@media (max-height: 660px));
+
 html, body, #root { height: 100%; }
 body { @apply bg-slate-100 text-slate-900 antialiased; font-family: "Inter", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; font-feature-settings: "cv11", "ss01"; }
 
