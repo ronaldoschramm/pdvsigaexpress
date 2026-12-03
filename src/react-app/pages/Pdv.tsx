@@ -4,6 +4,7 @@ import { enfileirar, lerFila, sincronizar, type VendaLocal } from "../lib/fila";
 import { kvGet, kvSet } from "../lib/idb";
 import Cupom, { type CupomDados } from "../components/Cupom";
 import { mensagemVigente, useLogoLoja } from "../lib/cupomLoja";
+import { imprimirCupom } from "../lib/impressao";
 import UltimasVendas from "../components/UltimasVendas";
 import { caixaAtual } from "../lib/estado";
 import { normalizarChavePix } from "../lib/pix";
@@ -206,7 +207,7 @@ export default function Pdv({ me }: { me: Me }) {
 			setAviso({ tipo: "ok", texto: `Venda gerencial registrada · ${brl(dadosCupom.totalCent)}` });
 		}
 		setCupom(dadosCupom);
-		setTimeout(() => window.print(), 50);
+		void imprimirCupom();
 		focar();
 	}
 
@@ -583,7 +584,7 @@ export default function Pdv({ me }: { me: Me }) {
 					onImprimir={(c) => {
 						setModal(null);
 						setCupom(c);
-						setTimeout(() => window.print(), 50);
+						void imprimirCupom();
 						focar();
 					}}
 				/>
@@ -602,7 +603,7 @@ export default function Pdv({ me }: { me: Me }) {
 					onFechado={(r) => {
 						setCupom(null);
 						setImpressao(r);
-						setTimeout(() => window.print(), 50);
+						void imprimirCupom();
 					}}
 				/>
 			)}

@@ -17,7 +17,7 @@ export interface CupomDados {
 const cnpjFmt = (c: string) => c.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
 
 /**
- * Layout para impressora térmica 80 mm (CSS em index.css, @media print).
+ * Layout do cupom impresso. Papel (80 mm, 58 mm ou A4) e tamanho da página: lib/impressao.ts.
  * Versão MVP: o DANFE NFC-e oficial (com QR Code renderizado) entra na Sprint 4.
  */
 export default function Cupom({ dados: d, logo, id = "cupom" }: { dados: CupomDados; logo?: string | null; id?: string }) {

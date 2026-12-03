@@ -1,0 +1,11 @@
+import { cssImpressao } from "../src/react-app/lib/impressao.ts";
+let falhas = 0;
+const ok = (c: boolean, m: string) => { console.log(c ? "ok -" : "FALHOU:", m); if (!c) falhas++; };
+const c80 = cssImpressao("80", 143);
+ok(/@page\{size:80mm 143mm;margin:0\}/.test(c80), "80 mm: página com largura e altura em mm (válido para o Chrome)");
+ok(!/auto/.test(c80), "nunca usa 'size: … auto' (o Chrome ignora e imprime em A4)");
+ok(/#cupom\{width:72mm!important/.test(c80) && /left:4mm/.test(c80), "80 mm: área de 72 mm centralizada");
+ok(/@page\{size:58mm 90mm;margin:0\}/.test(cssImpressao("58", 90)) && /width:48mm/.test(cssImpressao("58", 90)), "58 mm: página e área de 48 mm");
+const a4 = cssImpressao("A4", 500);
+ok(/@page\{size:A4 portrait;margin:12mm\}/.test(a4) && /margin:0 auto/.test(a4) && !/500mm/.test(a4), "A4: folha inteira, cupom centralizado");
+process.exitCode = falhas ? 1 : 0;

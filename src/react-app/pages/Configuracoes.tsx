@@ -4,6 +4,7 @@ import CadastroFiscal from "./CadastroFiscal";
 import ReformaTributaria from "./ReformaTributaria";
 import PersonalizarCupom from "./PersonalizarCupom";
 import ProximaNfce from "./ProximaNfce";
+import ImpressoraConfig from "./ImpressoraConfig";
 import { normalizarChavePix } from "../lib/pix";
 
 interface Tenant {
@@ -147,6 +148,7 @@ export default function Configuracoes({ onSalvo }: { onSalvo: () => void }) {
 						onSalvo();
 					}}
 				/>
+				<ImpressoraConfig loja={t.nome_fantasia || t.razao_social} cnpj={t.cnpj} />
 				<PersonalizarCupom loja={t.nome_fantasia || t.razao_social} cnpj={t.cnpj} onSalvo={onSalvo} />
 				<ReformaTributaria />
 			</div>

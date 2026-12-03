@@ -69,4 +69,5 @@ No pagamento: D dinheiro · P Pix · B débito · C crédito · Enter confirma.
 - [x] Grupo IBS/CBS (reforma tributária): CST/cClassTrib por perfil fiscal (padrão 000/000001), alíquotas do DAS (Simples) ou da CBS/IBS (regime normal) em Configurações › Reforma tributária; enviado em `itens[].impostos.ibsCbs`. Obrigatório no regime normal desde 03/08/2026 e no Simples a partir de 01/01/2027; MEI não informa. **Revisar com o contador da loja.**
 - [x] Cupom personalizado: logotipo (convertido para preto e branco da térmica, guardado no aparelho e enviado à DevNota) e mensagem com período de validade (ex.: Boas Festas), no cupom fiscal e no gerencial; na NFC-e a mensagem vai em `informacoesComplementares`
 - [x] Próxima NFC-e: continuar a numeração do sistema anterior na mesma série (nunca abaixo da última nota emitida pelo PDV)
+- [x] Papel da impressora por computador (bobina 80 mm, 58 mm ou folha A4), cupom de teste e instruções da janela de impressão do Chrome; página do tamanho exato do cupom (o antigo `size: 80mm auto` era ignorado pelo Chrome, que imprimia em A4)
 - [ ] DANFE NFC-e com QR Code renderizado no cupom impresso
