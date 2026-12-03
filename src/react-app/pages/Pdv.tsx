@@ -3,6 +3,7 @@ import { api, brl, parseCent, type Me, type Product } from "../lib/api";
 import { enfileirar, lerFila, sincronizar, type VendaLocal } from "../lib/fila";
 import Cupom, { type CupomDados } from "../components/Cupom";
 import UltimasVendas from "../components/UltimasVendas";
+import { AbrirCaixa, ImpressaoFechamento, JanelaCaixa, type CaixaAberto, type Relatorio } from "../components/Caixa";
 
 interface ItemCarrinho {
 	product: Product;
@@ -54,11 +55,20 @@ export default function Pdv({ me }: { me: Me }) {
 	const [sel, setSel] = useState(-1);
 	const [cpf, setCpf] = useState("");
 	const [descontoCent, setDescontoCent] = useState(0);
-	const [modal, setModal] = useState<null | "cpf" | "desconto" | "qtd" | "vendas" | { pagar: "GERENCIAL" | "FISCAL" }>(null);
+	const [modal, setModal] = useState<null | "cpf" | "desconto" | "qtd" | "vendas" | "caixa" | { pagar: "GERENCIAL" | "FISCAL" }>(null);
 	const [aviso, setAviso] = useState<{ tipo: "ok" | "erro" | "info"; texto: string } | null>(null);
 	const [pendentes, setPendentes] = useState(() => lerFila(tenantId).length);
 	const [cupom, setCupom] = useState<CupomDados | null>(null);
 	const [danfe, setDanfe] = useState<string | null>(null);
+	// undefined = carregando · null = fechado · "offline" = sem conexão (não bloqueia a venda)
+	const [caixa, setCaixa] = useState<CaixaAberto | null | undefined | "offline">(undefined);
+	const [impressao, setImpressao] = useState<Relatorio | null>(null);
+	const carregarCaixa = useCallback(() => {
+		api<{ caixa: CaixaAberto | null }>("/caixa")
+			.then((r) => setCaixa(r.caixa))
+			.catch(() => setCaixa((c) => (c && c !== "offline" ? c : "offline")));
+	}, []);
+	useEffect(carregarCaixa, [carregarCaixa]);
 	const buscaRef = useRef<HTMLInputElement>(null);
 
 	const total = useMemo(() => carrinho.reduce((a, i) => a + subtotalItem(i), 0) - descontoCent, [carrinho, descontoCent]);
@@ -134,9 +144,11 @@ export default function Pdv({ me }: { me: Me }) {
 		limpar();
 		setModal(null);
 		setDanfe(null);
+		setImpressao(null);
 
 		const s = await sincronizar(tenantId);
 		setPendentes(s.pendentes);
+		carregarCaixa();
 		if (s.erros.length) setAviso({ tipo: "erro", texto: s.erros.join("\n") });
 
 		if (tipo === "FISCAL") {
@@ -191,6 +203,11 @@ export default function Pdv({ me }: { me: Me }) {
 				F8: () => !vazio && setModal({ pagar: "GERENCIAL" }),
 				F9: () => !vazio && setModal({ pagar: "FISCAL" }),
 				F10: () => setModal("vendas"),
+				F5: () => {
+					if (typeof caixa !== "object" || !caixa) return;
+					carregarCaixa(); // dados frescos: vendas de outros aparelhos e sangrias recentes
+					setModal("caixa");
+				},
 				Delete: () => {
 					if (vazio) return;
 					const idx = sel >= 0 ? sel : carrinho.length - 1;
@@ -215,7 +232,8 @@ export default function Pdv({ me }: { me: Me }) {
 	// Atalhos de teclado
 	useEffect(() => {
 		function onKey(e: KeyboardEvent) {
-			if (modal === "vendas") return; // a janela de últimas vendas trata o próprio teclado
+			if (e.key === "F5") e.preventDefault(); // F5 é o caixa, nunca recarrega a página no meio da venda
+			if (modal === "vendas" || modal === "caixa") return; // essas janelas tratam o próprio teclado
 			if (modal) {
 				if (e.key === "Escape") {
 					setModal(null);
@@ -223,7 +241,7 @@ export default function Pdv({ me }: { me: Me }) {
 				}
 				return;
 			}
-			if (["F2", "F3", "F4", "F6", "F8", "F9", "F10", "Delete", "ArrowUp", "ArrowDown", "Escape"].includes(e.key)) {
+			if (["F2", "F3", "F4", "F5", "F6", "F8", "F9", "F10", "Delete", "ArrowUp", "ArrowDown", "Escape"].includes(e.key)) {
 				e.preventDefault();
 				executar(e.key);
 			}
@@ -246,6 +264,15 @@ export default function Pdv({ me }: { me: Me }) {
 	const descontoItens = carrinho.reduce((a, i) => a + i.descontoCent, 0);
 	const qtdVolumes = carrinho.reduce((a, i) => a + (["UN", "CX", "PC"].includes(i.product.unidade) ? i.qtdMilesimos / 1000 : 1), 0);
 	const vazio = carrinho.length === 0;
+
+	if (caixa === null || caixa === undefined) {
+		return (
+			<>
+				{caixa === null ? <AbrirCaixa me={me} onAberto={carregarCaixa} /> : <div className="grid h-full place-items-center text-slate-400">Carregando caixa…</div>}
+				{impressao && <ImpressaoFechamento r={impressao} loja={me.tenant.nome_fantasia || me.tenant.razao_social} />}
+			</>
+		);
+	}
 
 	return (
 		<div className="grid h-full grid-cols-[minmax(0,1fr)_400px] gap-4 bg-slate-100 p-4">
@@ -418,14 +445,14 @@ export default function Pdv({ me }: { me: Me }) {
 					{(
 						[
 							["F2", "Buscar produto", "F2"], ["F3", "CPF/CNPJ", "F3"], ["F4", "Desconto", "F4"], ["F6", "Quantidade", "F6"],
-							["Del", "Remover item", "Delete"], ["Esc", "Cancelar venda", "Escape"], ["F10", "Últimas vendas", "F10"],
+							["Del", "Remover item", "Delete"], ["Esc", "Cancelar venda", "Escape"], ["F5", "Caixa", "F5"], ["F10", "Últimas vendas", "F10"],
 						] as const
 					).map(([k, t, tecla]) => (
 						<button
 							key={k}
 							onClick={() => executar(tecla)}
-							disabled={!["F2", "F3", "F10"].includes(tecla) && vazio}
-							className={`${tecla === "F10" ? "col-span-2 " : ""}flex items-center gap-2.5 rounded-xl bg-white px-3 py-2.5 text-left text-sm font-medium shadow-sm ring-1 ring-slate-200 transition hover:ring-slate-300 disabled:opacity-40`}
+							disabled={!["F2", "F3", "F5", "F10"].includes(tecla) && vazio}
+							className={`flex items-center gap-2.5 rounded-xl bg-white px-3 py-2.5 text-left text-sm font-medium shadow-sm ring-1 ring-slate-200 transition hover:ring-slate-300 disabled:opacity-40`}
 						>
 							<Tecla>{k}</Tecla>
 							{t}
@@ -455,7 +482,11 @@ export default function Pdv({ me }: { me: Me }) {
 							<span className={`size-2 rounded-full ${navigator.onLine ? "bg-emerald-500" : "bg-red-500"}`} />
 							{navigator.onLine ? "Online" : "Offline"}
 						</span>
-						<span>{pendentes > 0 ? `${pendentes} venda(s) aguardando envio` : "Tudo sincronizado"}</span>
+						<span>
+							{caixa === "offline" ? "Caixa: sem conexão" : `Caixa aberto às ${new Date(caixa.abertoEm).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`}
+							{" · "}
+							{pendentes > 0 ? `${pendentes} venda(s) aguardando envio` : "tudo sincronizado"}
+						</span>
 					</div>
 				</div>
 			</aside>
@@ -508,7 +539,26 @@ export default function Pdv({ me }: { me: Me }) {
 				/>
 			)}
 
+			{modal === "caixa" && typeof caixa === "object" && (
+				<JanelaCaixa
+					me={me}
+					caixa={caixa}
+					onAtualizar={carregarCaixa}
+					onFechar={() => {
+						setModal(null);
+						carregarCaixa();
+						focar();
+					}}
+					onFechado={(r) => {
+						setCupom(null);
+						setImpressao(r);
+						setTimeout(() => window.print(), 50);
+					}}
+				/>
+			)}
+
 			{cupom && <Cupom dados={cupom} />}
+			{!cupom && impressao && <ImpressaoFechamento r={impressao} loja={me.tenant.nome_fantasia || me.tenant.razao_social} />}
 		</div>
 	);
 }

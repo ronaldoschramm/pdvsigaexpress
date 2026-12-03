@@ -91,8 +91,9 @@ export const salesRoutes = new Hono<AppEnv>()
 			const status = s.tipo === "GERENCIAL" ? "GERENCIAL_CONCLUIDA" : "FISCAL_PENDENTE";
 			stmts.push(
 				tdb.prepare(
-					`INSERT OR IGNORE INTO sales (tenant_id, id, user_id, tipo, status, total_cent, desconto_cent, customer_doc, pediu_nota, criado_em)
-					 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`,
+					`INSERT OR IGNORE INTO sales (tenant_id, id, user_id, tipo, status, total_cent, desconto_cent, customer_doc, pediu_nota, criado_em, session_id)
+					 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
+					         (SELECT id FROM cash_sessions WHERE tenant_id = ?1 AND user_id = ?3 AND fechado_em IS NULL))`,
 					s.id, userId, s.tipo, status, total, s.descontoCent, s.customerDoc ?? null, s.pediuNota ? 1 : 0, s.criadoEm,
 				),
 				...s.itens.map((i, n) => {

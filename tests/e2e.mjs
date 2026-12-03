@@ -172,3 +172,33 @@ r = await B(`/sales/${g2}/cancelar`, { body: {} });
 ok(r.status === 200 && r.json.status === "CANCELADA", "venda gerencial cancelada");
 r = await B("/sales");
 ok(r.json.sales.filter((x) => x.id === g1 || x.id === g2).every((x) => x.status === "CANCELADA") && r.json.sales.find((x) => x.id === g1).fiscal_status === "CANCELADA", "lista mostra as duas como canceladas");
+
+// Caixa: abertura, sangria, suprimento, fechamento cego (loja B, gerente)
+r = await B("/caixa");
+ok(r.json.caixa === null, "caixa começa fechado");
+ok((await B("/caixa/movimento", { body: { tipo: "SANGRIA", valorCent: 100 } })).status === 409, "sangria sem caixa aberto é recusada");
+ok((await B("/caixa/abrir", { body: { fundoCent: 10000 } })).status === 201, "caixa aberto com fundo de R$ 100,00");
+ok((await B("/caixa/abrir", { body: { fundoCent: 0 } })).status === 409, "não abre dois caixas para o mesmo operador");
+const c1 = crypto.randomUUID(), c2 = crypto.randomUUID(), c3 = crypto.randomUUID();
+const vB = (id, pag) => ({ id, tipo: "GERENCIAL", criadoEm: new Date().toISOString(), itens: [{ productId: pB, qtdMilesimos: 1000, precoCent: 1590 }], pagamentos: [pag] });
+await B("/sales/sync", { body: { sales: [vB(c1, { forma: "DINHEIRO", valorCent: 2000, trocoCent: 410 }), vB(c2, { forma: "PIX", valorCent: 1590 }), vB(c3, { forma: "DEBITO", valorCent: 1590 })] } });
+await B(`/sales/${c3}/cancelar`, { body: {} });
+r = await B("/caixa");
+ok(r.json.caixa.qtdVendas === 2 && r.json.caixa.esperado.DINHEIRO === 11590 && r.json.caixa.esperado.PIX === 1590 && r.json.caixa.esperado.DEBITO === 0,
+	`esperado = fundo + vendas líquidas de troco, sem a cancelada (${JSON.stringify(r.json.caixa.esperado)})`);
+r = await B("/caixa/movimento", { body: { tipo: "SANGRIA", valorCent: 20000 } });
+ok(r.status === 422, "sangria maior que o dinheiro da gaveta é recusada");
+ok((await B("/caixa/movimento", { body: { tipo: "SANGRIA", valorCent: 5000, motivo: "cofre" } })).status === 201, "sangria de R$ 50,00");
+ok((await B("/caixa/movimento", { body: { tipo: "SUPRIMENTO", valorCent: 1000 } })).status === 201, "suprimento de R$ 10,00");
+r = await B("/caixa");
+ok(r.json.caixa.esperado.DINHEIRO === 7590 && r.json.caixa.movimentos.length === 2, "esperado em dinheiro considera sangria e suprimento");
+// operador (loja A) não vê o esperado: fechamento cego
+ok((await A("/caixa/abrir", { body: { fundoCent: 5000 } })).status === 201, "operador abre o próprio caixa");
+r = await A("/caixa");
+ok(r.json.caixa && !("esperado" in r.json.caixa) && !("totalVendas" in r.json.caixa), "operador não vê o valor esperado (fechamento cego)");
+ok((await M("/caixa")).json.caixa === null, "caixa de outra loja não aparece");
+r = await B("/caixa/fechar", { body: { contado: { DINHEIRO: 7590, PIX: 1490, DEBITO: 0, CREDITO: 0 }, observacao: "faltou um Pix" } });
+ok(r.status === 200 && r.json.relatorio.diferenca.DINHEIRO === 0 && r.json.relatorio.diferenca.PIX === -100, `fechamento calcula diferenças (${JSON.stringify(r.json.relatorio?.diferenca)})`);
+ok(r.json.relatorio.vendas.qtd === 2 && r.json.relatorio.vendas.canceladas === 1, "relatório conta vendas e canceladas");
+ok((await B("/caixa")).json.caixa === null && (await B("/caixa/fechar", { body: { contado: { DINHEIRO: 0, PIX: 0, DEBITO: 0, CREDITO: 0 } } })).status === 409, "caixa fechado; não fecha duas vezes");
+ok((await A("/caixa/fechar", { body: { contado: { DINHEIRO: 5000, PIX: 0, DEBITO: 0, CREDITO: 0 } } })).json.relatorio?.diferenca.DINHEIRO === 0, "operador fecha o próprio caixa");
