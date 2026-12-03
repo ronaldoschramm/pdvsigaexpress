@@ -4,6 +4,7 @@ import Login from "./pages/Login";
 import Pdv from "./pages/Pdv";
 import Produtos from "./pages/Produtos";
 import Configuracoes from "./pages/Configuracoes";
+import { diasParaVencer } from "./pages/CadastroFiscal";
 
 type Tela = "pdv" | "produtos" | "config";
 
@@ -57,6 +58,13 @@ export default function App() {
 					Sair
 				</button>
 			</header>
+			{me.user.papel === "GERENTE" && (diasParaVencer(me.tenant.certificado_validade) ?? 999) <= 30 && (
+				<button onClick={() => setTela("config")} className="bg-amber-300 px-4 py-1.5 text-left text-sm font-medium text-amber-950 hover:bg-amber-200">
+					{(diasParaVencer(me.tenant.certificado_validade) ?? 0) < 0
+						? "⚠ O certificado digital da loja VENCEU — as NFC-e serão rejeitadas. Clique para enviar o novo."
+						: `⚠ O certificado digital da loja vence em ${diasParaVencer(me.tenant.certificado_validade)} dia(s). Clique para enviar o novo.`}
+				</button>
+			)}
 			<main className="min-h-0 flex-1">
 				{tela === "pdv" ? <Pdv me={me} /> : tela === "produtos" ? <Produtos /> : <Configuracoes onSalvo={carregar} />}
 			</main>

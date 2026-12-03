@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../lib/api";
+import CadastroFiscal from "./CadastroFiscal";
 
 interface Tenant {
 	cnpj: string; razao_social: string; nome_fantasia: string | null; ie: string | null; uf: string; regime: string;
@@ -40,7 +41,6 @@ export default function Configuracoes({ onSalvo }: { onSalvo: () => void }) {
 				method: "PUT",
 				body: {
 					nomeFantasia: f.nomeFantasia,
-					ie: f.ie.replace(/\D/g, ""),
 					ambiente: f.ambiente,
 					serieNfce: Number(f.serieNfce),
 					chavePix: f.chavePix,
@@ -83,16 +83,10 @@ export default function Configuracoes({ onSalvo }: { onSalvo: () => void }) {
 						Nome fantasia (aparece no cupom)
 						<input name="nomeFantasia" defaultValue={t.nome_fantasia ?? ""} className={input} />
 					</label>
-					<div className="grid grid-cols-2 gap-2">
-						<label className="block text-sm">
-							Inscrição Estadual
-							<input name="ie" defaultValue={t.ie ?? ""} className={input} />
-						</label>
-						<label className="block text-sm">
-							Chave Pix da loja
-							<input name="chavePix" defaultValue={t.chave_pix ?? ""} placeholder="CNPJ, e-mail, telefone ou aleatória" className={input} />
-						</label>
-					</div>
+					<label className="block text-sm">
+						Chave Pix da loja
+						<input name="chavePix" defaultValue={t.chave_pix ?? ""} placeholder="CNPJ, e-mail, telefone ou aleatória" className={input} />
+					</label>
 				</section>
 
 				<section className="space-y-3 rounded-xl bg-white p-5 shadow">
@@ -117,8 +111,7 @@ export default function Configuracoes({ onSalvo }: { onSalvo: () => void }) {
 				<section className="space-y-2 rounded-xl bg-white p-5 shadow">
 					<h2 className="text-lg font-semibold">Integração DevNota</h2>
 					<p className="text-xs text-slate-500">
-						Cadastre a empresa em app.devnota.com.br (CNPJ, IE, certificado A1 e CSC da NFC-e) e copie o UUID dela aqui.
-						No modo Treino o UUID é opcional.
+						O UUID é preenchido sozinho quando você salva o Cadastro fiscal abaixo. Só altere se a empresa já existir em outra conta DevNota.
 					</p>
 					<label className="block text-sm">
 						UUID da empresa na DevNota
@@ -140,6 +133,14 @@ export default function Configuracoes({ onSalvo }: { onSalvo: () => void }) {
 				{msg && <p className={`rounded p-2 text-sm ${msg.ok ? "bg-emerald-50 text-emerald-800" : "bg-red-50 text-red-800"}`}>{msg.texto}</p>}
 				<button className="w-full rounded-xl bg-slate-900 py-3 font-semibold text-white">Salvar configurações</button>
 			</form>
+			<div className="mx-auto mt-4 max-w-2xl space-y-4">
+				<CadastroFiscal
+					onSalvo={() => {
+						carregar();
+						onSalvo();
+					}}
+				/>
+			</div>
 		</div>
 	);
 }

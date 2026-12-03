@@ -143,3 +143,7 @@ await M("/sales/sync", { body: { sales: [{ id: sp, tipo: "FISCAL", criadoEm: new
 r = await M(`/sales/${sp}/nfce`, { method: "POST" });
 ok(r.json.ok === false && /não configurado/.test(r.json.mensagem), `produção sem token NÃO gera nota simulada: "${r.json.mensagem}"`);
 ok((await A("/tenant", { method: "PUT", body: { ambiente: "SANDBOX" } })).status === 403, "operador não altera configurações");
+ok((await A("/tenant/fiscal")).status === 403, "operador não vê o cadastro fiscal");
+ok((await A("/tenant/fiscal/certificado", { body: { arquivoBase64: "A".repeat(200), senha: "x" } })).status === 403, "operador não envia certificado");
+r = await M("/tenant/fiscal", { method: "PUT", body: { razaoSocial: "Loja M", ie: "123456789", cep: "88010000", logradouro: "Rua A", numero: "1", bairro: "Centro", municipio: "Florianópolis", codigoIbge: "4205407" } });
+ok(r.status === 200 && r.json.enviadoDevnota === false, "sem DevNota na plataforma: cadastro fiscal fica salvo no PDV");

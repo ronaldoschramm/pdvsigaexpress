@@ -5,6 +5,8 @@ import { requireAuth } from "./middleware/auth";
 import { authRoutes } from "./routes/auth";
 import { fiscalProfileRoutes, productRoutes, tenantRoutes, userRoutes } from "./routes/cadastros";
 import { salesRoutes } from "./routes/sales";
+import { fiscalRoutes } from "./routes/fiscal";
+import { credenciaisDevNota, devnotaAdmin } from "./fiscal/devnota-admin";
 import type { AppEnv } from "./types";
 
 export { TenantDO } from "./durable/tenant-do";
@@ -25,6 +27,7 @@ app.route("/auth", authRoutes);
 
 // Tudo abaixo exige sessão e roda preso ao tenant da sessão.
 app.use("/*", requireAuth);
+app.route("/tenant/fiscal", fiscalRoutes);
 app.route("/tenant", tenantRoutes);
 app.route("/products", productRoutes);
 app.route("/fiscal-profiles", fiscalProfileRoutes);
@@ -46,5 +49,27 @@ export default {
 			const stub = env.TENANT.get(env.TENANT.idFromName(s.tenant_id));
 			ctx.waitUntil(stub.emitir(s.tenant_id, s.id).catch((e) => console.error("cron emitir", s.id, e)));
 		}
+
+		// 1x por dia (06:00 em Brasília): atualiza a validade dos certificados A1 das lojas que usam o token da plataforma.
+		const agora = new Date(_ctrl.scheduledTime);
+		if (agora.getUTCHours() === 9 && agora.getUTCMinutes() < 5) ctx.waitUntil(atualizarCertificados(env));
 	},
 } satisfies ExportedHandler<Env>;
+
+async function atualizarCertificados(env: Env) {
+	const cred = await credenciaisDevNota(env, null);
+	if (!cred) return;
+	try {
+		const empresas = await devnotaAdmin.listar(cred);
+		const stmts = empresas
+			.filter((e) => e.status_certificado?.validade)
+			.map((e) =>
+				env.DB.prepare("UPDATE tenants SET certificado_validade = ?2 WHERE devnota_company_uuid = ?1 AND devnota_token_enc IS NULL").bind(
+					e.uuid, e.status_certificado!.validade!.slice(0, 10),
+				),
+			);
+		if (stmts.length) await env.DB.batch(stmts);
+	} catch (e) {
+		console.error("cron certificados", e);
+	}
+}

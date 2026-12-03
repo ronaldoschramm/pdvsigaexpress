@@ -4,6 +4,11 @@ import fs from "node:fs";
 const LOG = process.argv[2] ?? "devnota-calls.log";
 let proto = 100;
 const protos = new Map();
+const empresas = new Map();
+const comProntidao = (e) => {
+	const falta = [...(e.status_certificado?.validade ? [] : ["certificado"]), ...(e.ie ? [] : ["ie"]), ...(e.csc_id ? [] : ["csc"])];
+	return { ...e, prontidao: { nfce: { sandbox: true, homologacao: falta.length ? falta : true, producao: falta.length ? falta : true } } };
+};
 http
 	.createServer(async (req, res) => {
 		let body = "";
@@ -27,7 +32,29 @@ http
 		}
 		const n = /^\/v2\/nfc\/(nota-\d+)$/.exec(req.url);
 		if (n) return send(200, { id: n[1], chave: "4".repeat(44), status: "emitida", link: `https://app.devnota.com.br/nota/pdf/${n[1]}` });
-		if (req.url === "/v2/empresas") return send(200, []);
+		if (req.method === "GET" && req.url === "/v2/empresas") return send(200, [...empresas.values()].map(comProntidao));
+		if (req.method === "POST" && req.url === "/v2/empresas") {
+			const b = JSON.parse(body);
+			const falta = ["natureza", "nome", "cnpj", "codigo_ibge", "regime"].filter((k) => !b[k]);
+			if (falta.length) return send(422, { message: "invalido", errors: Object.fromEntries(falta.map((k) => [k, [`O campo ${k} é obrigatório.`]])) });
+			if ([...empresas.values()].some((e) => e.cnpj === b.cnpj)) return send(422, { message: "CNPJ já cadastrado", errors: { cnpj: ["CNPJ já cadastrado."] } });
+			const e = { uuid: crypto.randomUUID(), ...b, status_certificado: { tipo: "none", validade: null } };
+			empresas.set(e.uuid, e);
+			return send(201, comProntidao(e));
+		}
+		const emp = /^\/v2\/empresas\/([0-9a-f-]{36})(\/certificado)?$/.exec(req.url);
+		if (emp) {
+			const e = empresas.get(emp[1]);
+			if (!e) return send(404, { message: "Not found." });
+			if (emp[2]) {
+				const b = JSON.parse(body);
+				if (b.cert_pass !== "senha-certa") return send(422, { message: "Senha do certificado incorreta", errors: { cert_pass: ["Senha do certificado incorreta."] } });
+				e.status_certificado = { tipo: "a1", validade: "2027-01-10T00:00:00.000000Z" };
+				return send(201, { id: 1, empresa_id: 1, validade: "2027-01-10", ativo: true });
+			}
+			Object.assign(e, JSON.parse(body));
+			return send(200, comProntidao(e));
+		}
 		send(404, { message: "rota falsa nao implementada" });
 	})
 	.listen(5199, "127.0.0.1", () => console.log("fake devnota on 5199"));

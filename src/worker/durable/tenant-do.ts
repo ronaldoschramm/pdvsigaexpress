@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
-import { decryptSecret, uuid } from "../lib/crypto";
+import { uuid } from "../lib/crypto";
+import { credenciaisDevNota } from "../fiscal/devnota-admin";
 import { TenantDb } from "../lib/tenant-db";
 import { DevNotaProvider, MockProvider, type Ambiente, type FiscalProvider, type NfcePayload } from "../fiscal/provider";
 import { traduzirRejeicao } from "../fiscal/mensagens";
@@ -62,11 +63,10 @@ export class TenantDO extends DurableObject<Env> {
 	 * - sem token: simulado, exceto em PRODUÇÃO (aí recusa, para nunca gerar nota falsa em produção)
 	 */
 	private async provider(t: TenantFiscal): Promise<FiscalProvider> {
-		const env = this.env as Env & { DEVNOTA_TOKEN?: string };
-		const token = t.devnota_token_enc ? await decryptSecret(this.env, t.devnota_token_enc) : env.DEVNOTA_TOKEN;
-		if ((this.env.FISCAL_PROVIDER as string) !== "mock" && token) {
-			if (t.ambiente !== "SANDBOX" && !t.devnota_company_uuid) throw new Error("Informe o UUID da empresa na DevNota (Configurações) para emitir fora do modo treino");
-			return new DevNotaProvider(this.env.DEVNOTA_BASE_URL, token, t.devnota_company_uuid);
+		const cred = await credenciaisDevNota(this.env, t.devnota_token_enc);
+		if (cred) {
+			if (t.ambiente !== "SANDBOX" && !t.devnota_company_uuid) throw new Error("Faça o cadastro fiscal da loja (Configurações) para emitir fora do modo treino");
+			return new DevNotaProvider(cred.baseUrl, cred.token, t.devnota_company_uuid);
 		}
 		if (t.ambiente === "PRODUCAO") throw new Error("Emissor fiscal não configurado (token DevNota ausente)");
 		return new MockProvider();

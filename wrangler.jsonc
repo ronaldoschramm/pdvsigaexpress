@@ -34,6 +34,6 @@
 	}
 	// Secrets (wrangler secret put / .dev.vars):
 	//   SECRETS_KEY   base64 de 32 bytes (AES-GCM)
-	//   DEVNOTA_TOKEN token da conta DevNota da plataforma (opcional; sem ele o emissor é simulado fora de produção)
+	//   DEVNOTA_TOKEN token da conta DevNota da plataforma (emitir, cancelar, consultar, administrar)
 	// FISCAL_PROVIDER: "auto" usa DevNota quando há token; "mock" força o simulado
 }

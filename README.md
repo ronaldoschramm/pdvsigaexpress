@@ -35,6 +35,9 @@ npm run test:e2e       # com o dev server rodando
 - `FISCAL_PROVIDER=auto` (padrão): usa a **DevNota** quando há token; sem token usa o emissor **simulado** (autoriza tudo, rejeita NCM `00000000`) — **nunca em produção**, onde a emissão é recusada.
 - Token da plataforma: `npx wrangler secret put DEVNOTA_TOKEN` (permissões `emitir`, `cancelar`, `consultar`). Cada loja também pode usar um token próprio em Configurações.
 - Cada loja informa em **Configurações** o UUID da sua empresa na DevNota (cadastrada lá com IE, certificado A1 e CSC). No modo **Treino** (sandbox) o UUID é opcional.
+- **Cadastro fiscal pelo PDV** (Configurações): o PDV cria/atualiza a empresa na DevNota (o UUID volta sozinho), envia o CSC e repassa o **certificado A1** — arquivo e senha não são gravados no PDV. Exige o token da plataforma com a permissão `administrar`.
+- Vencimento do certificado: a validade vem da DevNota no envio e é atualizada 1x/dia pelo cron; a partir de 30 dias antes o gerente vê um aviso no topo.
+- Testes do cadastro: `node tests/devnota-cadastro.mjs` (com a DevNota falsa).
 - Teste do adapter sem token real: `node tests/fake-devnota.mjs` + `.dev.vars` com `DEVNOTA_TOKEN=qualquer` e `DEVNOTA_BASE_URL=http://127.0.0.1:5199`, depois `node tests/devnota-adapter.mjs`.
 
 ## Deploy (primeira vez)
