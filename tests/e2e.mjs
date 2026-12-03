@@ -448,3 +448,19 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 	const me = (await A("/auth/me")).json.tenant;
 	ok("logradouro" in me && "bairro" in me && "cep" in me && "ie" in me, "/me traz endereço e IE para o topo do cupom");
 }
+
+// DANFCE: dados para o QR Code e a autorização
+{
+	const D = client();
+	await D("/auth/signup", { body: { cnpj: `33444555${sfx}`, razaoSocial: "Loja do DANFCE Ltda", uf: "SP", nome: "Dani", email: `dani${sfx}@d.test`, senha: "senha1234", pin: "1234" } });
+	const pr = (await D("/products", { body: { descricao: "Agua", codigo: "1", precoCent: 300, ncm: "22011000" } })).json.id;
+	const v = { id: crypto.randomUUID(), tipo: "FISCAL", criadoEm: new Date().toISOString(), itens: [{ productId: pr, qtdMilesimos: 1000, precoCent: 300 }], pagamentos: [{ forma: "PIX", valorCent: 300 }] };
+	await D("/sales/sync", { body: { sales: [v] } });
+	const r = await D(`/sales/${v.id}/nfce`, { body: {} });
+	const doc = r.json?.doc;
+	ok(r.status === 200 && doc?.qrcode_url && doc.autorizado_em && doc.ambiente === "SANDBOX" && "protocolo" in doc && "url_consulta" in doc, "emissão devolve QR Code, autorização e ambiente para o DANFCE");
+	const de = (await D(`/sales/${v.id}`)).json.docs.at(-1);
+	ok(de.autorizado_em && de.ambiente === "SANDBOX" && "url_consulta" in de, "reimpressão traz os mesmos dados do DANFCE");
+	const again = await D(`/sales/${v.id}/nfce`, { body: {} });
+	ok(again.json?.doc?.qrcode_url === doc.qrcode_url && again.json.doc.ambiente === "SANDBOX", "nota já autorizada devolve os dados do DANFCE (sem reemitir)");
+}

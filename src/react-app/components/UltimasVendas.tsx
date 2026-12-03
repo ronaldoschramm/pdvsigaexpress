@@ -14,7 +14,10 @@ interface Detalhe {
 	sale: { id: string; desconto_cent: number; total_cent: number; customer_doc: string | null; criado_em: string };
 	itens: { descricao: string; qtd_milesimos: number; unidade: string; preco_cent: number; desconto_cent: number }[];
 	pagamentos: { forma: string; valor_cent: number; troco_cent: number }[];
-	docs: { numero: number; serie: number; chave: string | null; status: string; qrcode_url: string | null; danfe_url: string | null }[];
+	docs: {
+		numero: number; serie: number; chave: string | null; status: string; qrcode_url: string | null; danfe_url: string | null;
+		protocolo: string | null; autorizado_em: string | null; url_consulta: string | null; ambiente: "SANDBOX" | "HOMOLOGACAO" | "PRODUCAO" | null;
+	}[];
 }
 type Aviso = { tipo: "ok" | "erro" | "info"; texto: string };
 
@@ -112,7 +115,12 @@ export default function UltimasVendas({
 			pagamentos: d.pagamentos.map((p) => ({ forma: p.forma, valorCent: p.valor_cent, trocoCent: p.troco_cent })),
 			cpf: d.sale.customer_doc,
 			data: d.sale.criado_em,
-			fiscal: doc ? { chave: doc.chave ?? "", numero: doc.numero, serie: doc.serie, qrcode_url: doc.qrcode_url ?? "" } : null,
+			fiscal: doc
+				? {
+						chave: doc.chave ?? "", numero: doc.numero, serie: doc.serie, qrcode_url: doc.qrcode_url ?? "",
+						protocolo: doc.protocolo, autorizado_em: doc.autorizado_em, url_consulta: doc.url_consulta, ambiente: doc.ambiente ?? me.tenant.ambiente, uf: me.tenant.uf,
+					}
+				: null,
 			mensagem: mensagemVigente(me.tenant),
 		};
 	}
@@ -132,10 +140,7 @@ export default function UltimasVendas({
 
 	async function reimprimir(x = v) {
 		if (!x || x.status === "CANCELADA") return;
-		if (x.danfe_url && x.status === "AUTORIZADA") {
-			window.open(x.danfe_url, "_blank", "noopener");
-			return;
-		}
+		
 		setOcupado(true);
 		try {
 			onImprimir(await cupomDe(x.id));
@@ -335,7 +340,7 @@ export default function UltimasVendas({
 						{!painel && (
 							<div className="flex flex-wrap gap-2">
 								<Acao tecla="R" onClick={() => reimprimir()} disabled={ocupado || v.status === "CANCELADA"}>
-									{v.danfe_url && v.status === "AUTORIZADA" ? "Imprimir DANFCE" : "Reimprimir"}
+									{v.status === "AUTORIZADA" ? "Imprimir DANFCE" : "Reimprimir"}
 								</Acao>
 								<Acao tecla="W" onClick={() => whatsapp()} disabled={ocupado || v.status === "CANCELADA"}>
 									WhatsApp

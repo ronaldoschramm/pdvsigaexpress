@@ -1,0 +1,10 @@
+import { dadosQrDoXml } from "../src/worker/fiscal/danfce.ts";
+let falhas = 0;
+const ok = (c: boolean, m: string) => { console.log(c ? "ok -" : "FALHOU:", m); if (!c) falhas++; };
+const xml = `<nfeProc><NFe><infNFe/><infNFeSupl><qrCode><![CDATA[https://www.homologacao.nfce.fazenda.sp.gov.br/qrcode?p=35261012345678000190650010000001231000001234|2|2|1|ABCDEF]]></qrCode><urlChave>https://www.homologacao.nfce.fazenda.sp.gov.br/consulta</urlChave></infNFeSupl></NFe></nfeProc>`;
+const r = dadosQrDoXml(xml);
+ok(r.qrCode === "https://www.homologacao.nfce.fazenda.sp.gov.br/qrcode?p=35261012345678000190650010000001231000001234|2|2|1|ABCDEF", "qrCode lido de dentro do CDATA");
+ok(r.urlChave === "https://www.homologacao.nfce.fazenda.sp.gov.br/consulta", "urlChave lida");
+ok(dadosQrDoXml("<x><qrCode>http://a?p=1&amp;b=2</qrCode></x>").qrCode === "http://a?p=1&b=2", "qrCode sem CDATA com &amp; decodificado");
+ok(JSON.stringify(dadosQrDoXml(undefined)) === JSON.stringify({ qrCode: null, urlChave: null }), "sem XML: nada");
+process.exitCode = falhas ? 1 : 0;

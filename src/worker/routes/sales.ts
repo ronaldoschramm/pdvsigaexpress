@@ -175,7 +175,7 @@ export const salesRoutes = new Hono<AppEnv>()
 		const [itens, pagamentos, docs] = await Promise.all([
 			tdb.all("SELECT * FROM sale_items WHERE tenant_id = ?1 AND sale_id = ?2 ORDER BY seq", id),
 			tdb.all("SELECT * FROM sale_payments WHERE tenant_id = ?1 AND sale_id = ?2 ORDER BY seq", id),
-			tdb.all("SELECT numero, serie, chave, protocolo, status, motivo_rejeicao, qrcode_url, danfe_url, autorizado_em FROM fiscal_docs WHERE tenant_id = ?1 AND sale_id = ?2 ORDER BY criado_em", id),
+			tdb.all("SELECT numero, serie, chave, protocolo, status, motivo_rejeicao, qrcode_url, danfe_url, autorizado_em, url_consulta, ambiente FROM fiscal_docs WHERE tenant_id = ?1 AND sale_id = ?2 ORDER BY criado_em", id),
 		]);
 		return c.json({ sale, itens, pagamentos, docs });
 	})

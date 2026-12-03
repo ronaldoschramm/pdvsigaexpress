@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { dadosQrDoXml } from "../fiscal/danfce";
 import { uuid } from "../lib/crypto";
 import { credenciaisDevNota } from "../fiscal/devnota-admin";
 import { TenantDb } from "../lib/tenant-db";
@@ -126,7 +127,10 @@ export class TenantDO extends DurableObject<Env> {
 		if (!sale) return { ok: false as const, mensagem: "Venda não encontrada" };
 		if (sale.status === "CANCELADA" || sale.status === "CANCELANDO") return { ok: false as const, status: sale.status, mensagem: "Venda cancelada: não pode emitir NFC-e" };
 		if (sale.status === "AUTORIZADA") {
-			const doc = await tdb.first("SELECT chave, numero, serie, qrcode_url, danfe_url FROM fiscal_docs WHERE tenant_id = ?1 AND sale_id = ?2 AND status = 'AUTORIZADA'", saleId);
+			const doc = await tdb.first(
+				"SELECT chave, numero, serie, qrcode_url, danfe_url, protocolo, autorizado_em, url_consulta, ambiente FROM fiscal_docs WHERE tenant_id = ?1 AND sale_id = ?2 AND status = 'AUTORIZADA'",
+				saleId,
+			);
 			return { ok: true as const, status: "AUTORIZADA", doc };
 		}
 
@@ -244,13 +248,17 @@ export class TenantDO extends DurableObject<Env> {
 				xmlKey = `${tenantId}/nfce/${new Date().toISOString().slice(0, 7)}/${r.chave}.xml`;
 				await this.env.FILES.put(xmlKey, r.xml, { httpMetadata: { contentType: "application/xml" } });
 			}
+			// DANFCE: URL de consulta e QR Code oficiais vêm do XML autorizado (infNFeSupl)
+			const sup = dadosQrDoXml(r.status === "AUTORIZADA" ? r.xml : undefined);
+			const qrcodeUrl = r.qrcodeUrl ?? sup.qrCode ?? null;
+			const autorizadoEm = new Date().toISOString();
 			await tdb.batch([
 				tdb.prepare(
 					`UPDATE fiscal_docs SET status = ?3, chave = ?4, protocolo = ?5, qrcode_url = ?6, xml_r2_key = ?7, provider_ref = ?8,
-					        provider_nota_id = ?9, danfe_url = ?10, autorizado_em = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+					        provider_nota_id = ?9, danfe_url = ?10, autorizado_em = ?11, url_consulta = ?12
 					  WHERE tenant_id = ?1 AND id = ?2`,
-					docId, r.status, r.chave, r.status === "AUTORIZADA" ? (r.protocolo ?? null) : null, r.qrcodeUrl ?? null, xmlKey,
-					r.providerRef ?? null, r.notaId ?? null, r.danfeUrl ?? null,
+					docId, r.status, r.chave, r.status === "AUTORIZADA" ? (r.protocolo ?? null) : null, qrcodeUrl, xmlKey,
+					r.providerRef ?? null, r.notaId ?? null, r.danfeUrl ?? null, autorizadoEm, sup.urlChave,
 				),
 				tdb.prepare("UPDATE sales SET status = ?3 WHERE tenant_id = ?1 AND id = ?2", saleId, r.status),
 			]);
@@ -258,7 +266,10 @@ export class TenantDO extends DurableObject<Env> {
 				ok: true as const,
 				status: r.status,
 				emissor: prov.nome,
-				doc: { chave: r.chave, numero, serie: tenant.serie_nfce, qrcode_url: r.qrcodeUrl ?? null, danfe_url: r.danfeUrl ?? null },
+				doc: {
+					chave: r.chave, numero, serie: tenant.serie_nfce, qrcode_url: qrcodeUrl, danfe_url: r.danfeUrl ?? null,
+					protocolo: r.status === "AUTORIZADA" ? (r.protocolo ?? null) : null, autorizado_em: autorizadoEm, url_consulta: sup.urlChave, ambiente: tenant.ambiente,
+				},
 			};
 		}
 

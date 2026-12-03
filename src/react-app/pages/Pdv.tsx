@@ -200,23 +200,17 @@ export default function Pdv({ me }: { me: Me }) {
 			} else {
 				setAviso({ tipo: "info", texto: "Emitindo NFC-e…" });
 				try {
-					const r = await api<{ ok: boolean; status: string; mensagem?: string; emissor?: string; doc?: { chave: string; numero: number; serie: number; qrcode_url: string | null; danfe_url: string | null } }>(
+					const r = await api<{ ok: boolean; status: string; mensagem?: string; emissor?: string; doc?: { chave: string; numero: number; serie: number; qrcode_url: string | null; danfe_url: string | null; protocolo?: string | null; autorizado_em?: string | null; url_consulta?: string | null; ambiente?: "SANDBOX" | "HOMOLOGACAO" | "PRODUCAO" } }>(
 						`/sales/${venda.id}/nfce`,
 						{ method: "POST" },
 					);
 					if (r.ok && r.doc) {
-						dadosCupom.fiscal = { ...r.doc, qrcode_url: r.doc.qrcode_url ?? "" };
+						dadosCupom.fiscal = { ...r.doc, qrcode_url: r.doc.qrcode_url ?? "", ambiente: r.doc.ambiente ?? me.tenant.ambiente, uf: me.tenant.uf };
 						setUltima({ dados: { ...dadosCupom }, link: r.doc.danfe_url || r.doc.qrcode_url || null });
 						const simulado = r.emissor === "simulado" ? " (SIMULADA — emissor fiscal não configurado)" : "";
 						setAviso({ tipo: "ok", texto: `NFC-e ${r.doc.numero} autorizada${simulado}` });
-						// DANFCE oficial (com QR Code) gerado pela DevNota: abre para imprimir
-						if (r.doc.danfe_url) {
-							setDanfe(r.doc.danfe_url);
-							window.open(r.doc.danfe_url, "_blank", "noopener");
-							setCupom(null);
-							focar();
-							return;
-						}
+						// O DANFCE (com QR Code) sai direto na impressora; o PDF da DevNota fica num botão
+						if (r.doc.danfe_url) setDanfe(r.doc.danfe_url);
 					} else setAviso({ tipo: r.status === "REJEITADA" ? "erro" : "info", texto: r.mensagem ?? r.status });
 				} catch (e) {
 					setAviso({ tipo: "erro", texto: (e as Error).message });
@@ -525,7 +519,7 @@ export default function Pdv({ me }: { me: Me }) {
 
 				{danfe && (
 					<a href={danfe} target="_blank" rel="noopener" className="flex items-center justify-center gap-2 rounded-2xl bg-white py-3 font-semibold text-emerald-700 shadow-sm ring-1 ring-emerald-300 hover:bg-emerald-50">
-						<IconeImpressora /> Imprimir DANFCE (NFC-e)
+						<IconeImpressora /> Abrir PDF da NFC-e
 					</a>
 				)}
 
