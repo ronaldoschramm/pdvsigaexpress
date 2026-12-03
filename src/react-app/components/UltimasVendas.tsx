@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, brl, type Me } from "../lib/api";
 import type { CupomDados } from "./Cupom";
+import { EnviarWhatsApp } from "./PixWhats";
 
 interface VendaLista {
 	id: string; tipo: string; status: string; total_cent: number; desconto_cent: number; customer_doc: string | null;
@@ -51,6 +52,7 @@ export default function UltimasVendas({
 	const [sel, setSel] = useState(0);
 	const [painel, setPainel] = useState<null | "cancelar" | "converter">(null);
 	const [ocupado, setOcupado] = useState(false);
+	const [whats, setWhats] = useState<{ dados: CupomDados; link: string | null } | null>(null);
 	const [msg, setMsg] = useState<Aviso | null>(null);
 	const gerente = me.user.papel === "GERENTE";
 	const lista = useRef<HTMLDivElement>(null);
@@ -111,6 +113,19 @@ export default function UltimasVendas({
 			data: d.sale.criado_em,
 			fiscal: doc ? { chave: doc.chave ?? "", numero: doc.numero, serie: doc.serie, qrcode_url: doc.qrcode_url ?? "" } : null,
 		};
+	}
+
+	async function whatsapp(x = v) {
+		if (!x || x.status === "CANCELADA") return;
+		setOcupado(true);
+		try {
+			const dados = await cupomDe(x.id);
+			setWhats({ dados, link: x.danfe_url || dados.fiscal?.qrcode_url || null });
+		} catch (e) {
+			setMsg({ tipo: "erro", texto: (e as Error).message });
+		} finally {
+			setOcupado(false);
+		}
 	}
 
 	async function reimprimir(x = v) {
@@ -178,12 +193,13 @@ export default function UltimasVendas({
 				else onFechar();
 				return;
 			}
-			if (digitando || ocupado) return;
+			if (digitando || ocupado || whats) return;
 			const n = filtradas.length;
 			const k = e.key.toUpperCase();
 			if (e.key === "ArrowDown") setSel((s) => Math.min(s + 1, n - 1));
 			else if (e.key === "ArrowUp") setSel((s) => Math.max(s - 1, 0));
 			else if (e.key === "Enter" || k === "R") reimprimir();
+			else if (k === "W") whatsapp();
 			else if (k === "N" && podeEmitir(v)) {
 				if (v!.status === "GERENCIAL_CONCLUIDA") setPainel("converter");
 				else emitir("");
@@ -212,6 +228,16 @@ export default function UltimasVendas({
 	return (
 		<div className="fixed inset-0 z-20 grid place-items-center bg-slate-900/50 p-4 backdrop-blur-sm">
 			<div ref={raiz} tabIndex={-1} className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl outline-none">
+				{whats && (
+					<EnviarWhatsApp
+						dados={whats.dados}
+						link={whats.link}
+						onFechar={() => {
+							setWhats(null);
+							raiz.current?.focus();
+						}}
+					/>
+				)}
 				{/* Cabeçalho */}
 				<div className="flex items-center gap-4 border-b border-slate-100 px-6 py-4">
 					<div>
@@ -308,6 +334,9 @@ export default function UltimasVendas({
 							<div className="flex flex-wrap gap-2">
 								<Acao tecla="R" onClick={() => reimprimir()} disabled={ocupado || v.status === "CANCELADA"}>
 									{v.danfe_url && v.status === "AUTORIZADA" ? "Imprimir DANFCE" : "Reimprimir"}
+								</Acao>
+								<Acao tecla="W" onClick={() => whatsapp()} disabled={ocupado || v.status === "CANCELADA"}>
+									WhatsApp
 								</Acao>
 								{podeEmitir(v) && (
 									<Acao tecla="N" destaque onClick={() => (v.status === "GERENCIAL_CONCLUIDA" ? setPainel("converter") : emitir(""))} disabled={ocupado}>

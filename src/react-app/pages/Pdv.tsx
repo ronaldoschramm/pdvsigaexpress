@@ -4,6 +4,8 @@ import { enfileirar, lerFila, sincronizar, type VendaLocal } from "../lib/fila";
 import Cupom, { type CupomDados } from "../components/Cupom";
 import UltimasVendas from "../components/UltimasVendas";
 import { caixaAtual } from "../lib/estado";
+import { normalizarChavePix } from "../lib/pix";
+import { CobrancaPix, EnviarWhatsApp } from "../components/PixWhats";
 import { AbrirCaixa, ImpressaoFechamento, JanelaCaixa, type CaixaAberto, type Relatorio } from "../components/Caixa";
 
 interface ItemCarrinho {
@@ -61,6 +63,11 @@ export default function Pdv({ me }: { me: Me }) {
 	const [pendentes, setPendentes] = useState(() => lerFila(tenantId).length);
 	const [cupom, setCupom] = useState<CupomDados | null>(null);
 	const [danfe, setDanfe] = useState<string | null>(null);
+	/** Última venda concluída: para enviar o cupom pelo WhatsApp. */
+	const [ultima, setUltima] = useState<{ dados: CupomDados; link: string | null } | null>(null);
+	const [whats, setWhats] = useState<{ dados: CupomDados; link: string | null } | null>(null);
+	const chavePix = normalizarChavePix(me.tenant.chave_pix ?? "");
+	const pix = chavePix ? { chave: chavePix.chave, nome: me.tenant.nome_fantasia || me.tenant.razao_social, cidade: me.tenant.municipio || "BRASIL" } : null;
 	// undefined = carregando · null = fechado · "offline" = sem conexão (não bloqueia a venda)
 	const [caixa, setCaixa] = useState<CaixaAberto | null | undefined | "offline">(undefined);
 	const [impressao, setImpressao] = useState<Relatorio | null>(null);
@@ -145,6 +152,7 @@ export default function Pdv({ me }: { me: Me }) {
 		limpar();
 		setModal(null);
 		setDanfe(null);
+		setUltima({ dados: dadosCupom, link: null });
 		setImpressao(null);
 
 		const s = await sincronizar(tenantId);
@@ -164,6 +172,7 @@ export default function Pdv({ me }: { me: Me }) {
 					);
 					if (r.ok && r.doc) {
 						dadosCupom.fiscal = { ...r.doc, qrcode_url: r.doc.qrcode_url ?? "" };
+						setUltima({ dados: { ...dadosCupom }, link: r.doc.danfe_url || r.doc.qrcode_url || null });
 						const simulado = r.emissor === "simulado" ? " (SIMULADA — emissor fiscal não configurado)" : "";
 						setAviso({ tipo: "ok", texto: `NFC-e ${r.doc.numero} autorizada${simulado}` });
 						// DANFCE oficial (com QR Code) gerado pela DevNota: abre para imprimir
@@ -450,6 +459,15 @@ export default function Pdv({ me }: { me: Me }) {
 					</a>
 				)}
 
+				{ultima && vazio && (
+					<button
+						onClick={() => setWhats(ultima)}
+						className="flex items-center justify-center gap-2 rounded-2xl bg-white py-3 font-semibold text-[#128C7E] shadow-sm ring-1 ring-[#25D366]/50 hover:bg-[#25D366]/10"
+					>
+						<IconeWhats /> Enviar cupom pelo WhatsApp
+					</button>
+				)}
+
 				<div className="grid grid-cols-2 gap-2">
 					{(
 						[
@@ -532,7 +550,7 @@ export default function Pdv({ me }: { me: Me }) {
 					}}
 				/>
 			)}
-			{modal && typeof modal === "object" && <Pagamento tipo={modal.pagar} total={total} onConfirmar={(p) => finalizar(modal.pagar, p)} />}
+			{modal && typeof modal === "object" && <Pagamento tipo={modal.pagar} total={total} pix={pix} onConfirmar={(p) => finalizar(modal.pagar, p)} />}
 
 			{modal === "vendas" && (
 				<UltimasVendas
@@ -566,6 +584,16 @@ export default function Pdv({ me }: { me: Me }) {
 				/>
 			)}
 
+			{whats && (
+				<EnviarWhatsApp
+					dados={whats.dados}
+					link={whats.link}
+					onFechar={() => {
+						setWhats(null);
+						focar();
+					}}
+				/>
+			)}
 			{cupom && <Cupom dados={cupom} />}
 			{!cupom && impressao && <ImpressaoFechamento r={impressao} loja={me.tenant.nome_fantasia || me.tenant.razao_social} />}
 		</div>
@@ -671,7 +699,11 @@ function Prompt({ titulo, atalho, inicial, onOk }: { titulo: string; atalho: str
 	);
 }
 
-function Pagamento({ tipo, total, onConfirmar }: { tipo: "GERENCIAL" | "FISCAL"; total: number; onConfirmar: (p: VendaLocal["pagamentos"]) => void }) {
+function Pagamento({
+	tipo, total, pix, onConfirmar,
+}: { tipo: "GERENCIAL" | "FISCAL"; total: number; pix: { chave: string; nome: string; cidade: string } | null; onConfirmar: (p: VendaLocal["pagamentos"]) => void }) {
+	/** Valor em Pix aguardando o cliente pagar pelo QR Code. */
+	const [cobranca, setCobranca] = useState<number | null>(null);
 	const [pags, setPags] = useState<{ forma: Forma; valorCent: number }[]>([]);
 	const [forma, setForma] = useState<Forma>("DINHEIRO");
 	const pago = pags.reduce((a, p) => a + p.valorCent, 0);
@@ -679,10 +711,15 @@ function Pagamento({ tipo, total, onConfirmar }: { tipo: "GERENCIAL" | "FISCAL";
 	const [valor, setValor] = useState((total / 100).toFixed(2).replace(".", ","));
 	const ref = useRef<HTMLInputElement>(null);
 
-	function adicionar() {
-		const v = parseCent(valor);
+	function adicionar(pixRecebido = false) {
+		const v = pixRecebido && cobranca ? cobranca : parseCent(valor);
 		if (!Number.isFinite(v) || v <= 0) return;
 		if (forma !== "DINHEIRO" && v > falta) return; // troco só em dinheiro
+		if (forma === "PIX" && pix && !pixRecebido) {
+			setCobranca(v); // mostra o QR Code; só registra quando o operador confirmar
+			return;
+		}
+		setCobranca(null);
 		const novos = [...pags, { forma, valorCent: v }];
 		const novoPago = pago + v;
 		if (novoPago >= total) {
@@ -708,6 +745,18 @@ function Pagamento({ tipo, total, onConfirmar }: { tipo: "GERENCIAL" | "FISCAL";
 
 	return (
 		<Modal titulo={tipo === "FISCAL" ? "Pagamento · NFC-e" : "Pagamento · Venda gerencial"} atalho={tipo === "FISCAL" ? "F9" : "F8"} largo>
+			{cobranca !== null && pix ? (
+				<CobrancaPix
+					{...pix}
+					valorCent={cobranca}
+					onRecebido={() => adicionar(true)}
+					onVoltar={() => {
+						setCobranca(null);
+						setTimeout(() => ref.current?.focus(), 0);
+					}}
+				/>
+			) : (
+			<>
 			<div className="flex items-end justify-between rounded-2xl bg-slate-900 px-5 py-4 text-white">
 				<div>
 					<div className="text-xs font-medium uppercase tracking-[0.2em] text-emerald-300/80">{pags.length ? "Falta pagar" : "Total"}</div>
@@ -743,7 +792,10 @@ function Pagamento({ tipo, total, onConfirmar }: { tipo: "GERENCIAL" | "FISCAL";
 						e.preventDefault();
 						setForma(f.forma);
 					}
-					if (e.key === "Enter") adicionar();
+					if (e.key === "Enter") {
+						e.preventDefault(); // não deixa o mesmo Enter "clicar" no botão que aparece em seguida (Pix recebido)
+						if (!e.repeat) adicionar();
+					}
 				}}
 				className={`${campo} mt-1 text-right text-4xl font-semibold tabular-nums`}
 			/>
@@ -763,7 +815,14 @@ function Pagamento({ tipo, total, onConfirmar }: { tipo: "GERENCIAL" | "FISCAL";
 					))}
 				</ul>
 			)}
+			{forma === "PIX" && (
+				<p className="mt-3 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-600">
+					{pix ? "Enter mostra o QR Code do Pix com o valor para o cliente pagar." : "Cadastre a chave Pix da loja em Configurações para mostrar o QR Code aqui."}
+				</p>
+			)}
 			<p className="mt-4 text-xs text-slate-500">D Dinheiro · P Pix · B Débito · C Crédito · Enter confirma · Esc volta</p>
+			</>
+			)}
 		</Modal>
 	);
 }
@@ -784,6 +843,14 @@ function Modal({ titulo, atalho, largo, children }: { titulo: string; atalho?: s
 
 /* Ícones (traço simples, sem dependências) */
 const svg = { fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
+function IconeWhats() {
+	return (
+		<svg viewBox="0 0 24 24" className="size-5" fill="currentColor" aria-hidden>
+			<path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm0 18.2c-1.5 0-3-.4-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2Zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.3-.4.2-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2c0 1.3.9 2.5 1 2.7.1.2 1.9 2.9 4.6 4 1.7.7 2.4.8 3.2.7.5-.1 1.5-.6 1.8-1.2.2-.6.2-1.1.1-1.2l-.5-.3Z" />
+		</svg>
+	);
+}
+
 function IconeScanner() {
 	return (
 		<svg viewBox="0 0 24 24" className="size-7 shrink-0 text-emerald-600" {...svg}>

@@ -66,7 +66,8 @@ export const authRoutes = new Hono<AppEnv>()
 
 		const tenantId = uuid();
 		const userId = uuid();
-		const slug = `${slugify(d.nomeFantasia || d.razaoSocial)}-${d.cnpj.slice(8, 12)}`;
+		// 12 primeiros dígitos do CNPJ: únicos por estabelecimento (os 2 últimos são verificadores).
+		const slug = `${slugify(d.nomeFantasia || d.razaoSocial)}-${d.cnpj.slice(0, 12)}`;
 		const perfis = { MEI: PERFIS_MEI, SIMPLES: PERFIS_SIMPLES, NORMAL: PERFIS_NORMAL }[d.regime];
 
 		await db.batch([
@@ -115,7 +116,7 @@ export const authRoutes = new Hono<AppEnv>()
 		const tenant = await c
 			.get("tdb")
 			.tenant(
-				"id, slug, cnpj, razao_social, nome_fantasia, uf, regime, ambiente, serie_nfce, chave_pix, devnota_company_uuid, certificado_validade, (devnota_token_enc IS NOT NULL) AS devnota_configurado",
+				"id, slug, cnpj, razao_social, nome_fantasia, uf, regime, ambiente, serie_nfce, chave_pix, municipio, devnota_company_uuid, certificado_validade, (devnota_token_enc IS NOT NULL) AS devnota_configurado",
 			);
 		return c.json({ user: { id: a.userId, nome: a.nome, papel: a.papel, limiteDescontoPct: a.limiteDescontoPct }, tenant });
 	})

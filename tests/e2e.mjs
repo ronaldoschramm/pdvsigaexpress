@@ -229,3 +229,12 @@ r = await C("/auth/pin", { body: { userId: duda, pin: "1357" } });
 ok(r.status === 200 && (await C("/auth/me")).json.user.nome === "Duda Lima", "PIN novo do gerente libera o bloqueio e troca o operador");
 await B(`/users/${duda}`, { method: "PUT", body: { ativo: false } });
 ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na hora");
+
+// Duas lojas com o mesmo nome fantasia (matriz 0001) não colidem no slug
+{
+	const X = client(), Y = client();
+	const nome = `Loja Gemea ${sfx}`;
+	const rx = await X("/auth/signup", { body: { cnpj: `12121212${sfx}`.slice(0, 14), razaoSocial: "Gemea X Ltda", nomeFantasia: nome, uf: "SP", nome: "Xis", email: `gx${sfx}@g.test`, senha: "senha1234", pin: "1234" } });
+	const ry = await Y("/auth/signup", { body: { cnpj: `34343434${sfx}`.slice(0, 14), razaoSocial: "Gemea Y Ltda", nomeFantasia: nome, uf: "SP", nome: "Ypsilon", email: `gy${sfx}@g.test`, senha: "senha1234", pin: "1234" } });
+	ok(rx.status === 201 && ry.status === 201 && rx.json.slug !== ry.json.slug, "lojas com o mesmo nome fantasia são criadas com slugs diferentes");
+}

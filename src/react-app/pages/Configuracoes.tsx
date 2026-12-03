@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../lib/api";
 import CadastroFiscal from "./CadastroFiscal";
+import { normalizarChavePix } from "../lib/pix";
 
 interface Tenant {
 	cnpj: string; razao_social: string; nome_fantasia: string | null; ie: string | null; uf: string; regime: string;
@@ -35,6 +36,9 @@ export default function Configuracoes({ onSalvo }: { onSalvo: () => void }) {
 		e.preventDefault();
 		setMsg(null);
 		const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
+		const pix = f.chavePix.trim() ? normalizarChavePix(f.chavePix) : null;
+		if (f.chavePix.trim() && !pix) return setMsg({ ok: false, texto: "Chave Pix inválida. Use CPF, CNPJ, e-mail, celular com DDD ou a chave aleatória." });
+		f.chavePix = pix?.chave ?? "";
 		if (f.ambiente === "PRODUCAO" && t?.ambiente !== "PRODUCAO" && !confirm("Ativar PRODUÇÃO? A partir daqui as NFC-e terão valor fiscal.")) return;
 		try {
 			await api("/tenant", {
@@ -85,6 +89,7 @@ export default function Configuracoes({ onSalvo }: { onSalvo: () => void }) {
 					<label className="block text-sm">
 						Chave Pix da loja
 						<input name="chavePix" defaultValue={t.chave_pix ?? ""} placeholder="CNPJ, e-mail, telefone ou aleatória" className={input} />
+						<span className="mt-1 block text-xs text-slate-500">Mostra o QR Code do Pix com o valor na hora de receber. O dinheiro cai direto na conta da loja.</span>
 					</label>
 				</section>
 
