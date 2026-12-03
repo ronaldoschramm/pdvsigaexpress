@@ -3,21 +3,27 @@
  * trocar de DevNota para outro emissor = escrever outro adapter.
  */
 
+export type Ambiente = "SANDBOX" | "HOMOLOGACAO" | "PRODUCAO";
+
 export interface NfceItem {
 	seq: number;
 	codigo: string;
+	ean: string | null;
 	descricao: string;
 	ncm: string;
+	cest: string | null;
 	cfop: string;
 	csosnCst: string;
+	pisCofinsCst: string;
+	origem: number;
 	unidade: string;
 	quantidade: number; // decimal (ex.: 0.350)
 	valorUnitario: number; // reais
-	desconto: number; // reais
+	desconto: number; // reais (já inclui o rateio do desconto no total)
 }
 
 export interface NfcePayload {
-	ambiente: "HOMOLOGACAO" | "PRODUCAO";
+	ambiente: Ambiente;
 	serie: number;
 	numero: number;
 	referencia: string; // id da venda (idempotência no provedor)
@@ -28,23 +34,26 @@ export interface NfcePayload {
 }
 
 export type EmissaoResultado =
-	| { status: "AUTORIZADA"; chave: string; protocolo: string; qrcodeUrl: string; xml?: string; pdfUrl?: string; providerRef?: string }
-	| { status: "REJEITADA"; codigo: string; motivo: string }
+	| { status: "AUTORIZADA"; chave: string; numero?: number; protocolo?: string; qrcodeUrl?: string; danfeUrl?: string; xml?: string; providerRef?: string; notaId?: string }
+	| { status: "REJEITADA"; codigo: string; motivo: string; correcao?: string }
 	| { status: "PROCESSANDO"; providerRef?: string }
-	| { status: "CONTINGENCIA"; chave: string; qrcodeUrl: string; providerRef?: string };
+	| { status: "CONTINGENCIA"; chave: string; qrcodeUrl?: string; danfeUrl?: string; providerRef?: string; notaId?: string };
 
 export interface FiscalProvider {
+	readonly nome: string;
 	emitir(p: NfcePayload): Promise<EmissaoResultado>;
-	consultar(referencia: string): Promise<EmissaoResultado>;
-	cancelar(chave: string, justificativa: string): Promise<{ ok: boolean; motivo?: string }>;
+	/** Consulta uma emissão em andamento pelo protocolo (providerRef) ou pela referência externa (id da venda). */
+	consultar(ref: { protocolo?: string | null; referencia: string; ambiente: Ambiente }): Promise<EmissaoResultado>;
+	cancelar(notaId: string, justificativa: string, ambiente: Ambiente): Promise<{ ok: boolean; protocolo?: string; motivo?: string }>;
 }
 
 /** Provedor falso para desenvolvimento: autoriza tudo, rejeita NCM 00000000. */
 export class MockProvider implements FiscalProvider {
+	readonly nome = "simulado";
 	async emitir(p: NfcePayload): Promise<EmissaoResultado> {
 		const ruim = p.itens.find((i) => i.ncm === "00000000");
 		if (ruim) return { status: "REJEITADA", codigo: "778", motivo: `Informado NCM inexistente [nItem:${ruim.seq}]` };
-		const chave = `${"35"}${new Date().toISOString().slice(2, 7).replace("-", "")}${p.emitente.cnpj}65${String(p.serie).padStart(3, "0")}${String(p.numero).padStart(9, "0")}1${String(p.numero).padStart(8, "0")}`.padEnd(44, "0").slice(0, 44);
+		const chave = `35${new Date().toISOString().slice(2, 7).replace("-", "")}${p.emitente.cnpj}65${String(p.serie).padStart(3, "0")}${String(p.numero).padStart(9, "0")}1${String(p.numero).padStart(8, "0")}`.padEnd(44, "0").slice(0, 44);
 		return { status: "AUTORIZADA", chave, protocolo: `MOCK${Date.now()}`, qrcodeUrl: `https://www.homologacao.nfce.fazenda.sp.gov.br/qrcode?p=${chave}` };
 	}
 	async consultar(): Promise<EmissaoResultado> {
@@ -55,39 +64,187 @@ export class MockProvider implements FiscalProvider {
 	}
 }
 
-/**
- * Adapter DevNota — ESQUELETO.
- * TODO(Sprint 1): confirmar endpoints, autenticação e formato do JSON na documentação da DevNota
- * e mapear NfcePayload -> payload deles e a resposta -> EmissaoResultado.
- */
+// ---------------------------------------------------------------------------
+// DevNota — https://app.devnota.com.br/docs/  (API v2, NFC-e modelo 65)
+// ---------------------------------------------------------------------------
+
+const AMBIENTE_DEVNOTA: Record<Ambiente, string> = { SANDBOX: "sandbox", HOMOLOGACAO: "homologacao", PRODUCAO: "producao" };
+
+const FORMA_DEVNOTA: Record<string, string> = {
+	DINHEIRO: "Dinheiro",
+	PIX: "Pix",
+	CREDITO: "CartaoCredito",
+	DEBITO: "CartaoDebito",
+};
+
+interface DevNotaErro {
+	codigo?: string | number;
+	mensagem?: string;
+	correcao?: string;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
 export class DevNotaProvider implements FiscalProvider {
+	readonly nome = "DevNota";
+
 	constructor(
 		private readonly baseUrl: string,
 		private readonly token: string,
+		/** Empresa da loja na DevNota. Pode faltar só no sandbox (usa o perfil de testes da conta). */
+		private readonly companyUuid: string | null,
 	) {}
 
-	private async call(path: string, body?: unknown) {
+	private async call(method: "GET" | "POST", path: string, body?: unknown) {
+		const headers: Record<string, string> = {
+			Authorization: `Bearer ${this.token}`,
+			Accept: "application/json",
+			"Content-Type": "application/json",
+		};
+		if (this.companyUuid) headers["Company-uuid"] = this.companyUuid;
 		const res = await fetch(`${this.baseUrl}${path}`, {
-			method: body ? "POST" : "GET",
-			headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/json" },
+			method,
+			headers,
 			body: body ? JSON.stringify(body) : undefined,
-			signal: AbortSignal.timeout(8000),
+			signal: AbortSignal.timeout(10_000),
 		});
-		return { status: res.status, json: (await res.json().catch(() => ({}))) as Record<string, unknown> };
+		const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+		return { status: res.status, json };
+	}
+
+	/** Converte qualquer formato de erro da DevNota (lista, objeto, 422 do Laravel) em codigo/motivo/correcao. */
+	private erro(status: number, json: Record<string, unknown>): EmissaoResultado {
+		const lista = (Array.isArray(json) ? json : Array.isArray(json.response) ? json.response : json.response ? [json.response] : []) as DevNotaErro[];
+		if (lista.length && (lista[0].mensagem || lista[0].codigo)) {
+			return {
+				status: "REJEITADA",
+				codigo: String(lista[0].codigo ?? status),
+				motivo: lista.map((e) => e.mensagem).filter(Boolean).join(" | ") || "Erro na emissão",
+				correcao: lista.map((e) => e.correcao).filter((c) => c && c !== "Correção não fornecida pelo provedor").join(" | ") || undefined,
+			};
+		}
+		if (json.errors && typeof json.errors === "object") {
+			const msgs = Object.entries(json.errors as Record<string, string[]>).map(([campo, m]) => `${campo}: ${m.join(", ")}`);
+			return { status: "REJEITADA", codigo: String(status), motivo: msgs.join(" | ") };
+		}
+		const msg = (json.message as string) || (json.mensagem as string) || `HTTP ${status}`;
+		const amigavel: Record<number, string> = {
+			401: "Token da DevNota inválido ou expirado",
+			402: "Limite de notas do plano DevNota atingido neste mês",
+			403: "Token da DevNota sem permissão de emitir, ou empresa bloqueada",
+			429: "Muitas emissões por minuto na DevNota. Aguarde alguns segundos",
+		};
+		return { status: "REJEITADA", codigo: String(status), motivo: amigavel[status] ?? msg };
+	}
+
+	private montar(p: NfcePayload) {
+		const simples = p.emitente.crt !== 3;
+		return {
+			ambiente: AMBIENTE_DEVNOTA[p.ambiente],
+			referencia_externa: p.referencia,
+			numero: p.numero,
+			serie: p.serie,
+			...(p.destinatario ? { cliente: { cpfCnpj: p.destinatario.documento } } : {}),
+			pedido: {
+				pagamento: {
+					formas: p.pagamentos.map((f) => ({ tipo: FORMA_DEVNOTA[f.forma] ?? "Outros", valor: r2(f.valor) })),
+				},
+			},
+			itens: p.itens.map((i) => ({
+				codigo: i.codigo,
+				descricao: i.descricao,
+				ncm: i.ncm,
+				...(i.ean && /^\d{8,14}$/.test(i.ean) ? { ean: i.ean } : {}),
+				...(i.cest ? { cest: i.cest } : {}),
+				cfop: i.cfop,
+				unidadeMedida: i.unidade,
+				quantidade: i.quantidade,
+				valorUnitario: r2(i.valorUnitario),
+				...(i.desconto > 0 ? { desconto: r2(i.desconto) } : {}),
+				impostos: {
+					icms: { situacaoTributaria: i.csosnCst, origem: i.origem },
+					// Simples/MEI: PIS/COFINS sem destaque (valor 0). Regime normal com alíquota fica para quando houver loja piloto nesse regime.
+					pis: { situacaoTributaria: i.pisCofinsCst, ...(simples ? { valor: 0 } : { baseCalculo: 0, aliquota: 0 }) },
+					cofins: { situacaoTributaria: i.pisCofinsCst, ...(simples ? { valor: 0 } : { baseCalculo: 0, aliquota: 0 }) },
+				},
+			})),
+		};
+	}
+
+	/** Lê o resultado de um protocolo. */
+	private async protocolo(protocolo: string, ambiente: Ambiente): Promise<EmissaoResultado> {
+		const { status, json } = await this.call("GET", `/v2/consulta/protocolo/${encodeURIComponent(protocolo)}`);
+		if (status >= 400) return status >= 500 ? { status: "PROCESSANDO", providerRef: protocolo } : this.erro(status, json);
+		const st = String(json.status ?? "");
+		if (st === "criado" || st === "processando") return { status: "PROCESSANDO", providerRef: protocolo };
+		if (st === "processado") {
+			const r = (json.response ?? {}) as { id?: string; numero?: string; chave?: string; status?: string };
+			const nota = r.id ? await this.nota(r.id) : null;
+			return {
+				status: "AUTORIZADA",
+				chave: r.chave ?? nota?.chave ?? "",
+				numero: r.numero ? Number(r.numero) : undefined,
+				providerRef: protocolo,
+				notaId: r.id,
+				danfeUrl: nota?.link,
+			};
+		}
+		void ambiente;
+		return this.erro(status, json); // processado_com_erro | erro
+	}
+
+	private async nota(id: string): Promise<{ chave?: string; link?: string } | null> {
+		const { status, json } = await this.call("GET", `/v2/nfc/${encodeURIComponent(id)}`);
+		return status === 200 ? (json as { chave?: string; link?: string }) : null;
+	}
+
+	/** Espera o resultado por alguns segundos; se não vier, devolve PROCESSANDO e o cron consulta depois. */
+	private async aguardar(protocolo: string, ambiente: Ambiente): Promise<EmissaoResultado> {
+		for (const espera of [800, 1200, 1500, 2000, 2500]) {
+			await sleep(espera);
+			const r = await this.protocolo(protocolo, ambiente);
+			if (r.status !== "PROCESSANDO") return r;
+		}
+		return { status: "PROCESSANDO", providerRef: protocolo };
 	}
 
 	async emitir(p: NfcePayload): Promise<EmissaoResultado> {
-		void this.call;
-		void p;
-		throw new Error("DevNotaProvider.emitir ainda não implementado — mapear a API DevNota (ver ESCOPO.md, Sprint 1)");
+		const { status, json } = await this.call("POST", "/v2/nfc/gerar", this.montar(p));
+		if (status >= 500) throw new Error(`DevNota indisponível (HTTP ${status})`);
+		if (status !== 200 && status !== 201) return this.erro(status, json);
+		const protocolo = String(json.protocolo ?? "");
+		if (!protocolo) return this.erro(status, json);
+		// 200 = replay idempotente (mesma referencia_externa): já pode estar processado
+		return this.aguardar(protocolo, p.ambiente);
 	}
-	async consultar(referencia: string): Promise<EmissaoResultado> {
-		void referencia;
-		throw new Error("DevNotaProvider.consultar ainda não implementado");
+
+	async consultar(ref: { protocolo?: string | null; referencia: string; ambiente: Ambiente }): Promise<EmissaoResultado> {
+		if (ref.protocolo) return this.protocolo(ref.protocolo, ref.ambiente);
+		const { status, json } = await this.call("GET", `/v2/consulta/referencia/${encodeURIComponent(ref.referencia)}`);
+		const protocolo = status === 200 ? String((json as { protocolo?: unknown }).protocolo ?? "") : "";
+		return protocolo ? this.protocolo(protocolo, ref.ambiente) : { status: "PROCESSANDO" };
 	}
-	async cancelar(chave: string, justificativa: string): Promise<{ ok: boolean; motivo?: string }> {
-		void chave;
-		void justificativa;
-		throw new Error("DevNotaProvider.cancelar ainda não implementado");
+
+	async cancelar(notaId: string, justificativa: string, ambiente: Ambiente) {
+		const { status, json } = await this.call("POST", `/v2/nfc/${encodeURIComponent(notaId)}/cancelar`, {
+			ambiente: AMBIENTE_DEVNOTA[ambiente],
+			justificativa,
+		});
+		if (status === 200 || status === 201) return { ok: true, protocolo: String(json.protocolo ?? "") };
+		const e = this.erro(status, json);
+		return { ok: false, motivo: e.status === "REJEITADA" ? e.motivo : `HTTP ${status}` };
+	}
+
+	/** Diagnóstico para a tela de configuração: token válido? empresa encontrada e pronta para NFC-e? */
+	async diagnostico(): Promise<{ ok: boolean; mensagem: string; empresa?: unknown }> {
+		const { status, json } = await this.call("GET", "/v2/empresas");
+		if (status === 401) return { ok: false, mensagem: "Token da DevNota inválido" };
+		if (status === 403) return { ok: true, mensagem: "Token aceito (sem permissão 'administrar' para listar empresas; a emissão pode funcionar mesmo assim)" };
+		if (status !== 200 || !Array.isArray(json)) return { ok: false, mensagem: `Resposta inesperada da DevNota (HTTP ${status})` };
+		if (!this.companyUuid) return { ok: true, mensagem: `Token válido. ${json.length} empresa(s) na conta. Informe o UUID da empresa desta loja para sair do sandbox.` };
+		const emp = (json as { uuid: string }[]).find((e) => e.uuid === this.companyUuid);
+		if (!emp) return { ok: false, mensagem: "Token válido, mas a empresa (UUID) não foi encontrada nesta conta DevNota" };
+		return { ok: true, mensagem: "Conectado à DevNota", empresa: emp };
 	}
 }

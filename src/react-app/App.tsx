@@ -3,8 +3,9 @@ import { api, type Me } from "./lib/api";
 import Login from "./pages/Login";
 import Pdv from "./pages/Pdv";
 import Produtos from "./pages/Produtos";
+import Configuracoes from "./pages/Configuracoes";
 
-type Tela = "pdv" | "produtos";
+type Tela = "pdv" | "produtos" | "config";
 
 export default function App() {
 	const [me, setMe] = useState<Me | null | undefined>(undefined);
@@ -28,8 +29,11 @@ export default function App() {
 			<header className="flex items-center gap-4 bg-slate-900 px-4 py-2 text-sm text-slate-200">
 				<strong className="text-white">PDV Express</strong>
 				<span>{me.tenant.nome_fantasia || me.tenant.razao_social}</span>
+				{me.tenant.ambiente === "SANDBOX" && (
+					<span className="rounded bg-amber-400 px-2 py-0.5 text-xs font-semibold text-amber-950">MODO TREINO · notas fictícias</span>
+				)}
 				{me.tenant.ambiente === "HOMOLOGACAO" && (
-					<span className="rounded bg-amber-400 px-2 py-0.5 text-xs font-semibold text-amber-950">MODO TREINO (homologação)</span>
+					<span className="rounded bg-sky-400 px-2 py-0.5 text-xs font-semibold text-sky-950">HOMOLOGAÇÃO · sem valor fiscal</span>
 				)}
 				<nav className="ml-auto flex gap-1">
 					<button className={`rounded px-3 py-1 ${tela === "pdv" ? "bg-slate-700" : "hover:bg-slate-800"}`} onClick={() => setTela("pdv")}>
@@ -40,6 +44,11 @@ export default function App() {
 							Produtos
 						</button>
 					)}
+					{me.user.papel === "GERENTE" && (
+						<button className={`rounded px-3 py-1 ${tela === "config" ? "bg-slate-700" : "hover:bg-slate-800"}`} onClick={() => setTela("config")}>
+							Configurações
+						</button>
+					)}
 				</nav>
 				<span>
 					{me.user.nome} · {me.user.papel.toLowerCase()}
@@ -48,7 +57,9 @@ export default function App() {
 					Sair
 				</button>
 			</header>
-			<main className="min-h-0 flex-1">{tela === "pdv" ? <Pdv me={me} /> : <Produtos />}</main>
+			<main className="min-h-0 flex-1">
+				{tela === "pdv" ? <Pdv me={me} /> : tela === "produtos" ? <Produtos /> : <Configuracoes onSalvo={carregar} />}
+			</main>
 		</div>
 	);
 }

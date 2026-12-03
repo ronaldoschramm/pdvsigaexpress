@@ -68,7 +68,7 @@ export const authRoutes = new Hono<AppEnv>()
 
 		await db.batch([
 			db
-				.prepare("INSERT INTO tenants (id, slug, cnpj, razao_social, nome_fantasia, uf, regime) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")
+				.prepare("INSERT INTO tenants (id, slug, cnpj, razao_social, nome_fantasia, uf, regime, ambiente) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'SANDBOX')")
 				.bind(tenantId, slug, d.cnpj, d.razaoSocial, d.nomeFantasia ?? null, d.uf, d.regime),
 			db
 				.prepare("INSERT INTO users (id, tenant_id, nome, email, senha_hash, pin_hash, papel, limite_desconto_pct) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'GERENTE', 100)")
@@ -112,7 +112,7 @@ export const authRoutes = new Hono<AppEnv>()
 		const tenant = await c
 			.get("tdb")
 			.tenant(
-				"id, slug, cnpj, razao_social, nome_fantasia, uf, regime, ambiente, serie_nfce, chave_pix, (devnota_token_enc IS NOT NULL) AS devnota_configurado",
+				"id, slug, cnpj, razao_social, nome_fantasia, uf, regime, ambiente, serie_nfce, chave_pix, devnota_company_uuid, (devnota_token_enc IS NOT NULL) AS devnota_configurado",
 			);
 		return c.json({ user: { id: a.userId, nome: a.nome, papel: a.papel, limiteDescontoPct: a.limiteDescontoPct }, tenant });
 	})

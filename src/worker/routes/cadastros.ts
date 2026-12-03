@@ -104,35 +104,55 @@ export const userRoutes = new Hono<AppEnv>()
 	});
 
 const tenantSettingsSchema = z.object({
-	nomeFantasia: z.string().optional(),
-	ie: z.string().optional(),
-	ambiente: z.enum(["HOMOLOGACAO", "PRODUCAO"]).optional(),
+	nomeFantasia: z.string().trim().max(60).optional(),
+	ie: z.string().trim().max(20).optional(),
+	ambiente: z.enum(["SANDBOX", "HOMOLOGACAO", "PRODUCAO"]).optional(),
 	serieNfce: z.number().int().min(1).max(999).optional(),
-	chavePix: z.string().max(77).optional(),
-	devnotaToken: z.string().min(10).optional(),
-	endereco: z
-		.object({
-			logradouro: z.string(), numero: z.string(), bairro: z.string(),
-			municipio: z.string(), codigoMunicipio: z.string().regex(/^\d{7}$/), cep: z.string(),
-		})
-		.optional(),
+	chavePix: z.string().trim().max(77).optional(),
+	devnotaCompanyUuid: z.union([z.string().uuid("UUID da empresa DevNota inválido"), z.literal("")]).optional(),
+	/** Token próprio da loja (opcional). Sem ele, vale o token da plataforma (secret DEVNOTA_TOKEN). "" remove. */
+	devnotaToken: z.union([z.string().min(10), z.literal("")]).optional(),
 });
 
-export const tenantRoutes = new Hono<AppEnv>().put("/", requireGerente, async (c) => {
-	const s = tenantSettingsSchema.parse(await c.req.json());
-	const tdb = c.get("tdb");
-	const token = s.devnotaToken ? await encryptSecret(c.env, s.devnotaToken) : null;
-	await c.env.DB.prepare(
-		`UPDATE tenants SET
-		   nome_fantasia = COALESCE(?2, nome_fantasia), ie = COALESCE(?3, ie), ambiente = COALESCE(?4, ambiente),
-		   serie_nfce = COALESCE(?5, serie_nfce), chave_pix = COALESCE(?6, chave_pix),
-		   devnota_token_enc = COALESCE(?7, devnota_token_enc), endereco_json = COALESCE(?8, endereco_json)
-		 WHERE id = ?1`,
-	)
-		.bind(
-			tdb.tenantId, s.nomeFantasia ?? null, s.ie ?? null, s.ambiente ?? null, s.serieNfce ?? null,
-			s.chavePix ?? null, token, s.endereco ? JSON.stringify(s.endereco) : null,
+const TENANT_COLS =
+	"id, slug, cnpj, razao_social, nome_fantasia, ie, uf, regime, ambiente, serie_nfce, chave_pix, devnota_company_uuid, (devnota_token_enc IS NOT NULL) AS devnota_token_proprio";
+
+export const tenantRoutes = new Hono<AppEnv>()
+	.get("/", async (c) => {
+		const env = c.env as Env & { DEVNOTA_TOKEN?: string };
+		return c.json({ tenant: await c.get("tdb").tenant(TENANT_COLS), devnotaTokenPlataforma: !!env.DEVNOTA_TOKEN });
+	})
+	.put("/", requireGerente, async (c) => {
+		const s = tenantSettingsSchema.parse(await c.req.json());
+		const tdb = c.get("tdb");
+		if (s.ambiente === "PRODUCAO") {
+			const t = await tdb.tenant<{ ie: string | null; devnota_company_uuid: string | null }>("ie, devnota_company_uuid");
+			const ie = s.ie ?? t?.ie;
+			const comp = s.devnotaCompanyUuid ?? t?.devnota_company_uuid;
+			if (!ie || !comp) throw new HTTPException(422, { message: "Para ativar PRODUÇÃO informe a Inscrição Estadual e o UUID da empresa na DevNota" });
+		}
+		const token = s.devnotaToken ? await encryptSecret(c.env, s.devnotaToken) : null;
+		await c.env.DB.prepare(
+			`UPDATE tenants SET
+			   nome_fantasia = COALESCE(?2, nome_fantasia), ie = COALESCE(?3, ie), ambiente = COALESCE(?4, ambiente),
+			   serie_nfce = COALESCE(?5, serie_nfce), chave_pix = COALESCE(?6, chave_pix),
+			   devnota_company_uuid = CASE WHEN ?7 IS NULL THEN devnota_company_uuid WHEN ?7 = '' THEN NULL ELSE ?7 END,
+			   devnota_token_enc = CASE WHEN ?9 = 1 THEN NULL WHEN ?8 IS NULL THEN devnota_token_enc ELSE ?8 END
+			 WHERE id = ?1`,
 		)
-		.run();
-	return c.json({ ok: true });
-});
+			.bind(
+				tdb.tenantId, s.nomeFantasia ?? null, s.ie ?? null, s.ambiente ?? null, s.serieNfce ?? null, s.chavePix ?? null,
+				s.devnotaCompanyUuid ?? null, token, s.devnotaToken === "" ? 1 : 0,
+			)
+			.run();
+		await tdb.run(
+			"INSERT INTO audit_log (tenant_id, id, user_id, acao, dados_json) VALUES (?1, ?2, ?3, 'CONFIG_LOJA', ?4)",
+			crypto.randomUUID(), c.get("auth").userId, JSON.stringify({ ...s, devnotaToken: s.devnotaToken ? "***" : undefined }),
+		);
+		return c.json({ ok: true });
+	})
+	/** Testa a conexão com a DevNota usando a configuração atual da loja. */
+	.get("/devnota", requireGerente, async (c) => {
+		const { tenantId } = c.get("auth");
+		return c.json(await c.env.TENANT.get(c.env.TENANT.idFromName(tenantId)).diagnostico(tenantId));
+	});

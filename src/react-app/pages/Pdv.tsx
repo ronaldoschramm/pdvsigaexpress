@@ -57,6 +57,7 @@ export default function Pdv({ me }: { me: Me }) {
 	const [aviso, setAviso] = useState<{ tipo: "ok" | "erro" | "info"; texto: string } | null>(null);
 	const [pendentes, setPendentes] = useState(() => lerFila(tenantId).length);
 	const [cupom, setCupom] = useState<CupomDados | null>(null);
+	const [danfe, setDanfe] = useState<string | null>(null);
 	const buscaRef = useRef<HTMLInputElement>(null);
 
 	const total = useMemo(() => carrinho.reduce((a, i) => a + subtotalItem(i), 0) - descontoCent, [carrinho, descontoCent]);
@@ -131,6 +132,7 @@ export default function Pdv({ me }: { me: Me }) {
 		};
 		limpar();
 		setModal(null);
+		setDanfe(null);
 
 		const s = await sincronizar(tenantId);
 		setPendentes(s.pendentes);
@@ -142,13 +144,22 @@ export default function Pdv({ me }: { me: Me }) {
 			} else {
 				setAviso({ tipo: "info", texto: "Emitindo NFC-e…" });
 				try {
-					const r = await api<{ ok: boolean; status: string; mensagem?: string; doc?: { chave: string; numero: number; serie: number; qrcode_url: string } }>(
+					const r = await api<{ ok: boolean; status: string; mensagem?: string; emissor?: string; doc?: { chave: string; numero: number; serie: number; qrcode_url: string | null; danfe_url: string | null } }>(
 						`/sales/${venda.id}/nfce`,
 						{ method: "POST" },
 					);
 					if (r.ok && r.doc) {
-						dadosCupom.fiscal = r.doc;
-						setAviso({ tipo: "ok", texto: `NFC-e ${r.doc.numero} autorizada` });
+						dadosCupom.fiscal = { ...r.doc, qrcode_url: r.doc.qrcode_url ?? "" };
+						const simulado = r.emissor === "simulado" ? " (SIMULADA — emissor fiscal não configurado)" : "";
+						setAviso({ tipo: "ok", texto: `NFC-e ${r.doc.numero} autorizada${simulado}` });
+						// DANFCE oficial (com QR Code) gerado pela DevNota: abre para imprimir
+						if (r.doc.danfe_url) {
+							setDanfe(r.doc.danfe_url);
+							window.open(r.doc.danfe_url, "_blank", "noopener");
+							setCupom(null);
+							focar();
+							return;
+						}
 					} else setAviso({ tipo: r.status === "REJEITADA" ? "erro" : "info", texto: r.mensagem ?? r.status });
 				} catch (e) {
 					setAviso({ tipo: "erro", texto: (e as Error).message });
@@ -313,6 +324,11 @@ export default function Pdv({ me }: { me: Me }) {
 					</div>
 				)}
 
+				{danfe && (
+					<a href={danfe} target="_blank" rel="noopener" className="rounded-xl bg-emerald-100 py-3 text-center font-semibold text-emerald-900 hover:bg-emerald-200">
+						🖨 Imprimir DANFCE (NFC-e)
+					</a>
+				)}
 				<div className="grid grid-cols-2 gap-2 text-sm">
 					{(
 						[

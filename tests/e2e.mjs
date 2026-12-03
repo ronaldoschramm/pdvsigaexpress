@@ -125,3 +125,21 @@ ok(r.json.result[0].ok === false && /limite/.test(r.json.result[0].erro), "opera
 r = await A("/sales/sync", { body: { sales: [{ id: crypto.randomUUID(), tipo: "GERENCIAL", criadoEm: new Date().toISOString(), descontoCent: 50, itens: [{ productId: coca, qtdMilesimos: 1000, precoCent: 1099 }], pagamentos: [{ forma: "PIX", valorCent: 1049 }] }] } });
 ok(r.json.result[0].ok, "operador: desconto dentro do limite aceito");
 ok((await A("/auth/me")).json.user.limiteDescontoPct === 5, "me informa o limite de desconto do operador");
+
+// Configurações da loja + proteção de produção
+r = await M("/tenant");
+ok(r.json.tenant.ambiente === "SANDBOX", "loja nova começa em modo treino (SANDBOX)");
+ok(!("devnota_token_enc" in r.json.tenant), "token DevNota nunca volta para o navegador");
+r = await M("/tenant", { method: "PUT", body: { ambiente: "PRODUCAO" } });
+ok(r.status === 422, "produção sem IE e UUID DevNota é recusada");
+r = await M("/tenant", { method: "PUT", body: { devnotaCompanyUuid: "nao-e-uuid" } });
+ok(r.status === 400, "UUID DevNota inválido recusado");
+r = await M("/tenant/devnota");
+ok(r.json.ok === true && /SIMULADO/.test(r.json.mensagem), `diagnóstico sem token: ${r.json.mensagem}`);
+r = await M("/tenant", { method: "PUT", body: { ie: "123456789", devnotaCompanyUuid: crypto.randomUUID(), ambiente: "PRODUCAO", chavePix: "pix@loja.test" } });
+ok(r.status === 200, "configuração de produção salva");
+const sp = crypto.randomUUID();
+await M("/sales/sync", { body: { sales: [{ id: sp, tipo: "FISCAL", criadoEm: new Date().toISOString(), itens: [{ productId: pM, qtdMilesimos: 1000, precoCent: 1800 }], pagamentos: [{ forma: "PIX", valorCent: 1800 }] }] } });
+r = await M(`/sales/${sp}/nfce`, { method: "POST" });
+ok(r.json.ok === false && /não configurado/.test(r.json.mensagem), `produção sem token NÃO gera nota simulada: "${r.json.mensagem}"`);
+ok((await A("/tenant", { method: "PUT", body: { ambiente: "SANDBOX" } })).status === 403, "operador não altera configurações");

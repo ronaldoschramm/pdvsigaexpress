@@ -27,7 +27,7 @@ export interface Me {
 	user: { id: string; nome: string; papel: "GERENTE" | "OPERADOR"; limiteDescontoPct: number };
 	tenant: {
 		id: string; slug: string; cnpj: string; razao_social: string; nome_fantasia: string | null; uf: string;
-		regime: string; ambiente: "HOMOLOGACAO" | "PRODUCAO"; serie_nfce: number; chave_pix: string | null; devnota_configurado: number;
+		regime: string; ambiente: "SANDBOX" | "HOMOLOGACAO" | "PRODUCAO"; devnota_company_uuid: string | null; serie_nfce: number; chave_pix: string | null; devnota_configurado: number;
 	};
 }
 

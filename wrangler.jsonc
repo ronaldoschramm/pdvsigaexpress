@@ -29,8 +29,11 @@
 	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["TenantDO"] }],
 	"triggers": { "crons": ["*/5 * * * *"] },
 	"vars": {
-		"FISCAL_PROVIDER": "mock",
+		"FISCAL_PROVIDER": "auto",
 		"DEVNOTA_BASE_URL": "https://api.devnota.com.br"
 	}
-	// Secrets (wrangler secret put / .dev.vars): SECRETS_KEY (base64 de 32 bytes para AES-GCM)
+	// Secrets (wrangler secret put / .dev.vars):
+	//   SECRETS_KEY   base64 de 32 bytes (AES-GCM)
+	//   DEVNOTA_TOKEN token da conta DevNota da plataforma (opcional; sem ele o emissor é simulado fora de produção)
+	// FISCAL_PROVIDER: "auto" usa DevNota quando há token; "mock" força o simulado
 }
