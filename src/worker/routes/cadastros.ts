@@ -75,32 +75,104 @@ export const fiscalProfileRoutes = new Hono<AppEnv>().get("/", async (c) =>
 	}),
 );
 
+const pin = z.string().regex(/^\d{4,6}$/, "PIN de 4 a 6 números");
 const userSchema = z.object({
-	nome: z.string().trim().min(2),
-	pin: z.string().regex(/^\d{4}$/),
+	nome: z.string().trim().min(2, "Informe o nome").max(60),
+	pin,
 	papel: z.enum(["GERENTE", "OPERADOR"]).default("OPERADOR"),
 	limiteDescontoPct: z.number().int().min(0).max(100).default(5),
+	/** Gerente pode ter e-mail e senha para entrar pelo login (além do PIN). */
+	email: z.union([z.email("E-mail inválido"), z.literal("")]).optional(),
+	senha: z.string().min(8, "Senha com pelo menos 8 caracteres").optional(),
+});
+const userUpdateSchema = z.object({
+	nome: z.string().trim().min(2).max(60).optional(),
+	pin: pin.optional(),
+	papel: z.enum(["GERENTE", "OPERADOR"]).optional(),
+	limiteDescontoPct: z.number().int().min(0).max(100).optional(),
+	ativo: z.boolean().optional(),
 });
 
+type UserRow = { id: string; nome: string; papel: string; ativo: number; email: string | null };
+
 export const userRoutes = new Hono<AppEnv>()
-	/** Lista para a tela "quem vai operar o caixa?" (sem hashes). */
-	.get("/", async (c) =>
-		c.json({
-			users: await c
-				.get("tdb")
-				.all("SELECT id, nome, papel, limite_desconto_pct FROM users WHERE tenant_id = ?1 AND ativo = 1 ORDER BY nome"),
-		}),
-	)
+	/**
+	 * Gerente: todos os usuários (inclusive inativos) para a tela Operadores.
+	 * Demais: só os ativos, para a tela "quem vai operar o caixa?". Nunca devolve hashes.
+	 */
+	.get("/", async (c) => {
+		const tdb = c.get("tdb");
+		if (c.get("auth").papel === "GERENTE") {
+			return c.json({
+				users: await tdb.all(
+					`SELECT id, nome, email, papel, limite_desconto_pct, ativo, (pin_hash IS NOT NULL) AS tem_pin, criado_em
+					   FROM users WHERE tenant_id = ?1 ORDER BY ativo DESC, nome`,
+				),
+			});
+		}
+		return c.json({ users: await tdb.all("SELECT id, nome, papel FROM users WHERE tenant_id = ?1 AND ativo = 1 ORDER BY nome") });
+	})
+
 	.post("/", requireGerente, async (c) => {
 		const u = userSchema.parse(await c.req.json());
+		if (u.email && !u.senha) throw new HTTPException(422, { message: "Informe a senha para o login por e-mail" });
+		if (u.email && u.papel !== "GERENTE") throw new HTTPException(422, { message: "Só gerente entra por e-mail; operador usa o PIN" });
 		const id = uuid();
-		await c
-			.get("tdb")
-			.run(
-				"INSERT INTO users (tenant_id, id, nome, pin_hash, papel, limite_desconto_pct) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-				id, u.nome, await hashSecret(u.pin), u.papel, u.limiteDescontoPct,
-			);
+		const tdb = c.get("tdb");
+		try {
+			await tdb.batch([
+				tdb.prepare(
+					"INSERT INTO users (tenant_id, id, nome, email, senha_hash, pin_hash, papel, limite_desconto_pct) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+					id, u.nome, u.email || null, u.email && u.senha ? await hashSecret(u.senha) : null, await hashSecret(u.pin), u.papel,
+					u.papel === "GERENTE" ? Math.max(u.limiteDescontoPct, 0) : u.limiteDescontoPct,
+				),
+				tdb.prepare(
+					"INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, 'USUARIO_CRIADO', ?4, ?5)",
+					uuid(), c.get("auth").userId, id, JSON.stringify({ nome: u.nome, papel: u.papel, limiteDescontoPct: u.limiteDescontoPct }),
+				),
+			]);
+		} catch (e) {
+			if (/UNIQUE/i.test(String(e))) throw new HTTPException(409, { message: "Este e-mail já está em uso" });
+			throw e;
+		}
 		return c.json({ id }, 201);
+	})
+
+	.put("/:id", requireGerente, async (c) => {
+		const d = userUpdateSchema.parse(await c.req.json());
+		const id = c.req.param("id");
+		const { userId } = c.get("auth");
+		const tdb = c.get("tdb");
+		const alvo = await tdb.first<UserRow>("SELECT id, nome, papel, ativo, email FROM users WHERE tenant_id = ?1 AND id = ?2", id);
+		if (!alvo) throw new HTTPException(404, { message: "Usuário não encontrado" });
+
+		const perdeGerencia = alvo.papel === "GERENTE" && (d.papel === "OPERADOR" || d.ativo === false);
+		if (perdeGerencia) {
+			if (id === userId) throw new HTTPException(422, { message: "Você não pode tirar o seu próprio acesso de gerente. Peça a outro gerente." });
+			const outros = await tdb.first<{ n: number }>(
+				"SELECT COUNT(*) AS n FROM users WHERE tenant_id = ?1 AND papel = 'GERENTE' AND ativo = 1 AND id <> ?2", id,
+			);
+			if (!outros?.n) throw new HTTPException(422, { message: "A loja precisa ter pelo menos um gerente ativo" });
+		}
+
+		const stmts = [
+			tdb.prepare(
+				`UPDATE users SET nome = COALESCE(?3, nome), papel = COALESCE(?4, papel), limite_desconto_pct = COALESCE(?5, limite_desconto_pct),
+				        ativo = COALESCE(?6, ativo), pin_hash = COALESCE(?7, pin_hash)
+				  WHERE tenant_id = ?1 AND id = ?2`,
+				id, d.nome ?? null, d.papel ?? null, d.limiteDescontoPct ?? null, d.ativo === undefined ? null : d.ativo ? 1 : 0, d.pin ? await hashSecret(d.pin) : null,
+			),
+			tdb.prepare(
+				"INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, 'USUARIO_ALTERADO', ?4, ?5)",
+				uuid(), userId, id, JSON.stringify({ ...d, pin: d.pin ? "***" : undefined }),
+			),
+		];
+		// PIN novo libera um bloqueio por tentativas erradas.
+		if (d.pin) stmts.push(tdb.prepare("INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo) VALUES (?1, ?2, ?3, 'PIN_REDEFINIDO', ?4)", uuid(), userId, id));
+		// Desativado ou rebaixado: derruba as sessões abertas dele (o acesso muda na hora).
+		if (d.ativo === false || perdeGerencia) stmts.push(tdb.prepare("DELETE FROM sessions WHERE tenant_id = ?1 AND user_id = ?2", id));
+		await tdb.batch(stmts);
+		return c.json({ ok: true });
 	});
 
 const tenantSettingsSchema = z.object({

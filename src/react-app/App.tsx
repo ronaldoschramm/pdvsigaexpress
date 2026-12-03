@@ -5,12 +5,15 @@ import Pdv from "./pages/Pdv";
 import Produtos from "./pages/Produtos";
 import Configuracoes from "./pages/Configuracoes";
 import { diasParaVencer } from "./pages/CadastroFiscal";
+import Operadores from "./pages/Operadores";
+import TrocarOperador from "./components/TrocarOperador";
 
-type Tela = "pdv" | "produtos" | "config";
+type Tela = "pdv" | "produtos" | "operadores" | "config";
 
 export default function App() {
 	const [me, setMe] = useState<Me | null | undefined>(undefined);
 	const [tela, setTela] = useState<Tela>("pdv");
+	const [trocando, setTrocando] = useState(false);
 
 	const carregar = useCallback(() => {
 		api<Me>("/auth/me").then(setMe).catch(() => setMe(null));
@@ -46,6 +49,7 @@ export default function App() {
 						[
 							["pdv", "Caixa", true],
 							["produtos", "Produtos", me.user.papel === "GERENTE"],
+							["operadores", "Operadores", me.user.papel === "GERENTE"],
 							["config", "Configurações", me.user.papel === "GERENTE"],
 						] as const
 					)
@@ -69,7 +73,14 @@ export default function App() {
 						<div className="font-medium text-white">{me.user.nome}</div>
 						<div className="text-[11px] capitalize text-slate-500">{me.user.papel.toLowerCase()}</div>
 					</div>
-					<button className="ml-1 rounded-lg px-2.5 py-1.5 text-slate-400 hover:bg-white/5 hover:text-white" onClick={sair} title="Sair">
+					<button
+						className="ml-1 rounded-lg px-2.5 py-1.5 font-medium text-emerald-300 hover:bg-white/5 hover:text-emerald-200"
+						onClick={() => setTrocando(true)}
+						title="Outra pessoa vai assumir o caixa"
+					>
+						Trocar operador
+					</button>
+					<button className="rounded-lg px-2.5 py-1.5 text-slate-400 hover:bg-white/5 hover:text-white" onClick={sair} title="Sair deste aparelho (precisa do e-mail e senha do gerente para entrar de novo)">
 						Sair
 					</button>
 				</div>
@@ -82,8 +93,27 @@ export default function App() {
 				</button>
 			)}
 			<main className="min-h-0 flex-1">
-				{tela === "pdv" ? <Pdv me={me} /> : tela === "produtos" ? <Produtos /> : <Configuracoes onSalvo={carregar} />}
+				{tela === "pdv" || me.user.papel !== "GERENTE" ? (
+					<Pdv key={me.user.id} me={me} />
+				) : tela === "produtos" ? (
+					<Produtos />
+				) : tela === "operadores" ? (
+					<Operadores me={me} />
+				) : (
+					<Configuracoes onSalvo={carregar} />
+				)}
 			</main>
+			{trocando && (
+				<TrocarOperador
+					me={me}
+					onFechar={() => setTrocando(false)}
+					onTrocou={() => {
+						setTrocando(false);
+						setTela("pdv");
+						carregar();
+					}}
+				/>
+			)}
 		</div>
 	);
 }

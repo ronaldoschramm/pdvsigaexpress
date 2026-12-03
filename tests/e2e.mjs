@@ -202,3 +202,30 @@ ok(r.status === 200 && r.json.relatorio.diferenca.DINHEIRO === 0 && r.json.relat
 ok(r.json.relatorio.vendas.qtd === 2 && r.json.relatorio.vendas.canceladas === 1, "relatório conta vendas e canceladas");
 ok((await B("/caixa")).json.caixa === null && (await B("/caixa/fechar", { body: { contado: { DINHEIRO: 0, PIX: 0, DEBITO: 0, CREDITO: 0 } } })).status === 409, "caixa fechado; não fecha duas vezes");
 ok((await A("/caixa/fechar", { body: { contado: { DINHEIRO: 5000, PIX: 0, DEBITO: 0, CREDITO: 0 } } })).json.relatorio?.diferenca.DINHEIRO === 0, "operador fecha o próprio caixa");
+
+// Operadores: cadastro, permissões, bloqueio de PIN e desativação (loja B, gerente)
+r = await B("/users");
+const gerenteB = r.json.users.find((u) => u.papel === "GERENTE");
+ok("tem_pin" in gerenteB && "ativo" in gerenteB && !("pin_hash" in gerenteB), "gerente vê a lista completa, sem hashes");
+r = await A("/users");
+ok(r.json.users.every((u) => !("limite_desconto_pct" in u) && !("email" in u)), "operador vê só nome e papel");
+ok((await B("/users", { body: { nome: "Duda", pin: "12", papel: "OPERADOR" } })).status === 400, "PIN curto recusado");
+ok((await B("/users", { body: { nome: "Duda", pin: "1234", papel: "OPERADOR", email: `duda${sfx}@b.test`, senha: "senha-forte-1" } })).status === 422, "operador não entra por e-mail");
+r = await B("/users", { body: { nome: "Duda Lima", pin: "2468", papel: "OPERADOR", limiteDescontoPct: 10 } });
+const duda = r.json.id;
+ok(r.status === 201, "gerente cadastra operador");
+ok((await A(`/users/${duda}`, { method: "PUT", body: { limiteDescontoPct: 100 } })).status === 403, "operador não altera usuários");
+ok((await M(`/users/${duda}`, { method: "PUT", body: { ativo: false } })).status === 404, "gerente de outra loja não altera o operador");
+ok((await B(`/users/${gerenteB.id}`, { method: "PUT", body: { papel: "OPERADOR" } })).status === 422, "gerente não tira o próprio acesso de gerente");
+const C = client();
+await C("/auth/login", { body: { email: `bia${sfx}@b.test`, senha: "senha1234" } });
+let st = [];
+for (let i = 0; i < 5; i++) st.push((await C("/auth/pin", { body: { userId: duda, pin: "0000" } })).status);
+ok(st.every((x) => x === 401), "5 PINs errados → 401");
+r = await C("/auth/pin", { body: { userId: duda, pin: "2468" } });
+ok(r.status === 429 && /bloqueado/.test(r.json.erro), "6ª tentativa bloqueada mesmo com o PIN certo");
+await B(`/users/${duda}`, { method: "PUT", body: { pin: "1357" } });
+r = await C("/auth/pin", { body: { userId: duda, pin: "1357" } });
+ok(r.status === 200 && (await C("/auth/me")).json.user.nome === "Duda Lima", "PIN novo do gerente libera o bloqueio e troca o operador");
+await B(`/users/${duda}`, { method: "PUT", body: { ativo: false } });
+ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na hora");

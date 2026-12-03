@@ -18,11 +18,14 @@ const signupSchema = z.object({
 	nome: z.string().min(2),
 	email: z.email().toLowerCase(),
 	senha: z.string().min(8, "Senha com no mínimo 8 caracteres"),
-	pin: z.string().regex(/^\d{4}$/, "PIN de 4 dígitos"),
+	pin: z.string().regex(/^\d{4,6}$/, "PIN de 4 a 6 números"),
 });
 
 const loginSchema = z.object({ email: z.email().toLowerCase(), senha: z.string().min(1) });
-const pinSchema = z.object({ userId: z.string().uuid(), pin: z.string().regex(/^\d{4}$/) });
+const pinSchema = z.object({ userId: z.string().uuid(), pin: z.string().regex(/^\d{4,6}$/, "PIN de 4 a 6 números") });
+/** PIN curto: depois de 5 erros em 15 minutos o usuário fica bloqueado para PIN nesse período. */
+const PIN_MAX_ERROS = 5;
+const PIN_JANELA_MIN = 15;
 
 async function openSession(c: Context<AppEnv>, tenantId: string, userId: string) {
 	const token = randomToken();
@@ -127,7 +130,22 @@ export const authRoutes = new Hono<AppEnv>()
 			"SELECT id, pin_hash FROM users WHERE tenant_id = ?1 AND id = ?2 AND ativo = 1",
 			userId,
 		);
-		if (!u || !(await verifySecret(pin, u.pin_hash))) throw new HTTPException(401, { message: "PIN inválido" });
+		if (!u || !u.pin_hash) throw new HTTPException(401, { message: "PIN inválido" });
+		const erros = await tdb.first<{ n: number }>(
+			`SELECT COUNT(*) AS n FROM audit_log
+			  WHERE tenant_id = ?1 AND acao = 'PIN_INVALIDO' AND alvo = ?2
+			    AND em > MAX(strftime('%Y-%m-%dT%H:%M:%fZ','now', ?3),
+			                 COALESCE((SELECT MAX(em) FROM audit_log WHERE tenant_id = ?1 AND acao = 'PIN_REDEFINIDO' AND alvo = ?2), ''))`,
+			u.id, `-${PIN_JANELA_MIN} minutes`,
+		);
+		if ((erros?.n ?? 0) >= PIN_MAX_ERROS) {
+			throw new HTTPException(429, { message: `PIN bloqueado por ${PIN_JANELA_MIN} minutos depois de ${PIN_MAX_ERROS} tentativas erradas. O gerente pode trocar o PIN em Operadores.` });
+		}
+		if (!(await verifySecret(pin, u.pin_hash))) {
+			await tdb.run("INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo) VALUES (?1, ?2, ?3, 'PIN_INVALIDO', ?4)", uuid(), c.get("auth").userId, u.id);
+			const resta = PIN_MAX_ERROS - (erros?.n ?? 0) - 1;
+			throw new HTTPException(401, { message: resta > 0 ? `PIN incorreto. ${resta} tentativa(s) restante(s).` : `PIN bloqueado por ${PIN_JANELA_MIN} minutos.` });
+		}
 		await c.env.DB.prepare("DELETE FROM sessions WHERE id = ?1").bind(c.get("auth").sessionId).run();
 		await openSession(c, tdb.tenantId, u.id);
 		return c.json({ ok: true });

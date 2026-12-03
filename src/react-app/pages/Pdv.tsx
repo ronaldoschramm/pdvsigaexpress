@@ -3,6 +3,7 @@ import { api, brl, parseCent, type Me, type Product } from "../lib/api";
 import { enfileirar, lerFila, sincronizar, type VendaLocal } from "../lib/fila";
 import Cupom, { type CupomDados } from "../components/Cupom";
 import UltimasVendas from "../components/UltimasVendas";
+import { caixaAtual } from "../lib/estado";
 import { AbrirCaixa, ImpressaoFechamento, JanelaCaixa, type CaixaAberto, type Relatorio } from "../components/Caixa";
 
 interface ItemCarrinho {
@@ -249,6 +250,14 @@ export default function Pdv({ me }: { me: Me }) {
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
 	});
+
+	// Avisa o cabeçalho (troca de operador) se há venda em andamento.
+	useEffect(() => {
+		caixaAtual.vendaAberta = carrinho.length > 0;
+		return () => {
+			caixaAtual.vendaAberta = false;
+		};
+	}, [carrinho.length]);
 
 	// Se itens forem removidos e o desconto no total passar a ser maior que a venda, zera o desconto.
 	useEffect(() => {
