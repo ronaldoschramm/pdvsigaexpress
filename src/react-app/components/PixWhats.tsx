@@ -103,7 +103,7 @@ export function mensagemCupom(d: CupomDados, link: string | null) {
 		l.push("", `NFC-e nº ${d.fiscal.numero} série ${d.fiscal.serie}`);
 		if (link) l.push(`Consulte sua nota: ${link}`);
 	} else l.push("", "Comprovante não fiscal.");
-	l.push("", "Obrigado pela preferência!");
+	l.push("", d.mensagem || "Obrigado pela preferência!");
 	return l.join("\n");
 }
 

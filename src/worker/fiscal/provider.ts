@@ -33,6 +33,8 @@ export interface NfcePayload {
 	destinatario: { documento: string } | null;
 	itens: NfceItem[];
 	pagamentos: { forma: string; valor: number; troco: number }[];
+	/** Informações de interesse do contribuinte (infCpl), impressas no DANFE NFC-e. */
+	informacoesComplementares?: string | null;
 }
 
 export type EmissaoResultado =
@@ -195,6 +197,7 @@ export class DevNotaProvider implements FiscalProvider {
 			serie: p.serie,
 			...(p.destinatario ? { cliente: { cpfCnpj: p.destinatario.documento } } : {}),
 			pedido: {
+				...(p.informacoesComplementares ? { informacoesComplementares: p.informacoesComplementares.slice(0, 5000) } : {}),
 				pagamento: {
 					formas: p.pagamentos.map((f) => ({ tipo: FORMA_DEVNOTA[f.forma] ?? "Outros", valor: r2(f.valor) })),
 				},

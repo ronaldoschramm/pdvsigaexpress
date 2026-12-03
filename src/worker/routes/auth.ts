@@ -116,7 +116,7 @@ export const authRoutes = new Hono<AppEnv>()
 		const tenant = await c
 			.get("tdb")
 			.tenant(
-				"id, slug, cnpj, razao_social, nome_fantasia, uf, regime, ambiente, serie_nfce, chave_pix, municipio, devnota_company_uuid, certificado_validade, (devnota_token_enc IS NOT NULL) AS devnota_configurado",
+				"id, slug, cnpj, razao_social, nome_fantasia, uf, regime, ambiente, serie_nfce, chave_pix, municipio, devnota_company_uuid, certificado_validade, (devnota_token_enc IS NOT NULL) AS devnota_configurado, logo_versao, cupom_mensagem, cupom_msg_inicio, cupom_msg_fim",
 			);
 		return c.json({ user: { id: a.userId, nome: a.nome, papel: a.papel, limiteDescontoPct: a.limiteDescontoPct }, tenant });
 	})

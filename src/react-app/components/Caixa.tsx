@@ -421,7 +421,7 @@ function VerRelatorio({ r, onImprimir, onConcluir }: { r: Relatorio; onImprimir:
 
 /** Relatório de fechamento para a impressora térmica (área #cupom do CSS de impressão). */
 export function ImpressaoFechamento({ r, loja }: { r: Relatorio; loja: string }) {
-	const linha = <div>{"-".repeat(42)}</div>;
+	const linha = <div style={{ borderTop: "1px dashed #000", margin: "1.5mm 0" }} />;
 	const l = (a: string, b: string) => (
 		<div style={{ display: "flex", justifyContent: "space-between" }}>
 			<span>{a}</span>

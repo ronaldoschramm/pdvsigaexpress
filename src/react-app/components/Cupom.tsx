@@ -10,6 +10,8 @@ export interface CupomDados {
 	cpf: string | null;
 	data: string;
 	fiscal: { chave: string; numero: number; serie: number; qrcode_url: string } | null;
+	/** Mensagem da loja (ex.: "Boas Festas!"), já filtrada pelo período de validade. */
+	mensagem?: string | null;
 }
 
 const cnpjFmt = (c: string) => c.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
@@ -18,10 +20,11 @@ const cnpjFmt = (c: string) => c.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/
  * Layout para impressora térmica 80 mm (CSS em index.css, @media print).
  * Versão MVP: o DANFE NFC-e oficial (com QR Code renderizado) entra na Sprint 4.
  */
-export default function Cupom({ dados: d }: { dados: CupomDados }) {
-	const linha = <div>{"-".repeat(42)}</div>;
+export default function Cupom({ dados: d, logo, id = "cupom" }: { dados: CupomDados; logo?: string | null; id?: string }) {
+	const linha = <div style={{ borderTop: "1px dashed #000", margin: "1.5mm 0" }} />;
 	return (
-		<div id="cupom">
+		<div id={id}>
+			{logo && <img src={logo} alt="" style={{ display: "block", margin: "0 auto 2mm", maxWidth: "48mm", maxHeight: "24mm" }} />}
 			<div style={{ textAlign: "center", fontWeight: "bold" }}>{d.loja}</div>
 			<div style={{ textAlign: "center" }}>CNPJ {cnpjFmt(d.cnpj)}</div>
 			{linha}
@@ -77,6 +80,12 @@ export default function Cupom({ dados: d }: { dados: CupomDados }) {
 				</>
 			)}
 			<div>{new Date(d.data).toLocaleString("pt-BR")}</div>
+			{d.mensagem && (
+				<>
+					{linha}
+					<div style={{ textAlign: "center", whiteSpace: "pre-line", fontWeight: "bold" }}>{d.mensagem}</div>
+				</>
+			)}
 		</div>
 	);
 }

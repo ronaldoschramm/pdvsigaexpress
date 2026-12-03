@@ -6,6 +6,7 @@ import { DevNotaProvider, MockProvider, type Ambiente, type CancelResultado, typ
 import { traduzirRejeicao } from "../fiscal/mensagens";
 import { CRT, type Regime } from "../lib/fiscal-templates";
 import { grupoIbsCbs, hojeBrasilia, type GrupoIbsCbs } from "../fiscal/ibscbs";
+import { mensagemVigente } from "../lib/cupom";
 
 interface TenantFiscal {
 	cnpj: string;
@@ -23,6 +24,9 @@ interface TenantFiscal {
 	cbs_pct: number | null;
 	ibs_uf_pct: number | null;
 	ibs_mun_pct: number | null;
+	cupom_mensagem: string | null;
+	cupom_msg_inicio: string | null;
+	cupom_msg_fim: string | null;
 }
 
 /** Prazo para cancelar NFC-e após a autorização (regra nacional da NFC-e). */
@@ -205,6 +209,8 @@ export class TenantDO extends DurableObject<Env> {
 				ibsCbs: ibsCbs[k],
 			})),
 			pagamentos: pags.map((p) => ({ forma: p.forma, valor: (p.valor_cent - p.troco_cent) / 100, troco: p.troco_cent / 100 })),
+			// Mensagem da loja (ex.: Boas Festas) no campo de interesse do contribuinte, impresso no DANFE NFC-e
+			informacoesComplementares: mensagemVigente(tenant, dia),
 		};
 
 		if (!anterior) {
@@ -362,6 +368,27 @@ export class TenantDO extends DurableObject<Env> {
 			),
 		]);
 		return { ok: true as const, status: "CANCELADA", mensagem: `NFC-e ${doc.numero} cancelada` };
+	}
+
+	/** Próximo número da NFC-e na série e o menor valor aceito (depois da maior nota já gravada). */
+	async numeracaoInfo(tenantId: string, serie: number) {
+		const tdb = new TenantDb(this.env.DB, tenantId);
+		const max = (await tdb.first<{ m: number | null }>("SELECT MAX(numero) AS m FROM fiscal_docs WHERE tenant_id = ?1 AND serie = ?2", serie))?.m ?? 0;
+		const row = this.ctx.storage.sql.exec<{ ultimo: number }>("SELECT ultimo FROM numeracao WHERE serie = ?", serie).toArray()[0];
+		return { serie, proximo: (row?.ultimo ?? max) + 1, minimo: max + 1 };
+	}
+
+	/**
+	 * Define o próximo número da NFC-e (ex.: continuar a numeração do sistema anterior).
+	 * Nunca abaixo da maior nota já gravada nesta série: o índice único também impede repetir número.
+	 */
+	async definirProximoNumero(tenantId: string, serie: number, proximo: number) {
+		const info = await this.numeracaoInfo(tenantId, serie);
+		if (proximo < info.minimo) {
+			return { ok: false as const, mensagem: `O próximo número precisa ser ${info.minimo} ou maior: a NFC-e nº ${info.minimo - 1} da série ${serie} já foi emitida por este PDV.` };
+		}
+		this.ctx.storage.sql.exec("INSERT OR REPLACE INTO numeracao (serie, ultimo) VALUES (?, ?)", serie, proximo - 1);
+		return { ok: true as const, anterior: info.proximo, proximo };
 	}
 
 	/** Diagnóstico da conexão com a DevNota (tela de configurações). */

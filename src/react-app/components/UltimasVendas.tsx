@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, brl, type Me } from "../lib/api";
 import type { CupomDados } from "./Cupom";
+import { mensagemVigente } from "../lib/cupomLoja";
 import { EnviarWhatsApp } from "./PixWhats";
 
 interface VendaLista {
@@ -112,6 +113,7 @@ export default function UltimasVendas({
 			cpf: d.sale.customer_doc,
 			data: d.sale.criado_em,
 			fiscal: doc ? { chave: doc.chave ?? "", numero: doc.numero, serie: doc.serie, qrcode_url: doc.qrcode_url ?? "" } : null,
+			mensagem: mensagemVigente(me.tenant),
 		};
 	}
 

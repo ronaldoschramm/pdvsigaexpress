@@ -2,6 +2,8 @@ import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../lib/api";
 import CadastroFiscal from "./CadastroFiscal";
 import ReformaTributaria from "./ReformaTributaria";
+import PersonalizarCupom from "./PersonalizarCupom";
+import ProximaNfce from "./ProximaNfce";
 import { normalizarChavePix } from "../lib/pix";
 
 interface Tenant {
@@ -111,6 +113,7 @@ export default function Configuracoes({ onSalvo }: { onSalvo: () => void }) {
 						Série da NFC-e
 						<input name="serieNfce" type="number" min={1} max={999} defaultValue={t.serie_nfce} className={input} />
 					</label>
+					<ProximaNfce key={t.serie_nfce} />
 				</section>
 
 				<section className="space-y-2 rounded-xl bg-white p-5 shadow">
@@ -144,6 +147,7 @@ export default function Configuracoes({ onSalvo }: { onSalvo: () => void }) {
 						onSalvo();
 					}}
 				/>
+				<PersonalizarCupom loja={t.nome_fantasia || t.razao_social} cnpj={t.cnpj} onSalvo={onSalvo} />
 				<ReformaTributaria />
 			</div>
 		</div>

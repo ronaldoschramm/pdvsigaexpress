@@ -11,8 +11,8 @@ export class ApiError extends Error {
 export async function api<T = unknown>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
 	const res = await fetch(`/api${path}`, {
 		method: init.method ?? (init.body ? "POST" : "GET"),
-		headers: init.body ? { "Content-Type": "application/json" } : undefined,
-		body: init.body ? JSON.stringify(init.body) : undefined,
+		headers: init.body ? { "Content-Type": init.body instanceof Blob ? init.body.type || "application/octet-stream" : "application/json" } : undefined,
+		body: init.body instanceof Blob ? init.body : init.body ? JSON.stringify(init.body) : undefined,
 		credentials: "same-origin",
 	});
 	const json = await res.json().catch(() => ({}));
@@ -28,6 +28,7 @@ export interface Me {
 	tenant: {
 		id: string; slug: string; cnpj: string; razao_social: string; nome_fantasia: string | null; uf: string;
 		regime: string; ambiente: "SANDBOX" | "HOMOLOGACAO" | "PRODUCAO"; devnota_company_uuid: string | null; certificado_validade: string | null; serie_nfce: number; chave_pix: string | null; municipio: string | null; devnota_configurado: number;
+		logo_versao: string | null; cupom_mensagem: string | null; cupom_msg_inicio: string | null; cupom_msg_fim: string | null;
 	};
 }
 

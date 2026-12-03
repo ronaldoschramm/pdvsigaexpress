@@ -3,6 +3,7 @@ import { api, brl, parseCent, type Me, type Product } from "../lib/api";
 import { enfileirar, lerFila, sincronizar, type VendaLocal } from "../lib/fila";
 import { kvGet, kvSet } from "../lib/idb";
 import Cupom, { type CupomDados } from "../components/Cupom";
+import { mensagemVigente, useLogoLoja } from "../lib/cupomLoja";
 import UltimasVendas from "../components/UltimasVendas";
 import { caixaAtual } from "../lib/estado";
 import { normalizarChavePix } from "../lib/pix";
@@ -56,6 +57,7 @@ function useCatalogo(tenantId: string) {
 export default function Pdv({ me }: { me: Me }) {
 	const tenantId = me.tenant.id;
 	const { produtos, atualizar: atualizarCatalogo } = useCatalogo(tenantId);
+	const logo = useLogoLoja(tenantId, me.tenant.logo_versao);
 	const [busca, setBusca] = useState("");
 	const [carrinho, setCarrinho] = useState<ItemCarrinho[]>([]);
 	const [sel, setSel] = useState(-1);
@@ -158,6 +160,7 @@ export default function Pdv({ me }: { me: Me }) {
 			pagamentos,
 			cpf: cpf || null,
 			fiscal: null,
+			mensagem: mensagemVigente(me.tenant),
 			data: venda.criadoEm,
 		};
 		limpar();
@@ -614,7 +617,7 @@ export default function Pdv({ me }: { me: Me }) {
 					}}
 				/>
 			)}
-			{cupom && <Cupom dados={cupom} />}
+			{cupom && <Cupom dados={cupom} logo={logo} />}
 			{!cupom && impressao && <ImpressaoFechamento r={impressao} loja={me.tenant.nome_fantasia || me.tenant.razao_social} />}
 		</div>
 	);

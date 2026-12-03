@@ -299,3 +299,61 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 	await N(`/tenant/fiscal/ibscbs/perfis/${pn.perfis[0].id}`, { method: "PUT", body: { cst: "200", cclasstrib: "200028", reducaoPct: 60 } });
 	ok((await N("/tenant/fiscal/ibscbs")).json.perfis[0].ibscbs_reducao_pct === 60, "perfil com redução de 60% salvo");
 }
+
+// Cupom: logotipo, mensagem e próxima NFC-e
+{
+	const P = client();
+	let r = await P("/auth/signup", { body: { cnpj: `44555666${sfx}`, razaoSocial: "Loja do Cupom Ltda", uf: "SC", regime: "SIMPLES", nome: "Cris", email: `cris${sfx}@c.test`, senha: "senha1234", pin: "4321" } });
+	ok(r.status === 201, "loja do cupom criada");
+	r = await P("/tenant/cupom");
+	ok(r.status === 200 && r.json.logoVersao === null && r.json.mensagem === "", "cupom começa sem logotipo e sem mensagem");
+	ok((await P("/tenant/cupom", { method: "PUT", body: { mensagem: "a\nb\nc\nd", inicio: null, fim: null } })).status === 400, "mensagem com 4 linhas recusada");
+	ok((await P("/tenant/cupom", { method: "PUT", body: { mensagem: "Oi", inicio: "2026-12-20", fim: "2026-12-10" } })).status === 400, "período invertido recusado");
+	ok((await P("/tenant/cupom", { method: "PUT", body: { mensagem: "Boas Festas!\nFeliz 2027", inicio: "2026-12-01", fim: "2099-01-06" } })).status === 200, "mensagem de Boas Festas salva");
+	r = await P("/auth/me");
+	ok(r.json.tenant.cupom_mensagem === "Boas Festas!\nFeliz 2027" && r.json.tenant.cupom_msg_fim === "2099-01-06", "/me traz a mensagem do cupom");
+
+	// logotipo: PNG 1x1
+	const png = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg=="), (ch) => ch.charCodeAt(0));
+	const subir = (corpo, tipo = "image/png") => fetch(BASE + "/tenant/cupom/logo", { method: "PUT", headers: { cookie: P.cookie(), "content-type": tipo }, body: corpo });
+	ok((await subir("isto não é imagem", "text/plain")).status === 415, "arquivo que não é PNG/JPEG recusado");
+	ok((await subir(new Uint8Array(210 * 1024).fill(1))).status === 413, "logotipo acima de 200 KB recusado");
+	const up = await subir(png);
+	const upj = await up.json();
+	ok(up.status === 200 && /^[0-9a-f]{8}$/.test(upj.logoVersao) && typeof upj.devnota === "string", `logotipo salvo (${upj.devnota})`);
+	const baixado = await fetch(`${BASE}/tenant/cupom/logo?v=${upj.logoVersao}`, { headers: { cookie: P.cookie() } });
+	ok(baixado.status === 200 && (await baixado.arrayBuffer()).byteLength === png.length, "logotipo baixado igual ao enviado");
+	ok((await fetch(`${BASE}/tenant/cupom/logo`)).status === 401, "logotipo exige login");
+	ok((await fetch(`${BASE}/tenant/cupom/logo`, { headers: { cookie: B.cookie() } })).status === 404, "outra loja não vê este logotipo");
+	ok((await P("/auth/me")).json.tenant.logo_versao === upj.logoVersao, "/me traz a versão do logotipo");
+
+	// próxima NFC-e
+	const prod = (await P("/products", { body: { descricao: "Panetone", codigo: "1", precoCent: 3990, unidade: "UN", ncm: "19052090" } })).json.id;
+	await P("/caixa/abrir", { body: { fundoCent: 0 } });
+	const vender = async () => {
+		const id = crypto.randomUUID();
+		await P("/sales/sync", { body: { sales: [{ id, tipo: "FISCAL", criadoEm: new Date().toISOString(), itens: [{ productId: prod, qtdMilesimos: 1000, precoCent: 3990 }], pagamentos: [{ forma: "DINHEIRO", valorCent: 3990, trocoCent: 0 }] }] } });
+		return (await P(`/sales/${id}/nfce`, { method: "POST" })).json;
+	};
+	r = await P("/tenant/numeracao");
+	ok(r.json.proximo === 1 && r.json.minimo === 1 && r.json.serie === 1, "loja nova: próxima NFC-e nº 1");
+	ok((await vender()).doc?.numero === 1, "primeira NFC-e nº 1");
+	ok((await P("/tenant/numeracao", { method: "PUT", body: { proximo: 1 } })).status === 409, "não volta para número já emitido");
+	ok((await P("/tenant/numeracao", { method: "PUT", body: { proximo: 1501 } })).status === 200, "continua a numeração do sistema anterior (1501)");
+	ok((await vender()).doc?.numero === 1501, "NFC-e seguinte sai com nº 1501");
+	r = await P("/tenant/numeracao");
+	ok(r.json.proximo === 1502 && r.json.minimo === 1502, "próximo 1502 e mínimo 1502");
+	ok((await P("/tenant/numeracao", { method: "PUT", body: { proximo: 1000 } })).status === 409, "não aceita número abaixo da última nota");
+	ok((await P("/tenant/numeracao", { method: "PUT", body: { proximo: 0 } })).status === 400, "número zero recusado");
+
+	r = await fetch(BASE + "/tenant/cupom/logo", { method: "DELETE", headers: { cookie: P.cookie() } });
+	ok(r.status === 200 && (await P("/auth/me")).json.tenant.logo_versao === null, "logotipo removido");
+
+	// operador (troca de operador no mesmo caixa) não altera cupom nem numeração
+	const op = (await P("/users", { body: { nome: "Op Cupom", papel: "OPERADOR", pin: "9876" } })).json;
+	r = await P("/auth/pin", { body: { userId: op.id, pin: "9876" } });
+	ok(r.status === 200 && (await P("/auth/me")).json.user.papel === "OPERADOR", "operador assumiu o caixa");
+	ok((await P("/tenant/cupom", { method: "PUT", body: { mensagem: "x", inicio: null, fim: null } })).status === 403, "operador não altera a mensagem");
+	ok((await P("/tenant/numeracao", { method: "PUT", body: { proximo: 9999 } })).status === 403, "operador não altera a numeração");
+	ok((await P("/tenant/cupom")).status === 200, "operador lê a configuração do cupom (para imprimir)");
+}
