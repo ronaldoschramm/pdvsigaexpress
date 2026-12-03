@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, brl, type Me, semNfce } from "../lib/api";
 import type { CupomDados } from "./Cupom";
-import { mensagemVigente } from "../lib/cupomLoja";
+import { mensagemVigente, cabecalhoLoja } from "../lib/cupomLoja";
 import { EnviarWhatsApp } from "./PixWhats";
 
 interface VendaLista {
@@ -102,8 +102,7 @@ export default function UltimasVendas({
 		const d = await api<Detalhe>(`/sales/${id}`);
 		const doc = [...d.docs].reverse().find((x) => x.status === "AUTORIZADA") ?? null;
 		return {
-			loja: me.tenant.nome_fantasia || me.tenant.razao_social,
-			cnpj: me.tenant.cnpj,
+			...cabecalhoLoja(me.tenant),
 			itens: d.itens.map((i) => ({
 				descricao: i.descricao, qtd: fmtQtd(i.qtd_milesimos, i.unidade), un: i.unidade, unit: i.preco_cent,
 				total: Math.round((i.preco_cent * i.qtd_milesimos) / 1000) - i.desconto_cent,

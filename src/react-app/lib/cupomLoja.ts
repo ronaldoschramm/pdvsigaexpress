@@ -14,6 +14,8 @@ export function mensagemVigente(t: Pick<Me["tenant"], "cupom_mensagem" | "cupom_
 	return m;
 }
 
+export { cabecalhoLoja, telefoneFmt, type CabecalhoLoja } from "./cabecalho";
+
 /** Largura útil da impressora térmica de 80 mm a 203 dpi é ~576 pontos; o logotipo ocupa até 2/3 dela. */
 const LARGURA_MAX = 384;
 const ALTURA_MAX = 192;

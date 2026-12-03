@@ -30,6 +30,8 @@ export interface Me {
 		regime: string; ambiente: "SANDBOX" | "HOMOLOGACAO" | "PRODUCAO"; devnota_company_uuid: string | null; certificado_validade: string | null; serie_nfce: number; chave_pix: string | null; municipio: string | null; devnota_configurado: number;
 		logo_versao: string | null; cupom_mensagem: string | null; cupom_msg_inicio: string | null; cupom_msg_fim: string | null;
 		plano?: string;
+		ie?: string | null; telefone?: string | null; logradouro?: string | null; numero?: string | null;
+		complemento?: string | null; bairro?: string | null; cep?: string | null;
 	};
 }
 

@@ -199,13 +199,19 @@ const tenantSettingsSchema = z.object({
 	ambiente: z.enum(["SANDBOX", "HOMOLOGACAO", "PRODUCAO"]).optional(),
 	serieNfce: z.number().int().min(1).max(999).optional(),
 	chavePix: z.string().trim().max(77).optional(),
+	/** Telefone/WhatsApp da loja com DDD (10 ou 11 dígitos). "" remove. */
+	telefone: z
+		.string()
+		.transform((s) => s.replace(/\D/g, ""))
+		.pipe(z.string().regex(/^(\d{10,11})?$/, "Telefone inválido: use DDD + número"))
+		.optional(),
 	devnotaCompanyUuid: z.union([z.string().uuid("UUID da empresa DevNota inválido"), z.literal("")]).optional(),
 	/** Token próprio da loja (opcional). Sem ele, vale o token da plataforma (secret DEVNOTA_TOKEN). "" remove. */
 	devnotaToken: z.union([z.string().min(10), z.literal("")]).optional(),
 });
 
 const TENANT_COLS =
-	"id, slug, cnpj, razao_social, nome_fantasia, ie, uf, regime, ambiente, serie_nfce, chave_pix, devnota_company_uuid, (devnota_token_enc IS NOT NULL) AS devnota_token_proprio";
+	"id, slug, cnpj, razao_social, nome_fantasia, ie, uf, regime, ambiente, serie_nfce, chave_pix, devnota_company_uuid, (devnota_token_enc IS NOT NULL) AS devnota_token_proprio, telefone, logradouro, numero, complemento, bairro, municipio, cep";
 
 export const tenantRoutes = new Hono<AppEnv>()
 	.get("/", async (c) => {
@@ -226,13 +232,14 @@ export const tenantRoutes = new Hono<AppEnv>()
 			`UPDATE tenants SET
 			   nome_fantasia = COALESCE(?2, nome_fantasia), ie = COALESCE(?3, ie), ambiente = COALESCE(?4, ambiente),
 			   serie_nfce = COALESCE(?5, serie_nfce), chave_pix = COALESCE(?6, chave_pix),
+			   telefone = CASE WHEN ?10 IS NULL THEN telefone WHEN ?10 = '' THEN NULL ELSE ?10 END,
 			   devnota_company_uuid = CASE WHEN ?7 IS NULL THEN devnota_company_uuid WHEN ?7 = '' THEN NULL ELSE ?7 END,
 			   devnota_token_enc = CASE WHEN ?9 = 1 THEN NULL WHEN ?8 IS NULL THEN devnota_token_enc ELSE ?8 END
 			 WHERE id = ?1`,
 		)
 			.bind(
 				tdb.tenantId, s.nomeFantasia ?? null, s.ie ?? null, s.ambiente ?? null, s.serieNfce ?? null, s.chavePix ?? null,
-				s.devnotaCompanyUuid ?? null, token, s.devnotaToken === "" ? 1 : 0,
+				s.devnotaCompanyUuid ?? null, token, s.devnotaToken === "" ? 1 : 0, s.telefone ?? null,
 			)
 			.run();
 		await tdb.run(

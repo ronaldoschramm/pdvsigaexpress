@@ -434,3 +434,17 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 	ok(loja && !("devnota_token_enc" in loja) && !("senha_hash" in loja), "administração não expõe segredos");
 }
 
+
+// Telefone da loja no cupom
+{
+	const A = client();
+	await A("/auth/signup", { body: { cnpj: `22333444${sfx}`, razaoSocial: "Loja do Telefone Ltda", nomeFantasia: "Mercadinho A", uf: "SP", nome: "Tel", email: `tel${sfx}@t.test`, senha: "senha1234", pin: "1234" } });
+	let r = await A("/tenant", { method: "PUT", body: { telefone: "(11) 98765-4321" } });
+	ok(r.status === 200 && (await A("/auth/me")).json.tenant.telefone === "11987654321", "telefone da loja salvo (só dígitos)");
+	ok((await A("/tenant", { method: "PUT", body: { telefone: "123" } })).status === 400, "telefone sem DDD recusado");
+	ok((await A("/tenant", { method: "PUT", body: { nomeFantasia: "Mercadinho A" } })).status === 200 && (await A("/auth/me")).json.tenant.telefone === "11987654321", "salvar outra configuração mantém o telefone");
+	await A("/tenant", { method: "PUT", body: { telefone: "" } });
+	ok((await A("/auth/me")).json.tenant.telefone === null, "telefone removido");
+	const me = (await A("/auth/me")).json.tenant;
+	ok("logradouro" in me && "bairro" in me && "cep" in me && "ie" in me, "/me traz endereço e IE para o topo do cupom");
+}

@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
+import type { CabecalhoLoja } from "../lib/cupomLoja";
 import { api } from "../lib/api";
 import Cupom, { type CupomDados } from "../components/Cupom";
 import { definirPapel, imprimirCupom, PAPEIS, papelAtual, type Papel } from "../lib/impressao";
 
 /** Papel da impressora DESTE computador (fica guardado no navegador do caixa). */
-export default function ImpressoraConfig({ loja, cnpj }: { loja: string; cnpj: string }) {
+export default function ImpressoraConfig({ cab }: { cab: CabecalhoLoja }) {
 	const [papel, setPapel] = useState<Papel>(papelAtual());
 	const [teste, setTeste] = useState<{ logo: string | null; mensagem: string | null } | null>(null);
 
@@ -19,7 +20,7 @@ export default function ImpressoraConfig({ loja, cnpj }: { loja: string; cnpj: s
 	}
 
 	const exemplo: CupomDados = {
-		loja, cnpj, data: new Date().toISOString(), cpf: null, descontoCent: 0, totalCent: 1250, fiscal: null,
+		...cab, data: new Date().toISOString(), cpf: null, descontoCent: 0, totalCent: 1250, fiscal: null,
 		itens: [{ descricao: "TESTE DE IMPRESSAO", qtd: "1", un: "UN", unit: 1250, total: 1250 }],
 		pagamentos: [{ forma: "DINHEIRO", valorCent: 1250, trocoCent: 0 }],
 		mensagem: teste?.mensagem ?? null,

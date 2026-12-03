@@ -3,7 +3,7 @@ import { api, brl, parseCent, type Me, type Product, semNfce } from "../lib/api"
 import { enfileirar, lerFila, sincronizar, type VendaLocal } from "../lib/fila";
 import { kvGet, kvSet } from "../lib/idb";
 import Cupom, { type CupomDados } from "../components/Cupom";
-import { mensagemVigente, useLogoLoja } from "../lib/cupomLoja";
+import { mensagemVigente, useLogoLoja, cabecalhoLoja } from "../lib/cupomLoja";
 import { imprimirCupom } from "../lib/impressao";
 import LeitorCamera, { cameraDisponivel } from "../components/LeitorCamera";
 
@@ -173,8 +173,7 @@ export default function Pdv({ me }: { me: Me }) {
 			return;
 		}
 		const dadosCupom: CupomDados = {
-			loja: me.tenant.nome_fantasia || me.tenant.razao_social,
-			cnpj: me.tenant.cnpj,
+			...cabecalhoLoja(me.tenant),
 			itens: carrinho.map((i) => ({ descricao: i.product.descricao, qtd: fmtQtd(i.qtdMilesimos, i.product.unidade), un: i.product.unidade, unit: i.precoCent, total: subtotalItem(i) })),
 			descontoCent,
 			totalCent: total,

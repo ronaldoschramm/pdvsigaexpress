@@ -1,0 +1,11 @@
+import { cabecalhoLoja, telefoneFmt } from "../src/react-app/lib/cabecalho.ts";
+let falhas = 0;
+const ok = (c: boolean, m: string) => { console.log(c ? "ok -" : "FALHOU:", m); if (!c) falhas++; };
+const c = cabecalhoLoja({ razao_social: "Padaria São João Ltda", nome_fantasia: "Padaria São João", cnpj: "12345678000190", uf: "SP", ie: "123456789", telefone: "11987654321", logradouro: "Rua das Flores", numero: "123", complemento: null, bairro: "Centro", municipio: "São Paulo", cep: "01234567" });
+ok(c.loja === "Padaria São João" && c.razao === "Padaria São João Ltda" && c.ie === "123456789", "nome fantasia, razão social e IE");
+ok(c.endereco[0] === "Rua das Flores, 123 - Centro" && c.endereco[1] === "São Paulo/SP - CEP 01234-567", `endereço em 2 linhas (${c.endereco.join(" | ")})`);
+ok(c.telefone === "(11) 98765-4321" && telefoneFmt("1134567890") === "(11) 3456-7890", "celular e fixo formatados");
+const v = cabecalhoLoja({ razao_social: "Loja X", nome_fantasia: null, cnpj: "1", uf: "PR" });
+ok(v.loja === "Loja X" && v.endereco.length === 0 && v.telefone === null && v.ie === null, "sem endereço e sem telefone: não imprime linhas vazias");
+ok(cabecalhoLoja({ razao_social: "Y", nome_fantasia: null, cnpj: "1", uf: "SC", logradouro: "Rod. SC-401", numero: "", bairro: null, municipio: "Florianópolis", cep: null }).endereco.join(" | ") === "Rod. SC-401, S/N | Florianópolis/SC", "sem número vira S/N; sem CEP não imprime 'CEP'");
+process.exitCode = falhas ? 1 : 0;

@@ -3,6 +3,11 @@ import { brl } from "../lib/api";
 export interface CupomDados {
 	loja: string;
 	cnpj: string;
+	/** Razão social, IE, endereço e telefone da loja (lib/cupomLoja.ts: cabecalhoLoja). */
+	razao?: string;
+	ie?: string | null;
+	endereco?: string[];
+	telefone?: string | null;
 	itens: { descricao: string; qtd: string; un: string; unit: number; total: number }[];
 	descontoCent: number;
 	totalCent: number;
@@ -26,7 +31,17 @@ export default function Cupom({ dados: d, logo, id = "cupom" }: { dados: CupomDa
 		<div id={id}>
 			{logo && <img src={logo} alt="" style={{ display: "block", margin: "0 auto 2mm", maxWidth: "48mm", maxHeight: "24mm" }} />}
 			<div style={{ textAlign: "center", fontWeight: "bold" }}>{d.loja}</div>
-			<div style={{ textAlign: "center" }}>CNPJ {cnpjFmt(d.cnpj)}</div>
+			{d.razao && d.razao !== d.loja && <div style={{ textAlign: "center" }}>{d.razao}</div>}
+			<div style={{ textAlign: "center" }}>
+				CNPJ {cnpjFmt(d.cnpj)}
+				{d.ie ? ` IE ${d.ie}` : ""}
+			</div>
+			{d.endereco?.map((l, n) => (
+				<div key={n} style={{ textAlign: "center" }}>
+					{l}
+				</div>
+			))}
+			{d.telefone && <div style={{ textAlign: "center" }}>Tel/WhatsApp: {d.telefone}</div>}
 			{linha}
 			<div style={{ textAlign: "center", fontWeight: "bold" }}>
 				{d.fiscal ? `NFC-e nº ${d.fiscal.numero} Série ${d.fiscal.serie}` : "COMPROVANTE GERENCIAL"}

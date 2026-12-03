@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { CabecalhoLoja } from "../lib/cupomLoja";
 import { api } from "../lib/api";
 import Cupom, { type CupomDados } from "../components/Cupom";
 import { converterLogo, hojeBrasilia, logoParaTela, mensagemVigente } from "../lib/cupomLoja";
@@ -16,7 +17,7 @@ function periodoFestas(hoje = hojeBrasilia()) {
 }
 
 /** Logotipo e mensagem impressos no cupom fiscal e no gerencial. */
-export default function PersonalizarCupom({ loja, cnpj, onSalvo }: { loja: string; cnpj: string; onSalvo: () => void }) {
+export default function PersonalizarCupom({ cab, onSalvo }: { cab: CabecalhoLoja; onSalvo: () => void }) {
 	const [cfg, setCfg] = useState<Config | null>(null);
 	const [mensagem, setMensagem] = useState("");
 	const [inicio, setInicio] = useState("");
@@ -115,7 +116,7 @@ export default function PersonalizarCupom({ loja, cnpj, onSalvo }: { loja: strin
 	const vigente = mensagemVigente({ cupom_mensagem: mensagem, cupom_msg_inicio: inicio || null, cupom_msg_fim: fim || null });
 	const mudouMensagem = mensagem !== cfg.mensagem || (inicio || null) !== cfg.inicio || (fim || null) !== cfg.fim;
 	const exemplo: CupomDados = {
-		loja, cnpj, data: new Date().toISOString(), cpf: null, descontoCent: 0, totalCent: 1250, fiscal: null,
+		...cab, data: new Date().toISOString(), cpf: null, descontoCent: 0, totalCent: 1250, fiscal: null,
 		itens: [{ descricao: "PRODUTO DE EXEMPLO", qtd: "1", un: "UN", unit: 1250, total: 1250 }],
 		pagamentos: [{ forma: "DINHEIRO", valorCent: 1250, trocoCent: 0 }],
 		mensagem: mensagem.trim() || null,

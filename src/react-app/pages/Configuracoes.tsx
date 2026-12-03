@@ -7,11 +7,13 @@ import ProximaNfce from "./ProximaNfce";
 import ImpressoraConfig from "./ImpressoraConfig";
 import PlanoLoja from "./PlanoLoja";
 import { normalizarChavePix } from "../lib/pix";
+import { cabecalhoLoja, telefoneFmt } from "../lib/cupomLoja";
 
 interface Tenant {
 	cnpj: string; razao_social: string; nome_fantasia: string | null; ie: string | null; uf: string; regime: string;
 	ambiente: "SANDBOX" | "HOMOLOGACAO" | "PRODUCAO"; serie_nfce: number; chave_pix: string | null;
 	devnota_company_uuid: string | null; devnota_token_proprio: number;
+	telefone: string | null; logradouro: string | null; numero: string | null; complemento: string | null; bairro: string | null; municipio: string | null; cep: string | null;
 }
 
 const input = "w-full rounded border border-slate-300 px-3 py-2 focus:border-slate-900 focus:outline-none";
@@ -53,6 +55,7 @@ export default function Configuracoes({ onSalvo }: { onSalvo: () => void }) {
 					ambiente: f.ambiente,
 					serieNfce: Number(f.serieNfce),
 					chavePix: f.chavePix,
+						telefone: f.telefone,
 					...(f.devnotaToken ? { devnotaToken: f.devnotaToken.trim() } : {}),
 				},
 			});
@@ -94,6 +97,14 @@ export default function Configuracoes({ onSalvo }: { onSalvo: () => void }) {
 						Nome fantasia (aparece no cupom)
 						<input name="nomeFantasia" defaultValue={t.nome_fantasia ?? ""} className={input} />
 					</label>
+					<label className="block text-sm">
+						Telefone / WhatsApp da loja (aparece no cupom)
+						<input name="telefone" type="tel" inputMode="tel" defaultValue={t.telefone ? telefoneFmt(t.telefone) : ""} placeholder="(11) 98765-4321" className={input} />
+					</label>
+					<p className="text-xs text-slate-500">
+						O endereço que sai no cupom vem do <strong>Cadastro fiscal</strong> (mais abaixo):{" "}
+						{cabecalhoLoja(t).endereco.join(" · ") || "ainda não preenchido"}.
+					</p>
 					<label className="block text-sm">
 						Chave Pix da loja
 						<input name="chavePix" defaultValue={t.chave_pix ?? ""} placeholder="CNPJ, e-mail, telefone ou aleatória" className={input} />
@@ -152,8 +163,8 @@ export default function Configuracoes({ onSalvo }: { onSalvo: () => void }) {
 						onSalvo();
 					}}
 				/>
-				<ImpressoraConfig loja={t.nome_fantasia || t.razao_social} cnpj={t.cnpj} />
-				<PersonalizarCupom loja={t.nome_fantasia || t.razao_social} cnpj={t.cnpj} onSalvo={onSalvo} />
+				<ImpressoraConfig cab={cabecalhoLoja(t)} />
+				<PersonalizarCupom cab={cabecalhoLoja(t)} onSalvo={onSalvo} />
 				<ReformaTributaria />
 			</div>
 		</div>
