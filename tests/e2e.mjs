@@ -464,3 +464,54 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 	const again = await D(`/sales/${v.id}/nfce`, { body: {} });
 	ok(again.json?.doc?.qrcode_url === doc.qrcode_url && again.json.doc.ambiente === "SANDBOX", "nota já autorizada devolve os dados do DANFCE (sem reemitir)");
 }
+
+// Estoque e importação do XML de compra
+{
+	const E = client();
+	const cnpjE = `55443322${sfx}`;
+	await E("/auth/signup", { body: { cnpj: cnpjE, razaoSocial: "Mercado do Estoque Ltda", uf: "SP", nome: "Edu", email: `edu${sfx}@e.test`, senha: "senha1234", pin: "1234" } });
+	const coca = (await E("/products", { body: { descricao: "Coca 2L", ean: "7894900011517", precoCent: 1099, ncm: "22021000" } })).json.id;
+	const estoque = async (id) => (await E("/estoque")).json.produtos.find((p) => p.id === id)?.estoque_milesimos;
+	ok((await estoque(coca)) === null, "produto novo sem controle de estoque");
+	ok((await E(`/estoque/${coca}`, { method: "PUT", body: { controlar: true, quantidade: 10000, minimo: 2000 } })).status === 200 && (await estoque(coca)) === 10000, "saldo inicial 10 UN");
+
+	const venda = { id: crypto.randomUUID(), tipo: "GERENCIAL", criadoEm: new Date().toISOString(), itens: [{ productId: coca, qtdMilesimos: 3000, precoCent: 1099 }], pagamentos: [{ forma: "DINHEIRO", valorCent: 3297 }] };
+	await E("/sales/sync", { body: { sales: [venda] } });
+	ok((await estoque(coca)) === 7000, "venda de 3 baixa o estoque (10 → 7)");
+	await E("/sales/sync", { body: { sales: [venda] } });
+	ok((await estoque(coca)) === 7000, "mesma venda reenviada pela fila offline não baixa de novo");
+	let r = await E(`/sales/${venda.id}/cancelar`, { body: { justificativa: "Cliente desistiu da compra" } });
+	ok(r.status === 200 && (await estoque(coca)) === 10000, "venda cancelada devolve ao estoque (7 → 10)");
+
+	const xml = `<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe"><NFe><infNFe Id="NFe3526129988877700016655001000004567${sfx}4567" versao="4.00">
+<ide><mod>55</mod><serie>1</serie><nNF>4567</nNF><dhEmi>2026-12-02T10:15:00-03:00</dhEmi></ide>
+<emit><CNPJ>99888777000166</CNPJ><xNome>Distribuidora Bom Gosto Ltda</xNome></emit><dest><CNPJ>${cnpjE}</CNPJ></dest>
+<det nItem="1"><prod><cProd>A-10</cProd><cEAN>7894900011517</cEAN><xProd>REFRIG COLA 2L CX 12</xProd><NCM>22021000</NCM><uCom>CX</uCom><qCom>3.0000</qCom><vUnCom>59.88</vUnCom><vProd>179.64</vProd></prod></det>
+<det nItem="2"><prod><cProd>B-7</cProd><cEAN>SEM GTIN</cEAN><xProd>QUEIJO MUSSARELA</xProd><NCM>04061010</NCM><uCom>KG</uCom><qCom>2.3500</qCom><vUnCom>38.90</vUnCom><vProd>91.42</vProd></prod></det>
+<total><ICMSTot><vNF>271.06</vNF></ICMSTot></total></infNFe></NFe></nfeProc>`;
+	const previa = async () => fetch(BASE + "/estoque/nfe/previa", { method: "POST", headers: { cookie: E.cookie(), "content-type": "application/xml" }, body: xml }).then(async (x) => ({ status: x.status, json: await x.json() }));
+	r = await previa();
+	ok(r.status === 200 && r.json.itens.length === 2 && r.json.itens[0].sugestao?.id === coca && r.json.itens[1].sugestao === null && r.json.itens[1].unidadePdv === "KG", "prévia: reconhece a Coca pelo código de barras; queijo é novo");
+	ok(r.json.jaImportadaEm === null && r.json.outroDestinatario === false && r.json.nfe.fornecedor.nome === "Distribuidora Bom Gosto Ltda", "prévia: nota nova, destinada a esta loja");
+	const itens = [
+		{ n: 1, productId: coca, fator: 12 },
+		{ n: 2, novo: { descricao: "Queijo mussarela", precoCent: 5990, unidade: "KG", ncm: "04061010" }, fator: 1 },
+	];
+	r = await E("/estoque/nfe/importar", { body: { xml, itens } });
+	ok(r.status === 200 && r.json.itens === 2 && r.json.criados === 1, "importação: 2 itens, 1 produto cadastrado");
+	const prods = (await E("/estoque")).json.produtos;
+	const c2 = prods.find((p) => p.id === coca), queijo = prods.find((p) => p.descricao === "Queijo mussarela");
+	ok(c2.estoque_milesimos === 10000 + 36000 && c2.custo_cent === 499, "Coca: 3 caixas × 12 = +36 UN, custo R$ 59,88 / 12 = R$ 4,99");
+	ok(queijo?.estoque_milesimos === 2350 && queijo.custo_cent === 3890 && queijo.unidade === "KG", "queijo cadastrado com 2,350 KG e custo");
+	ok((await E("/estoque/nfe/importar", { body: { xml, itens } })).status === 409 && (await estoque(coca)) === 46000, "a mesma NF-e não entra duas vezes");
+	ok((await previa()).json.jaImportadaEm !== null, "prévia avisa que a nota já foi importada");
+	r = await fetch(BASE + "/estoque/nfe/previa", { method: "POST", headers: { cookie: E.cookie() }, body: "<html/>" });
+	ok(r.status === 422, "arquivo que não é NF-e recusado");
+	ok((await E(`/estoque/${coca}/entrada`, { body: { qtdMilesimos: 4000, motivo: "Bonificação" } })).status === 200 && (await estoque(coca)) === 50000, "entrada manual +4");
+	const movs = (await E(`/estoque/${coca}/movimentos`)).json.movimentos.map((m) => m.tipo);
+	ok(["ENTRADA", "COMPRA", "CANCELAMENTO", "VENDA", "AJUSTE"].every((t) => movs.includes(t)), `histórico com todos os movimentos (${movs.join(", ")})`);
+	ok((await E(`/estoque/${coca}`, { method: "PUT", body: { controlar: false } })).status === 200 && (await estoque(coca)) === null, "desligar o controle de estoque");
+	const B2 = client();
+	await B2("/auth/signup", { body: { cnpj: `55443321${sfx}`, razaoSocial: "Outra Loja Ltda", uf: "SP", nome: "Outro", email: `outro${sfx}@e.test`, senha: "senha1234", pin: "1234" } });
+	ok((await B2(`/estoque/${coca}`, { method: "PUT", body: { controlar: true, quantidade: 1 } })).status === 404, "outra loja não mexe no estoque desta");
+}

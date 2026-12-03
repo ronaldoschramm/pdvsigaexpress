@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { estoqueRoutes } from "./routes/estoque";
 import { adminRoutes, planoRoutes } from "./routes/planos";
 import { HTTPException } from "hono/http-exception";
 import { ZodError } from "zod";
@@ -39,6 +40,7 @@ app.route("/tenant/plano", planoRoutes);
 app.route("/admin", adminRoutes);
 app.route("/tenant/fiscal", fiscalRoutes);
 app.route("/tenant", tenantRoutes);
+app.route("/estoque", estoqueRoutes);
 app.route("/products", productRoutes);
 app.route("/fiscal-profiles", fiscalProfileRoutes);
 app.route("/users", userRoutes);
