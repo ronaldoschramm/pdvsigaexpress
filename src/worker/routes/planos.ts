@@ -3,7 +3,29 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import type { AppEnv } from "../types";
 import { requireGerente } from "../middleware/auth";
-import { CODIGOS_PLANO, codigoPlano, contaDoMes, mesBrasilia, NOTA_EXTRA_CENT, PLANOS, SQL_NFCE_MES } from "../lib/planos";
+import { CODIGOS_PLANO, codigoPlano, contaDoMes, mesBrasilia, NOTA_EXTRA_CENT, PLANOS, SQL_NFCE_MES, type CodigoPlano } from "../lib/planos";
+import { hojeBrasilia, primeiroVencimento, situacao, SQL_ATRASO, TESTE_DIAS, CARENCIA_DIAS } from "../lib/cobranca";
+import { asaas, asaasConfigurado, gravarPagamento, sincronizarAssinatura, type AsaasPagamento } from "../lib/asaas";
+
+/** Situação da cobrança da loja da sessão (teste, em dia, atrasada, bloqueada). */
+export async function situacaoDaLoja(c: Context<AppEnv>) {
+	const tdb = c.get("tdb");
+	const hoje = hojeBrasilia();
+	const [t, a] = await Promise.all([
+		tdb.tenant<{ cobranca: string; teste_ate: string | null }>("cobranca, teste_ate"),
+		tdb.first<{ desde: string | null }>(SQL_ATRASO, hoje),
+	]);
+	const s = situacao(t?.cobranca ?? "TESTE", t?.teste_ate ?? null, a?.desde ?? null, hoje);
+	// sem Asaas configurado não há como pagar: ninguém é bloqueado
+	return asaasConfigurado(c.env) ? s : { ...s, bloqueado: false };
+}
+
+type LojaCobranca = {
+	cnpj: string; razao_social: string; telefone: string | null; plano: string; cobranca: string; teste_ate: string | null;
+	asaas_customer_id: string | null; asaas_subscription_id: string | null;
+};
+
+const descricaoPlano = (p: CodigoPlano) => `PDV SigaExpress - plano ${PLANOS[p].nome}`;
 
 /**
  * Administradores da plataforma (quem muda o plano das lojas): e-mails no secret ADMIN_EMAILS,
@@ -31,8 +53,76 @@ export const planoRoutes = new Hono<AppEnv>().get("/", requireGerente, async (c)
 		tdb.first<{ n: number }>("SELECT COUNT(*) AS n FROM users WHERE tenant_id = ?1 AND ativo = 1"),
 	]);
 	const plano = codigoPlano(t?.plano);
-	return c.json({ plano, ...catalogo(), uso: { mes, nfce: nfce?.n ?? 0, usuarios: usuarios?.n ?? 0 }, conta: contaDoMes(plano, nfce?.n ?? 0) });
-});
+	const [sit, pagamentos] = await Promise.all([
+		situacaoDaLoja(c),
+		tdb.all("SELECT id, descricao, valor_cent, vencimento, status, link, pago_em FROM billing_payments WHERE tenant_id = ?1 AND status <> 'DELETED' ORDER BY vencimento DESC LIMIT 12"),
+	]);
+	return c.json({
+		plano, ...catalogo(), uso: { mes, nfce: nfce?.n ?? 0, usuarios: usuarios?.n ?? 0 }, conta: contaDoMes(plano, nfce?.n ?? 0),
+		cobranca: { ...sit, carenciaDias: CARENCIA_DIAS, testeDias: TESTE_DIAS, configurada: asaasConfigurado(c.env), pagamentos },
+	});
+})
+	/**
+	 * Assina (ou troca) o plano. 1ª vez: cria o cliente e a assinatura mensal no Asaas, vencendo no dia
+	 * seguinte ao fim do teste. Já assinante: muda o valor da assinatura (inclusive a cobrança em aberto).
+	 */
+	.post("/assinar", requireGerente, async (c) => {
+		const { plano } = z.object({ plano: z.enum(CODIGOS_PLANO as [CodigoPlano, ...CodigoPlano[]]) }).parse(await c.req.json());
+		const tdb = c.get("tdb");
+		const { tenantId, userId, nome } = c.get("auth");
+		const t = await tdb.tenant<LojaCobranca>("cnpj, razao_social, telefone, plano, cobranca, teste_ate, asaas_customer_id, asaas_subscription_id");
+		if (!t) throw new HTTPException(404, { message: "Loja não encontrada" });
+		if (t.cobranca === "ISENTA") throw new HTTPException(409, { message: "O plano desta loja é definido pela administração da plataforma." });
+		if (t.cobranca === "ASSINANTE" && codigoPlano(t.plano) === plano) throw new HTTPException(409, { message: "A loja já está neste plano." });
+		const ativos = await tdb.first<{ n: number }>("SELECT COUNT(*) AS n FROM users WHERE tenant_id = ?1 AND ativo = 1");
+		if ((ativos?.n ?? 0) > PLANOS[plano].usuarios) {
+			throw new HTTPException(409, { message: `O plano ${PLANOS[plano].nome} permite ${PLANOS[plano].usuarios} usuários e a loja tem ${ativos?.n} ativos. Desative usuários em Operadores antes de trocar.` });
+		}
+		const valor = PLANOS[plano].precoCent / 100;
+
+		let cliente = t.asaas_customer_id;
+		if (!cliente) {
+			const g = await tdb.first<{ email: string | null }>("SELECT email FROM users WHERE tenant_id = ?1 AND id = ?2", userId);
+			const novo = await asaas<{ id: string }>(c.env, "POST", "/customers", {
+				name: t.razao_social, cpfCnpj: t.cnpj, email: g?.email ?? undefined, mobilePhone: t.telefone || undefined, externalReference: tenantId,
+			});
+			cliente = novo.id;
+			// grava já: se a assinatura falhar, a próxima tentativa reaproveita o cliente (o Asaas aceita duplicados)
+			await c.env.DB.prepare("UPDATE tenants SET asaas_customer_id = ?2 WHERE id = ?1").bind(tenantId, cliente).run();
+		}
+
+		let assinatura = t.asaas_subscription_id;
+		if (!assinatura) {
+			const sub = await asaas<{ id: string }>(c.env, "POST", "/subscriptions", {
+				customer: cliente, billingType: "UNDEFINED", value: valor, nextDueDate: primeiroVencimento(t.teste_ate), cycle: "MONTHLY",
+				description: descricaoPlano(plano), externalReference: tenantId,
+			});
+			assinatura = sub.id;
+		} else {
+			await asaas(c.env, "PUT", `/subscriptions/${encodeURIComponent(assinatura)}`, { value: valor, description: descricaoPlano(plano), updatePendingPayments: true });
+		}
+		await c.env.DB.batch([
+			c.env.DB.prepare("UPDATE tenants SET plano = ?2, cobranca = 'ASSINANTE', asaas_subscription_id = ?3 WHERE id = ?1").bind(tenantId, plano, assinatura),
+			c.env.DB.prepare("INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, 'PLANO_ALTERADO', ?1, ?4)").bind(
+				tenantId, crypto.randomUUID(), userId, JSON.stringify({ plano, de: t.plano, por: nome, assinatura }),
+			),
+		]);
+		await sincronizarAssinatura(c.env, tenantId, assinatura).catch((e) => console.error("sincronizar após assinar", e));
+		return c.json({ ok: true, plano });
+	})
+
+	/** "Já paguei": busca no Asaas a situação das cobranças (não depende do webhook). */
+	.post("/sincronizar", requireGerente, async (c) => {
+		const t = await c.get("tdb").tenant<LojaCobranca>("asaas_subscription_id, asaas_customer_id");
+		if (t?.asaas_subscription_id) await sincronizarAssinatura(c.env, c.get("auth").tenantId, t.asaas_subscription_id);
+		if (t?.asaas_customer_id) {
+			// cobranças avulsas (notas extras) desta loja
+			const r = await asaas<{ data: AsaasPagamento[] }>(c.env, "GET", `/payments?customer=${encodeURIComponent(t.asaas_customer_id)}&limit=20`);
+			const avulsas = (r.data ?? []).filter((p) => !p.subscription);
+			if (avulsas.length) await c.env.DB.batch(avulsas.map((p) => gravarPagamento(c.env.DB, c.get("auth").tenantId, p)));
+		}
+		return c.json({ ok: true, cobranca: await situacaoDaLoja(c) });
+	});
 
 /**
  * Administração da plataforma: todas as lojas. Único lugar que lê o D1 sem filtro de loja,
@@ -46,26 +136,49 @@ export const adminRoutes = new Hono<AppEnv>()
 	.get("/lojas", async (c) => {
 		const { mes, de, ate } = mesBrasilia();
 		const { results } = await c.env.DB.prepare(
-			`SELECT t.id, t.cnpj, t.razao_social, t.nome_fantasia, t.uf, t.plano, t.ambiente, t.criado_em,
+			`SELECT t.id, t.cnpj, t.razao_social, t.nome_fantasia, t.uf, t.plano, t.ambiente, t.criado_em, t.cobranca, t.teste_ate,
+			        (SELECT MIN(b.vencimento) FROM billing_payments b WHERE b.tenant_id = t.id
+			            AND (b.status = 'OVERDUE' OR (b.status = 'PENDING' AND b.vencimento < ?3))) AS atraso,
 			        (SELECT COUNT(*) FROM users u WHERE u.tenant_id = t.id AND u.ativo = 1) AS usuarios,
 			        (SELECT COUNT(*) FROM fiscal_docs f WHERE f.tenant_id = t.id AND f.ambiente = 'PRODUCAO'
 			            AND f.status IN ('AUTORIZADA','CANCELANDO','CANCELADA') AND f.autorizado_em >= ?1 AND f.autorizado_em < ?2) AS nfce,
 			        (SELECT MAX(s.criado_em) FROM sales s WHERE s.tenant_id = t.id) AS ultima_venda
 			   FROM tenants t WHERE t.ativo = 1 ORDER BY t.criado_em DESC`,
 		)
-			.bind(de, ate)
-			.all<{ id: string; plano: string; nfce: number }>();
-		const lojas = results.map((l) => ({ ...l, plano: codigoPlano(l.plano), conta: contaDoMes(l.plano, l.nfce) }));
+			.bind(de, ate, hojeBrasilia())
+			.all<{ id: string; plano: string; nfce: number; cobranca: string; teste_ate: string | null; atraso: string | null }>();
+		const lojas = results.map((l) => ({ ...l, plano: codigoPlano(l.plano), conta: contaDoMes(l.plano, l.nfce), situacao: situacao(l.cobranca, l.teste_ate, l.atraso) }));
 		return c.json({ mes, ...catalogo(), lojas, totalCent: lojas.reduce((a, l) => a + l.conta.totalCent, 0) });
 	})
 	.put("/lojas/:id/plano", async (c) => {
 		const { plano } = z.object({ plano: z.enum(CODIGOS_PLANO as [string, ...string[]]) }).parse(await c.req.json());
 		const id = c.req.param("id");
-		const r = await c.env.DB.prepare("UPDATE tenants SET plano = ?2 WHERE id = ?1").bind(id, plano).run();
-		if (!r.meta.changes) throw new HTTPException(404, { message: "Loja não encontrada" });
+		const t = await c.env.DB.prepare("SELECT cobranca FROM tenants WHERE id = ?1").bind(id).first<{ cobranca: string }>();
+		if (!t) throw new HTTPException(404, { message: "Loja não encontrada" });
+		// assinante paga pelo Asaas: o plano dele muda pela própria loja (para o valor da assinatura acompanhar)
+		if (t.cobranca === "ASSINANTE") throw new HTTPException(409, { message: "Loja assinante: o plano muda pela tela Plano da própria loja (a assinatura no Asaas acompanha)." });
+		await c.env.DB.prepare("UPDATE tenants SET plano = ?2 WHERE id = ?1").bind(id, plano).run();
 		// registro na auditoria da PRÓPRIA loja alterada (quem mudou e para qual plano)
 		await c.env.DB.prepare("INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, 'PLANO_ALTERADO', ?1, ?4)")
 			.bind(id, crypto.randomUUID(), c.get("auth").userId, JSON.stringify({ plano, por: c.get("auth").nome }))
 			.run();
+		return c.json({ ok: true });
+	})
+	/** Isentar a loja ou dar/estender o teste grátis (lojas sem assinatura no Asaas). */
+	.put("/lojas/:id/cobranca", async (c) => {
+		const d = z
+			.object({ cobranca: z.enum(["ISENTA", "TESTE"]), testeAte: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() })
+			.refine((x) => x.cobranca !== "TESTE" || !!x.testeAte, "Informe até quando vai o teste")
+			.parse(await c.req.json());
+		const id = c.req.param("id");
+		const t = await c.env.DB.prepare("SELECT cobranca FROM tenants WHERE id = ?1").bind(id).first<{ cobranca: string }>();
+		if (!t) throw new HTTPException(404, { message: "Loja não encontrada" });
+		if (t.cobranca === "ASSINANTE") throw new HTTPException(409, { message: "Loja com assinatura no Asaas: cancele a assinatura no Asaas antes de isentar." });
+		await c.env.DB.batch([
+			c.env.DB.prepare("UPDATE tenants SET cobranca = ?2, teste_ate = COALESCE(?3, teste_ate) WHERE id = ?1").bind(id, d.cobranca, d.testeAte ?? null),
+			c.env.DB.prepare("INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, 'COBRANCA_ALTERADA', ?1, ?4)").bind(
+				id, crypto.randomUUID(), c.get("auth").userId, JSON.stringify({ ...d, por: c.get("auth").nome }),
+			),
+		]);
 		return c.json({ ok: true });
 	});

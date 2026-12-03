@@ -1,5 +1,7 @@
 import { Hono } from "hono";
 import { estoqueRoutes } from "./routes/estoque";
+import { webhookAsaas } from "./routes/webhook-asaas";
+import { cobrarNotasExtras } from "./lib/extras";
 import { adminRoutes, planoRoutes } from "./routes/planos";
 import { HTTPException } from "hono/http-exception";
 import { ZodError } from "zod";
@@ -30,9 +32,19 @@ app.onError((err, c) => {
 
 app.get("/health", (c) => c.json({ ok: true }));
 app.route("/auth", authRoutes);
+app.route("/webhooks/asaas", webhookAsaas);
 
 // Tudo abaixo exige sessão e roda preso ao tenant da sessão.
 app.use("/*", requireAuth);
+
+// Loja sem pagar: só a tela do plano (para assinar/pagar), o envio de vendas já feitas e a administração.
+const LIBERADO_SEM_PAGAR = ["/api/tenant/plano", "/api/admin", "/api/sales/sync"];
+app.use("/*", async (c, next) => {
+	if (c.get("auth").bloqueado && !LIBERADO_SEM_PAGAR.some((p) => c.req.path.startsWith(p))) {
+		throw new HTTPException(402, { message: "Loja bloqueada por falta de pagamento. O gerente regulariza em Configurações › Plano." });
+	}
+	await next();
+});
 app.route("/tenant/fiscal/ibscbs", ibscbsRoutes);
 app.route("/tenant/cupom", cupomRoutes);
 app.route("/tenant/numeracao", numeracaoRoutes);
@@ -74,7 +86,11 @@ export default {
 
 		// 1x por dia (06:00 em Brasília): atualiza a validade dos certificados A1 das lojas que usam o token da plataforma.
 		const agora = new Date(_ctrl.scheduledTime);
-		if (agora.getUTCHours() === 9 && agora.getUTCMinutes() < 5) ctx.waitUntil(atualizarCertificados(env));
+		if (agora.getUTCHours() === 9 && agora.getUTCMinutes() < 5) {
+			ctx.waitUntil(atualizarCertificados(env));
+			// notas extras do mês anterior (idempotente: roda todo dia e só cria o que falta)
+			ctx.waitUntil(cobrarNotasExtras(env, agora).catch((e) => console.error("cron extras", e)));
+		}
 	},
 } satisfies ExportedHandler<Env>;
 

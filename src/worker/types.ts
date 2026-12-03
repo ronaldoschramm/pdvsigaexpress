@@ -9,6 +9,8 @@ export interface AuthCtx {
 	papel: Papel;
 	nome: string;
 	limiteDescontoPct: number;
+	/** Loja sem pagar (teste acabou ou atraso além da carência). */
+	bloqueado: boolean;
 }
 
 export interface AppEnv {

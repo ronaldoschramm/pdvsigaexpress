@@ -33,6 +33,13 @@ export interface Me {
 		ie?: string | null; telefone?: string | null; logradouro?: string | null; numero?: string | null;
 		complemento?: string | null; bairro?: string | null; cep?: string | null;
 	};
+	cobranca?: SituacaoCobranca;
+}
+
+/** Mesma forma de src/worker/lib/cobranca.ts (situacao). */
+export interface SituacaoCobranca {
+	estado: "ISENTA" | "TESTE" | "TESTE_ACABOU" | "EM_DIA" | "ATRASADA" | "BLOQUEADA";
+	bloqueado: boolean; testeAte: string | null; diasTeste: number | null; atrasoDesde: string | null; bloqueiaEm: string | null;
 }
 
 /** Plano Básico não emite NFC-e fora do modo Treino (mesma regra do servidor: src/worker/lib/planos.ts). */

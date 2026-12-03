@@ -30,7 +30,8 @@
 	"triggers": { "crons": ["*/5 * * * *"] },
 	"vars": {
 		"FISCAL_PROVIDER": "auto",
-		"DEVNOTA_BASE_URL": "https://api.devnota.com.br"
+		"DEVNOTA_BASE_URL": "https://api.devnota.com.br",
+		"ASAAS_URL": "https://api.asaas.com/v3"
 	}
 	// Secrets (wrangler secret put / .dev.vars):
 	//   SECRETS_KEY   base64 de 32 bytes (AES-GCM)

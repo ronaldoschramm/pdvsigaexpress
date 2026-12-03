@@ -85,7 +85,7 @@ export default function Configuracoes({ onSalvo }: { onSalvo: () => void }) {
 	return (
 		<div className="h-full overflow-auto p-2 sm:p-3">
 			<div className="mx-auto mb-4 max-w-2xl">
-				<PlanoLoja />
+				<PlanoLoja onMudou={onSalvo} />
 			</div>
 			<form key={JSON.stringify(t)} onSubmit={salvar} className="mx-auto max-w-2xl space-y-4">
 				<section className="space-y-2 rounded-xl bg-white p-5 shadow">

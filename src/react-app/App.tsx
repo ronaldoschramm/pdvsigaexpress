@@ -11,6 +11,7 @@ import Operadores from "./pages/Operadores";
 import Relatorios from "./pages/Relatorios";
 import Estoque from "./pages/Estoque";
 import AdminLojas from "./pages/AdminLojas";
+import PlanoLoja, { AvisoCobranca } from "./pages/PlanoLoja";
 import TrocarOperador from "./components/TrocarOperador";
 
 type Tela = "pdv" | "produtos" | "estoque" | "operadores" | "relatorios" | "config" | "lojas";
@@ -158,8 +159,38 @@ export default function App() {
 					<b>Sem internet.</b> Pode continuar vendendo: as vendas ficam guardadas neste aparelho e são enviadas sozinhas quando a conexão voltar.
 				</div>
 			)}
+			{me.user.papel === "GERENTE" && !me.cobranca?.bloqueado && me.cobranca && (me.cobranca.estado === "ATRASADA" || (me.cobranca.estado === "TESTE" && (me.cobranca.diasTeste ?? 99) <= 5)) && (
+				<button onClick={() => setTela("config")} className={`px-4 py-1.5 text-center text-sm ${me.cobranca.estado === "ATRASADA" ? "bg-amber-400 text-amber-950" : "bg-sky-600 text-white"}`}>
+					{me.cobranca.estado === "ATRASADA" ? (
+						<>
+							<b>Mensalidade vencida.</b> Pague para o PDV não ser bloqueado. Toque aqui.
+						</>
+					) : (
+						<>
+							<b>Teste grátis: {me.cobranca.diasTeste === 1 ? "último dia" : `faltam ${me.cobranca.diasTeste} dias`}.</b> Toque aqui para escolher seu plano.
+						</>
+					)}
+				</button>
+			)}
 			<main className="min-h-0 flex-1">
-				{tela === "pdv" || me.user.papel !== "GERENTE" ? (
+				{me.cobranca?.bloqueado && !(tela === "lojas" && me.user.admin) ? (
+					me.user.papel === "GERENTE" ? (
+						<div className="h-full overflow-auto p-2 sm:p-4">
+							<div className="mx-auto max-w-3xl space-y-3">
+								<h1 className="text-2xl font-bold">Regularize para continuar vendendo</h1>
+								<PlanoLoja onMudou={carregar} />
+							</div>
+						</div>
+					) : (
+						<div className="grid h-full place-items-center p-6 text-center">
+							<div className="max-w-md space-y-3">
+								<p className="text-xl font-semibold">PDV bloqueado</p>
+								<AvisoCobranca c={me.cobranca} />
+								<p className="text-sm text-slate-500">Peça ao gerente para entrar e regularizar em Configurações › Plano.</p>
+							</div>
+						</div>
+					)
+				) : tela === "pdv" || me.user.papel !== "GERENTE" ? (
 					<Pdv key={me.user.id} me={me} />
 				) : tela === "produtos" ? (
 					<Produtos />

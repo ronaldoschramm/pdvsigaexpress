@@ -506,7 +506,7 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 	ok((await E("/estoque/nfe/importar", { body: { xml, itens } })).status === 409 && (await estoque(coca)) === 46000, "a mesma NF-e não entra duas vezes");
 	ok((await previa()).json.jaImportadaEm !== null, "prévia avisa que a nota já foi importada");
 	r = await fetch(BASE + "/estoque/nfe/previa", { method: "POST", headers: { cookie: E.cookie() }, body: "<html/>" });
-	ok(r.status === 422, "arquivo que não é NF-e recusado");
+	ok(r.status === 400, "arquivo que não é NF-e recusado");
 	ok((await E(`/estoque/${coca}/entrada`, { body: { qtdMilesimos: 4000, motivo: "Bonificação" } })).status === 200 && (await estoque(coca)) === 50000, "entrada manual +4");
 	const movs = (await E(`/estoque/${coca}/movimentos`)).json.movimentos.map((m) => m.tipo);
 	ok(["ENTRADA", "COMPRA", "CANCELAMENTO", "VENDA", "AJUSTE"].every((t) => movs.includes(t)), `histórico com todos os movimentos (${movs.join(", ")})`);
@@ -514,4 +514,110 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 	const B2 = client();
 	await B2("/auth/signup", { body: { cnpj: `55443321${sfx}`, razaoSocial: "Outra Loja Ltda", uf: "SP", nome: "Outro", email: `outro${sfx}@e.test`, senha: "senha1234", pin: "1234" } });
 	ok((await B2(`/estoque/${coca}`, { method: "PUT", body: { controlar: true, quantidade: 1 } })).status === 404, "outra loja não mexe no estoque desta");
+}
+
+// Cobrança dos planos (Asaas simulado na porta 5199; só roda contra o dev server local)
+{
+	const fs = await import("node:fs");
+	const vars = fs.existsSync(".dev.vars") ? fs.readFileSync(".dev.vars", "utf8") : "";
+	const v = (k) => vars.match(new RegExp(`^${k}=(.*)$`, "m"))?.[1]?.trim();
+	if (!BASE.includes("localhost") || !v("ASAAS_WEBHOOK_TOKEN")) {
+		console.log("ok - (cobrança: pulado, sem Asaas simulado)");
+	} else {
+		const http = await import("node:http");
+		const m = { customers: [], subs: [], pays: [], n: 0 };
+		const novoPay = (o) => { const p = { id: `pay_${sfx}_${++m.n}`, status: "PENDING", invoiceUrl: `https://asaas.test/i/${m.n}`, ...o }; m.pays.push(p); return p; };
+		const srv = http.createServer(async (req, res) => {
+			let corpo = "";
+			for await (const ch of req) corpo += ch;
+			const b = corpo ? JSON.parse(corpo) : {};
+			const env = (st, j) => { res.writeHead(st, { "content-type": "application/json" }); res.end(JSON.stringify(j)); };
+			if (req.headers.access_token !== v("ASAAS_API_KEY")) return env(401, { errors: [{ description: "chave inválida" }] });
+			const u = new URL(req.url, "http://x");
+			let x;
+			if (req.method === "POST" && u.pathname === "/v3/customers") { x = { id: `cus_${sfx}_${++m.n}`, ...b }; m.customers.push(x); return env(200, x); }
+			if (req.method === "POST" && u.pathname === "/v3/subscriptions") {
+				x = { id: `sub_${sfx}_${++m.n}`, ...b }; m.subs.push(x);
+				novoPay({ customer: b.customer, subscription: x.id, value: b.value, dueDate: b.nextDueDate, description: b.description });
+				return env(200, x);
+			}
+			if ((x = u.pathname.match(/^\/v3\/subscriptions\/([^/]+)$/)) && req.method === "PUT") {
+				const s = m.subs.find((s) => s.id === x[1]); Object.assign(s, { value: b.value, description: b.description });
+				if (b.updatePendingPayments) m.pays.filter((p) => p.subscription === s.id && p.status === "PENDING").forEach((p) => Object.assign(p, { value: b.value, description: b.description }));
+				return env(200, s);
+			}
+			if ((x = u.pathname.match(/^\/v3\/subscriptions\/([^/]+)\/payments$/))) return env(200, { data: m.pays.filter((p) => p.subscription === x[1]) });
+			if (u.pathname === "/v3/payments" && req.method === "GET") return env(200, { data: m.pays.filter((p) => p.customer === u.searchParams.get("customer")) });
+			if (u.pathname === "/v3/payments" && req.method === "POST") return env(200, novoPay({ ...b }));
+			env(404, { errors: [{ description: "rota simulada inexistente" }] });
+		});
+		await new Promise((r) => srv.listen(5199, "127.0.0.1", r));
+		const hoje = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+		const dia = (n) => new Date(Date.parse(`${hoje}T12:00:00Z`) + n * 86400e3).toISOString().slice(0, 10);
+		const webhook = (evento, payment, token = v("ASAAS_WEBHOOK_TOKEN"), id = `evt_${Math.random().toString(36).slice(2)}`) =>
+			fetch(BASE + "/webhooks/asaas", { method: "POST", headers: { "content-type": "application/json", "asaas-access-token": token }, body: JSON.stringify({ id, event: evento, payment }) }).then(async (r) => ({ status: r.status, json: await r.json() }));
+
+		try {
+			const F = client(true);
+			const cnpjF = `66554433${sfx}`;
+			await F("/auth/signup", { body: { cnpj: cnpjF, razaoSocial: "Loja Assinante Ltda", uf: "SP", nome: "Fábio", email: `fabio${sfx}@f.test`, senha: "senha1234", pin: "1234" } });
+			let me = (await F("/auth/me")).json;
+			ok(me.cobranca?.estado === "TESTE" && me.cobranca.diasTeste === 14 && me.cobranca.testeAte === dia(13) && !me.cobranca.bloqueado, "loja nova: 14 dias de teste grátis");
+			let pl = (await F("/tenant/plano")).json;
+			ok(pl.cobranca.configurada === true && pl.cobranca.pagamentos.length === 0, "tela do plano: cobrança configurada, sem mensalidades");
+
+			let r = await F("/tenant/plano/assinar", { body: { plano: "ESSENCIAL" } });
+			ok(r.status === 200, `assinar Essencial (${r.status} ${JSON.stringify(r.json)})`);
+			const cus = m.customers.find((c) => c.cpfCnpj === cnpjF), sub = m.subs.find((s) => s.customer === cus?.id);
+			ok(cus?.name === "Loja Assinante Ltda" && cus.email === `fabio${sfx}@f.test` && cus.externalReference === me.tenant.id, "cliente criado no Asaas com CNPJ, razão social e e-mail do gerente");
+			ok(sub?.value === 29 && sub.cycle === "MONTHLY" && sub.billingType === "UNDEFINED" && sub.nextDueDate === dia(14), "assinatura mensal de R$ 29, 1º vencimento no dia seguinte ao fim do teste");
+			pl = (await F("/tenant/plano")).json;
+			ok(pl.plano === "ESSENCIAL" && pl.cobranca.estado === "EM_DIA" && pl.cobranca.diasTeste === 14 && pl.cobranca.pagamentos[0]?.valor_cent === 2900 && pl.cobranca.pagamentos[0].link, "plano Essencial ativo, ainda no teste, mensalidade com link de pagamento");
+			ok((await F("/tenant/plano/assinar", { body: { plano: "ESSENCIAL" } })).status === 409, "assinar o mesmo plano de novo é recusado");
+			ok((await F("/tenant/plano/assinar", { body: { plano: "PRATA" } })).status === 200 && sub.value === 79 && m.customers.filter((c) => c.cpfCnpj === cnpjF).length === 1, "mudar para Prata: atualiza a mesma assinatura, sem cliente duplicado");
+			ok((await F("/tenant/plano")).json.cobranca.pagamentos[0].valor_cent === 7900, "mensalidade em aberto passa para R$ 79");
+			await F("/users", { body: { nome: "Op1", pin: "5551" } });
+			await F("/users", { body: { nome: "Op2", pin: "5552" } });
+			r = await F("/tenant/plano/assinar", { body: { plano: "BASICO" } });
+			ok(r.status === 409 && /Desative usuários/.test(r.json.erro), "não desce para o Básico com 3 usuários ativos");
+			ok((await mudarPlano(F, "BASICO")).status === 409, "administrador não muda o plano de assinante por fora do Asaas");
+
+			const prodF = (await F("/products", { body: { descricao: "Pão", precoCent: 100, ncm: "19059090" } })).json.id;
+			const atrasada = { id: `pay_atraso_${sfx}`, customer: cus.id, subscription: sub.id, value: 79, dueDate: dia(-10), status: "OVERDUE", invoiceUrl: "https://asaas.test/i/atraso", description: "Mensalidade" };
+			ok((await webhook("PAYMENT_OVERDUE", atrasada, "token-errado-123")).status === 401, "webhook com token errado recusado");
+			ok((await webhook("PAYMENT_OVERDUE", atrasada)).status === 200, "webhook: mensalidade vencida há 10 dias");
+			me = (await F("/auth/me")).json;
+			ok(me.cobranca.estado === "BLOQUEADA" && me.cobranca.bloqueado && me.cobranca.atrasoDesde === dia(-10), "10 dias de atraso (carência de 5): loja bloqueada");
+			ok((await F("/products")).status === 402 && (await F("/tenant/plano")).status === 200, "bloqueada: cadastro fechado (402), tela do plano aberta para pagar");
+			r = await F("/sales/sync", { body: { sales: [{ id: crypto.randomUUID(), tipo: "GERENCIAL", criadoEm: new Date().toISOString(), itens: [{ productId: prodF, qtdMilesimos: 1000, precoCent: 100 }], pagamentos: [{ forma: "DINHEIRO", valorCent: 100 }] }] } });
+			ok(r.status === 200, `bloqueada: vendas já feitas offline ainda sobem (${r.status})`);
+			r = await webhook("PAYMENT_RECEIVED", { ...atrasada, status: "RECEIVED", paymentDate: hoje });
+			ok(r.status === 200 && (await F("/auth/me")).json.cobranca.bloqueado === false && (await F("/products")).status === 200, "pagou (webhook RECEIVED): desbloqueia na hora");
+			await webhook("PAYMENT_OVERDUE", atrasada);
+			ok((await F("/auth/me")).json.cobranca.estado === "EM_DIA", "evento de vencida chegando atrasado não desfaz o pagamento");
+			ok((await webhook("PAYMENT_RECEIVED", { id: "pay_x", customer: "cus_de_outro_sistema", value: 10, dueDate: hoje, status: "RECEIVED" })).json.ignorado, "cobrança de outro cliente da conta Asaas é ignorada");
+			atrasada.status = "RECEIVED";
+
+			// Cobrança vencida há 2 dias: dentro da carência, avisa sem bloquear
+			novoPay({ customer: cus.id, subscription: sub.id, value: 79, dueDate: dia(-2), description: "Mensalidade" });
+			ok((await F("/tenant/plano/sincronizar", { body: {} })).status === 200, "\"Já paguei\": busca a situação no Asaas");
+			me = (await F("/auth/me")).json;
+			ok(me.cobranca.estado === "ATRASADA" && !me.cobranca.bloqueado && me.cobranca.bloqueiaEm === dia(4), "2 dias de atraso: aviso, bloqueio só depois da carência");
+
+			// Teste vencido e isenção pelo administrador
+			const G = client(true);
+			await G("/auth/signup", { body: { cnpj: `66554432${sfx}`, razaoSocial: "Loja Teste Ltda", uf: "SP", nome: "Gil", email: `gil${sfx}@g.test`, senha: "senha1234", pin: "1234" } });
+			const gid = (await G("/auth/me")).json.tenant.id;
+			ok((await ADM(`/admin/lojas/${gid}/cobranca`, { method: "PUT", body: { cobranca: "TESTE", testeAte: dia(-1) } })).status === 200, "admin ajusta o fim do teste");
+			me = (await G("/auth/me")).json;
+			ok(me.cobranca.estado === "TESTE_ACABOU" && (await G("/products")).status === 402, "teste acabou sem assinar: bloqueia");
+			const lojaG = (await ADM("/admin/lojas")).json.lojas.find((l) => l.id === gid);
+			ok(lojaG?.situacao?.estado === "TESTE_ACABOU", "tela Lojas mostra a situação da cobrança");
+			ok((await ADM(`/admin/lojas/${gid}/cobranca`, { method: "PUT", body: { cobranca: "ISENTA" } })).status === 200 && (await G("/products")).status === 200, "admin isenta: libera");
+			ok((await G("/tenant/plano/assinar", { body: { plano: "PRATA" } })).status === 409, "loja isenta não assina sozinha");
+			ok((await ADM(`/admin/lojas/${me.tenant.id === gid ? (await F("/auth/me")).json.tenant.id : ""}/cobranca`, { method: "PUT", body: { cobranca: "ISENTA" } })).status === 409, "assinante não é isentado sem cancelar no Asaas");
+		} finally {
+			srv.close();
+		}
+	}
 }

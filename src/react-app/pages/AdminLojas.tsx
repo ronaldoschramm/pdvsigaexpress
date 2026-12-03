@@ -1,12 +1,23 @@
 import { useEffect, useState } from "react";
-import { api, brl } from "../lib/api";
+import { api, brl, type SituacaoCobranca } from "../lib/api";
 import { nomeMes, type Plano } from "./PlanoLoja";
 
 interface Loja {
 	id: string; cnpj: string; razao_social: string; nome_fantasia: string | null; uf: string; plano: string;
 	ambiente: string; criado_em: string; usuarios: number; nfce: number; ultima_venda: string | null;
 	conta: { extras: number; extrasCent: number; totalCent: number };
+	cobranca: string; situacao: SituacaoCobranca;
 }
+
+const SIT: Record<string, [string, string]> = {
+	ISENTA: ["Isenta", "bg-slate-100 text-slate-700"],
+	TESTE: ["Teste", "bg-sky-100 text-sky-800"],
+	TESTE_ACABOU: ["Teste acabou", "bg-red-100 text-red-800"],
+	EM_DIA: ["Assinante em dia", "bg-emerald-100 text-emerald-800"],
+	ATRASADA: ["Atrasada", "bg-amber-100 text-amber-900"],
+	BLOQUEADA: ["Bloqueada", "bg-red-100 text-red-800"],
+};
+const hojeMais = (dias: number) => new Date(Date.now() - 3 * 3600e3 + dias * 86400e3).toISOString().slice(0, 10);
 interface Resposta { mes: string; planos: Plano[]; notaExtraCent: number; lojas: Loja[]; totalCent: number }
 
 const AMBIENTE: Record<string, string> = { SANDBOX: "Treino", HOMOLOGACAO: "Homologação", PRODUCAO: "Produção" };
@@ -27,6 +38,18 @@ export default function AdminLojas() {
 		try {
 			await api(`/admin/lojas/${l.id}/plano`, { method: "PUT", body: { plano } });
 			setMsg({ ok: true, texto: `${l.nome_fantasia || l.razao_social} agora está no plano ${d!.planos.find((p) => p.codigo === plano)?.nome}.` });
+			await carregar();
+		} catch (e) {
+			setMsg({ ok: false, texto: (e as Error).message });
+		}
+	}
+
+	async function cobranca(l: Loja, valor: string) {
+		setMsg(null);
+		const body = valor === "ISENTA" ? { cobranca: "ISENTA" } : { cobranca: "TESTE", testeAte: hojeMais(Number(valor) - 1) };
+		try {
+			await api(`/admin/lojas/${l.id}/cobranca`, { method: "PUT", body });
+			setMsg({ ok: true, texto: `${l.nome_fantasia || l.razao_social}: ${valor === "ISENTA" ? "isenta de cobrança" : `teste grátis até ${new Date(`${body.testeAte}T12:00:00Z`).toLocaleDateString("pt-BR", { timeZone: "UTC" })}`}.` });
 			await carregar();
 		} catch (e) {
 			setMsg({ ok: false, texto: (e as Error).message });
@@ -67,7 +90,7 @@ export default function AdminLojas() {
 				{msg && <p className={`rounded-xl p-3 text-sm ${msg.ok ? "bg-emerald-50 text-emerald-800" : "bg-red-50 text-red-800"}`}>{msg.texto}</p>}
 
 				<div className="overflow-x-auto rounded-2xl bg-white ring-1 ring-slate-200">
-					<table className="w-full min-w-[48rem] text-sm">
+					<table className="w-full min-w-[56rem] text-sm">
 						<thead className="border-b border-slate-200 text-left text-xs uppercase tracking-wide text-slate-500">
 							<tr>
 								<th className="px-4 py-3">Loja</th>
@@ -76,6 +99,7 @@ export default function AdminLojas() {
 								<th className="px-3 py-3 text-right">NFC-e no mês</th>
 								<th className="px-3 py-3 text-right">Valor do mês</th>
 								<th className="px-3 py-3">Última venda</th>
+								<th className="px-3 py-3">Cobrança</th>
 								<th className="px-4 py-3">Plano</th>
 							</tr>
 						</thead>
@@ -101,8 +125,22 @@ export default function AdminLojas() {
 										</td>
 										<td className="px-3 py-3 text-right font-semibold tabular-nums">{brl(l.conta.totalCent)}</td>
 										<td className="px-3 py-3 text-slate-600">{data(l.ultima_venda)}</td>
+										<td className="px-3 py-3">
+											<span className={`inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${SIT[l.situacao.estado]?.[1] ?? ""}`}>
+												{SIT[l.situacao.estado]?.[0] ?? l.situacao.estado}
+											</span>
+											{l.situacao.testeAte && l.situacao.estado === "TESTE" && <div className="text-xs text-slate-500">até {new Date(`${l.situacao.testeAte}T12:00:00Z`).toLocaleDateString("pt-BR", { timeZone: "UTC" })}</div>}
+											{l.cobranca !== "ASSINANTE" && (
+												<select value="" onChange={(e) => e.target.value && cobranca(l, e.target.value)} className="mt-1 block rounded-lg bg-white px-2 py-1 text-xs ring-1 ring-slate-200">
+													<option value="">Alterar…</option>
+													<option value="ISENTA">Isentar (não cobrar)</option>
+													<option value="14">Teste de 14 dias a partir de hoje</option>
+													<option value="30">Teste de 30 dias a partir de hoje</option>
+												</select>
+											)}
+										</td>
 										<td className="px-4 py-3">
-											<select value={l.plano} onChange={(e) => mudar(l, e.target.value)} className="rounded-lg bg-white px-2 py-1.5 ring-1 ring-slate-200">
+											<select value={l.plano} disabled={l.cobranca === "ASSINANTE"} title={l.cobranca === "ASSINANTE" ? "Assinante: o plano muda pela própria loja" : undefined} onChange={(e) => mudar(l, e.target.value)} className="rounded-lg bg-white px-2 py-1.5 ring-1 ring-slate-200">
 												{d.planos.map((x) => (
 													<option key={x.codigo} value={x.codigo}>
 														{x.nome} · {brl(x.precoCent)}
@@ -115,7 +153,7 @@ export default function AdminLojas() {
 							})}
 							{!lojas.length && (
 								<tr>
-									<td colSpan={7} className="px-4 py-8 text-center text-slate-500">Nenhuma loja encontrada</td>
+									<td colSpan={8} className="px-4 py-8 text-center text-slate-500">Nenhuma loja encontrada</td>
 								</tr>
 							)}
 						</tbody>

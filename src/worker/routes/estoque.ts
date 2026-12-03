@@ -15,7 +15,7 @@ async function lerXml(texto: string): Promise<NfeCompra> {
 	try {
 		return lerNfeCompra(texto);
 	} catch (e) {
-		if (e instanceof NfeInvalida) throw new HTTPException(422, { message: e.message });
+		if (e instanceof NfeInvalida) throw new HTTPException(400, { message: e.message });
 		throw e;
 	}
 }

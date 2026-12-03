@@ -1,12 +1,48 @@
 import { useEffect, useState } from "react";
-import { api, brl } from "../lib/api";
+import { api, brl, type SituacaoCobranca } from "../lib/api";
 
 export interface Plano { codigo: string; nome: string; precoCent: number; usuarios: number; nfceMes: number; descricao: string }
 interface Resposta {
 	plano: string; planos: Plano[]; notaExtraCent: number;
 	uso: { mes: string; nfce: number; usuarios: number };
 	conta: { extras: number; extrasCent: number; totalCent: number };
+	cobranca: SituacaoCobranca & { carenciaDias: number; testeDias: number; configurada: boolean; pagamentos: Pagamento[] };
 }
+interface Pagamento { id: string; descricao: string | null; valor_cent: number; vencimento: string; status: string; link: string | null; pago_em: string | null }
+
+const dataBr = (d: string | null) => (d ? new Date(`${d.slice(0, 10)}T12:00:00Z`).toLocaleDateString("pt-BR", { timeZone: "UTC" }) : "");
+const PAGO = ["RECEIVED", "CONFIRMED", "RECEIVED_IN_CASH", "DUNNING_RECEIVED"];
+const STATUS: Record<string, [string, string]> = {
+	PENDING: ["Aguardando pagamento", "text-slate-700"],
+	OVERDUE: ["Vencida", "text-red-700 font-semibold"],
+	RECEIVED: ["Paga", "text-emerald-700 font-semibold"],
+	CONFIRMED: ["Paga", "text-emerald-700 font-semibold"],
+	RECEIVED_IN_CASH: ["Paga", "text-emerald-700 font-semibold"],
+	DUNNING_RECEIVED: ["Paga", "text-emerald-700 font-semibold"],
+	REFUNDED: ["Estornada", "text-slate-500"],
+};
+
+/** Faixa com a situação da cobrança (teste, em dia, atrasada, bloqueada). */
+export function AvisoCobranca({ c }: { c: SituacaoCobranca }) {
+	const [cor, texto] =
+		c.estado === "TESTE"
+			? ["bg-sky-50 text-sky-900 ring-sky-200", `Teste grátis: ${c.diasTeste === 1 ? "hoje é o último dia" : `faltam ${c.diasTeste} dias`} (até ${dataBr(c.testeAte)}). Escolha um plano abaixo para continuar usando depois do teste.`]
+			: c.estado === "TESTE_ACABOU"
+				? ["bg-red-50 text-red-900 ring-red-200", "O teste grátis acabou. Escolha um plano abaixo para voltar a usar o PDV."]
+				: c.estado === "ATRASADA"
+					? ["bg-amber-50 text-amber-900 ring-amber-300", `Mensalidade vencida em ${dataBr(c.atrasoDesde)}. Pague até ${dataBr(c.bloqueiaEm ? addDia(c.bloqueiaEm, -1) : null)} para o PDV não ser bloqueado.`]
+					: c.estado === "BLOQUEADA"
+						? ["bg-red-50 text-red-900 ring-red-200", `PDV bloqueado: mensalidade vencida em ${dataBr(c.atrasoDesde)}. Assim que o pagamento for confirmado, tudo volta a funcionar.`]
+						: c.estado === "EM_DIA"
+							? ["bg-emerald-50 text-emerald-900 ring-emerald-200", c.diasTeste ? `Assinatura feita. Você ainda está no teste grátis (até ${dataBr(c.testeAte)}); a 1ª mensalidade vence depois dele.` : "Assinatura em dia."]
+							: ["bg-slate-50 text-slate-700 ring-slate-200", "Plano definido pela administração da plataforma."];
+	return <p className={`rounded-xl px-3 py-2.5 text-sm ring-1 ${cor}`}>{texto}</p>;
+}
+const addDia = (d: string, n: number) => {
+	const x = new Date(`${d}T12:00:00Z`);
+	x.setUTCDate(x.getUTCDate() + n);
+	return x.toISOString().slice(0, 10);
+};
 
 export const nomeMes = (mes: string) => new Date(`${mes}-15T12:00:00Z`).toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
 
@@ -27,15 +63,41 @@ function Barra({ usado, limite, rotulo }: { usado: number; limite: number; rotul
 }
 
 /** Configurações › Plano: plano atual, uso do mês e comparação dos planos. */
-export default function PlanoLoja() {
+export default function PlanoLoja({ onMudou }: { onMudou?: () => void }) {
 	const [d, setD] = useState<Resposta | null>(null);
 	const [erro, setErro] = useState("");
+	const [escolhido, setEscolhido] = useState<Plano | null>(null);
+	const [ocupado, setOcupado] = useState(false);
+	const [aviso, setAviso] = useState("");
+	const carregar = () => api<Resposta>("/tenant/plano").then(setD).catch((e) => setErro((e as Error).message));
 	useEffect(() => {
-		api<Resposta>("/tenant/plano").then(setD).catch((e) => setErro((e as Error).message));
+		carregar();
 	}, []);
-	if (erro) return <p className="rounded-xl bg-red-50 p-4 text-sm text-red-800">{erro}</p>;
+	if (erro && !d) return <p className="rounded-xl bg-red-50 p-4 text-sm text-red-800">{erro}</p>;
 	if (!d) return null;
 	const atual = d.planos.find((p) => p.codigo === d.plano)!;
+	const cob = d.cobranca;
+	const assinante = cob.estado === "EM_DIA" || cob.estado === "ATRASADA" || cob.estado === "BLOQUEADA";
+	const podeEscolher = cob.estado !== "ISENTA" && cob.configurada;
+	const primeiroVenc = cob.testeAte && cob.diasTeste ? addDia(cob.testeAte, 1) : new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+
+	async function acao(fn: () => Promise<unknown>, ok: string) {
+		setErro("");
+		setAviso("");
+		setOcupado(true);
+		try {
+			await fn();
+			setEscolhido(null);
+			setAviso(ok);
+			await carregar();
+			onMudou?.();
+		} catch (e) {
+			setErro((e as Error).message);
+		} finally {
+			setOcupado(false);
+		}
+	}
+	const aberta = cob.pagamentos.find((p) => p.link && (p.status === "OVERDUE" || p.status === "PENDING"));
 
 	return (
 		<section className="space-y-4 rounded-xl bg-white p-5 shadow">
@@ -43,6 +105,28 @@ export default function PlanoLoja() {
 				<h2 className="text-lg font-semibold">Plano</h2>
 				<span className="text-sm text-slate-500">{nomeMes(d.uso.mes)}</span>
 			</div>
+
+			<AvisoCobranca c={cob} />
+			{aberta && (
+				<div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200">
+					<div className="text-sm">
+						<div className="font-semibold">
+							{brl(aberta.valor_cent)} · vence em {dataBr(aberta.vencimento)}
+						</div>
+						<div className="text-slate-500">Pix, boleto ou cartão, na página segura do Asaas.</div>
+					</div>
+					<div className="flex gap-2">
+						<a href={aberta.link!} target="_blank" rel="noopener noreferrer" className="rounded-xl bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-500">
+							Pagar agora
+						</a>
+						<button disabled={ocupado} onClick={() => acao(() => api("/tenant/plano/sincronizar", { method: "POST" }), "Situação atualizada com o Asaas.")} className="rounded-xl bg-white px-3 py-2 font-medium ring-1 ring-slate-300 hover:bg-slate-100 disabled:opacity-50">
+							Já paguei
+						</button>
+					</div>
+				</div>
+			)}
+			{aviso && <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{aviso}</p>}
+			{erro && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{erro}</p>}
 
 			<div className="rounded-xl bg-slate-900 p-4 text-white">
 				<div className="flex items-baseline justify-between gap-3">
@@ -92,12 +176,78 @@ export default function PlanoLoja() {
 							<li>{p.nfceMes ? `${p.nfceMes} NFC-e por mês` : "Sem NFC-e"}</li>
 							<li>Cupom gerencial ilimitado</li>
 						</ul>
+						{podeEscolher && !(assinante && p.codigo === d.plano) && (
+							<button onClick={() => setEscolhido(p)} className="mt-3 w-full rounded-lg bg-slate-900 py-2 text-sm font-semibold text-white hover:bg-slate-800">
+								{assinante ? "Mudar para este" : "Assinar"}
+							</button>
+						)}
 					</div>
 				))}
 			</div>
+			{escolhido && (
+				<div className="space-y-2 rounded-xl bg-emerald-50 p-4 ring-1 ring-emerald-300">
+					<p className="text-sm text-emerald-950">
+						{assinante ? (
+							<>
+								Mudar para o plano <strong>{escolhido.nome}</strong> por <strong>{brl(escolhido.precoCent)}/mês</strong>. A mensalidade em aberto passa para o novo valor.
+							</>
+						) : (
+							<>
+								Assinar o plano <strong>{escolhido.nome}</strong> por <strong>{brl(escolhido.precoCent)}/mês</strong>. A 1ª mensalidade vence em <strong>{dataBr(primeiroVenc)}</strong>
+								{cob.diasTeste ? " (o teste grátis continua até lá)" : ""} e você paga por Pix, boleto ou cartão. Cancela quando quiser.
+							</>
+						)}
+					</p>
+					<div className="flex gap-2">
+						<button
+							disabled={ocupado}
+							onClick={() => acao(() => api("/tenant/plano/assinar", { method: "POST", body: { plano: escolhido.codigo } }), `Plano ${escolhido.nome} ${assinante ? "alterado" : "assinado"}.`)}
+							className="rounded-xl bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+						>
+							{ocupado ? "Aguarde…" : assinante ? "Confirmar mudança" : "Confirmar assinatura"}
+						</button>
+						<button onClick={() => setEscolhido(null)} className="rounded-xl px-4 py-2 font-medium text-slate-600 hover:bg-white">
+							Voltar
+						</button>
+					</div>
+				</div>
+			)}
 			<p className="text-sm text-slate-600">
-				NFC-e além da franquia: {brl(d.notaExtraCent)} cada. Para mudar de plano, fale com o suporte do PDV SigaExpress.
+				NFC-e além da franquia: {brl(d.notaExtraCent)} cada, cobradas no início do mês seguinte.
+				{cob.estado !== "ISENTA" && !cob.configurada && " A assinatura online ainda não está disponível: fale com o suporte do PDV SigaExpress."}
 			</p>
+
+			{cob.pagamentos.length > 0 && (
+				<div>
+					<h3 className="mb-1 text-sm font-semibold text-slate-700">Mensalidades e cobranças</h3>
+					<ul className="divide-y divide-slate-100 rounded-xl text-sm ring-1 ring-slate-200">
+						{cob.pagamentos.map((p) => {
+							const [rot, cl] = STATUS[p.status] ?? [p.status, "text-slate-500"];
+							const vencida = p.status === "PENDING" && p.vencimento < new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+							return (
+								<li key={p.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+									<span className="min-w-0">
+										<span className="block truncate font-medium">{p.descricao ?? "Mensalidade"}</span>
+										<span className="text-xs text-slate-500">
+											vence {dataBr(p.vencimento)}
+											{p.pago_em ? ` · paga em ${dataBr(p.pago_em)}` : ""}
+										</span>
+									</span>
+									<span className="flex items-center gap-3">
+										<span className={vencida ? STATUS.OVERDUE[1] : cl}>{vencida ? STATUS.OVERDUE[0] : rot}</span>
+										<span className="font-semibold tabular-nums">{brl(p.valor_cent)}</span>
+										{p.link && !PAGO.includes(p.status) && p.status !== "REFUNDED" && (
+											<a href={p.link} target="_blank" rel="noopener noreferrer" className="font-semibold text-emerald-700 underline">
+												Pagar
+											</a>
+										)}
+									</span>
+								</li>
+							);
+						})}
+					</ul>
+				</div>
+			)}
 		</section>
 	);
 }
