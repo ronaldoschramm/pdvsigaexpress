@@ -4,7 +4,7 @@ const ok = (c, m) => { if (!c) { console.error("FALHOU:", m); process.exitCode =
 
 function client() {
 	let cookie = "";
-	return async (path, { method, body } = {}) => {
+	const f = async (path, { method, body } = {}) => {
 		const r = await fetch(BASE + path, {
 			method: method ?? (body ? "POST" : "GET"),
 			headers: { ...(body ? { "content-type": "application/json" } : {}), ...(cookie ? { cookie } : {}) },
@@ -14,6 +14,8 @@ function client() {
 		if (sc) cookie = sc.split(";")[0];
 		return { status: r.status, json: await r.json().catch(() => null) };
 	};
+	f.cookie = () => cookie;
+	return f;
 }
 
 for (let i = 0; i < 60; i++) {
@@ -237,4 +239,33 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 	const rx = await X("/auth/signup", { body: { cnpj: `12121212${sfx}`.slice(0, 14), razaoSocial: "Gemea X Ltda", nomeFantasia: nome, uf: "SP", nome: "Xis", email: `gx${sfx}@g.test`, senha: "senha1234", pin: "1234" } });
 	const ry = await Y("/auth/signup", { body: { cnpj: `34343434${sfx}`.slice(0, 14), razaoSocial: "Gemea Y Ltda", nomeFantasia: nome, uf: "SP", nome: "Ypsilon", email: `gy${sfx}@g.test`, senha: "senha1234", pin: "1234" } });
 	ok(rx.status === 201 && ry.status === 201 && rx.json.slug !== ry.json.slug, "lojas com o mesmo nome fantasia são criadas com slugs diferentes");
+}
+
+// Relatórios e pacote do contador (loja B, gerente)
+{
+	const hoje = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+	const mes = hoje.slice(0, 7);
+	let r = await B(`/relatorios?de=${hoje}&ate=${hoje}`);
+	ok(r.status === 200 && r.json.resumo.vendas >= 1 && Array.isArray(r.json.porForma) && Array.isArray(r.json.produtos), "relatório do dia com resumo, formas e produtos");
+	const somaFormas = r.json.porForma.reduce((a, f) => a + f.total, 0);
+	ok(somaFormas === r.json.resumo.total, `soma por forma (${somaFormas}) = total do período (${r.json.resumo.total})`);
+	ok(r.json.porDia.length === 1 && r.json.porDia[0].dia === hoje, "vendas agrupadas no dia de Brasília");
+	const totalB = r.json.resumo.total;
+	ok((await M(`/relatorios?de=${hoje}&ate=${hoje}`)).json.resumo.total !== totalB || totalB === 0, "relatório de outra loja não mistura vendas");
+	ok((await B(`/relatorios?de=${hoje}&ate=2020-01-01`)).status === 400, "período invertido recusado");
+	ok((await B(`/relatorios?de=2020-01-01&ate=${hoje}`)).status === 422, "período maior que 400 dias recusado");
+	const me = (await A("/auth/me")).json.user;
+	if (me.papel === "OPERADOR") ok((await A(`/relatorios?de=${hoje}&ate=${hoje}`)).status === 403, "operador não vê relatórios");
+	const res = await fetch(`${BASE}/relatorios/vendas.csv?de=${hoje}&ate=${hoje}`, { headers: { cookie: B.cookie() } });
+	const bytes = new Uint8Array(await res.arrayBuffer());
+	const texto = new TextDecoder().decode(bytes);
+	ok(res.headers.get("content-type")?.includes("text/csv") && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf && texto.includes("Data/hora;Situação"), "CSV de vendas para Excel (UTF-8 com BOM, separador ;)");
+	r = await B(`/relatorios/contador?mes=${mes}`);
+	ok(r.status === 200 && Array.isArray(r.json.notas), "lista de NFC-e do mês para o contador");
+	const nNotas = r.json.notas.length;
+	r = await B(`/relatorios/contador/preparar?mes=${mes}`, { method: "POST" });
+	ok(r.status === 200 && r.json.faltam === 0, `XMLs do mês guardados (${r.json.baixados} baixados)`);
+	r = await B(`/relatorios/contador/xmls?mes=${mes}`);
+	ok(r.json.arquivos.length === nNotas && r.json.arquivos.every((a) => a.xml.includes(a.chave)), `${nNotas} XML(s) devolvidos, cada um com a sua chave`);
+	ok((await B(`/relatorios/contador?mes=2026-13`)).status === 400, "mês inválido recusado");
 }

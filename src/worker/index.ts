@@ -7,6 +7,7 @@ import { fiscalProfileRoutes, productRoutes, tenantRoutes, userRoutes } from "./
 import { salesRoutes } from "./routes/sales";
 import { fiscalRoutes } from "./routes/fiscal";
 import { caixaRoutes } from "./routes/caixa";
+import { relatoriosRoutes } from "./routes/relatorios";
 import { credenciaisDevNota, devnotaAdmin } from "./fiscal/devnota-admin";
 import type { AppEnv } from "./types";
 
@@ -35,6 +36,7 @@ app.route("/fiscal-profiles", fiscalProfileRoutes);
 app.route("/users", userRoutes);
 app.route("/sales", salesRoutes);
 app.route("/caixa", caixaRoutes);
+app.route("/relatorios", relatoriosRoutes);
 
 export default {
 	fetch: app.fetch,

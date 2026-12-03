@@ -1,0 +1,15 @@
+import { crc32, criarZip } from "../src/react-app/lib/zip.ts";
+import { execFileSync } from "node:child_process";
+import { writeFileSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+let falhas = 0;
+const ok = (c: boolean, m: string) => { console.log(c ? "ok -" : "FALHOU:", m); if (!c) falhas++; };
+ok(crc32(new TextEncoder().encode("123456789")) === 0xcbf43926, "CRC32 confere com o vetor de teste");
+const blob = criarZip([{ nome: "autorizadas/nota-ç.xml", conteudo: "<a>olá</a>" }, { nome: "resumo.csv", conteudo: "x;y" }]);
+const dir = mkdtempSync(join(tmpdir(), "zip-"));
+const f = join(dir, "t.zip");
+writeFileSync(f, new Uint8Array(await blob.arrayBuffer()));
+const out = execFileSync("python", ["-I", "-c", "import zipfile,sys; sys.stdout.reconfigure(encoding='utf-8'); z=zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; print('|'.join(n+'='+z.read(n).decode() for n in z.namelist()))", f], { env: { ...process.env, PYTHONIOENCODING: "utf-8" } }).toString().trim();
+ok(out === "autorizadas/nota-ç.xml=<a>olá</a>|resumo.csv=x;y", `ZIP lido pelo Python: ${out}`);
+process.exitCode = falhas ? 1 : 0;

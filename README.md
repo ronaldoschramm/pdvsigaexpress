@@ -63,6 +63,7 @@ No pagamento: D dinheiro · P Pix · B débito · C crédito · Enter confirma.
 - [x] Caixa (F5): abertura com fundo de troco, sangria, suprimento, fechamento cego por forma de pagamento e relatório impresso
 - [x] Operadores: cadastro, papel, limite de desconto, troca de PIN, desativação e troca rápida de operador (PIN bloqueia após 5 erros em 15 min)
 - [x] Pix com QR Code (BR Code estático com valor, direto na conta da loja) e envio do cupom pelo WhatsApp (após a venda e no F10, tecla W)
+- [x] Relatórios (faturamento por dia/hora, forma de pagamento, operador, produtos; planilha CSV) e pacote do contador (.zip com XMLs das NFC-e do mês, resumo e LEIA-ME)
 - [ ] Emitir a 1ª NFC-e real no sandbox e em homologação da DevNota
 - [ ] Grupo IBS/CBS: obrigatório no Simples a partir de 01/01/2027 (configurar o padrão no cadastro da empresa na DevNota)
 - [ ] Tela de troca de operador por PIN — a API `POST /api/auth/pin` já existe

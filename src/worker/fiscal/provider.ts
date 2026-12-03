@@ -47,6 +47,35 @@ export interface FiscalProvider {
 	/** Cancelamento é assíncrono na DevNota: pode voltar PROCESSANDO com o protocolo para consultar depois. */
 	cancelar(notaId: string, justificativa: string, ambiente: Ambiente): Promise<CancelResultado>;
 	consultarCancelamento(protocolo: string): Promise<CancelResultado>;
+	/** XML autorizado (nfeProc) para guarda e envio ao contador. null = indisponível. */
+	obterXml(ref: { notaId: string | null; chave: string }): Promise<string | null>;
+}
+
+/** Acha o XML numa resposta da DevNota: texto XML direto ou base64, em qualquer campo (xml, data, response…). */
+export function extrairXml(v: unknown, prof = 0): string | null {
+	if (prof > 4 || v == null) return null;
+	if (typeof v === "string") {
+		const s = v.trim();
+		if (s.startsWith("<")) return s;
+		if (s.length > 40 && /^[A-Za-z0-9+/=\s]+$/.test(s)) {
+			try {
+				const bin = atob(s.replace(/\s/g, ""));
+				const txt = new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))).trim();
+				if (txt.startsWith("<")) return txt;
+			} catch {
+				/* não era base64 */
+			}
+		}
+		return null;
+	}
+	if (typeof v === "object") {
+		const o = v as Record<string, unknown>;
+		for (const k of ["xml", "conteudo", "content", "arquivo", "data", "response"]) {
+			const r = extrairXml(o[k], prof + 1);
+			if (r) return r;
+		}
+	}
+	return null;
 }
 
 export type CancelResultado =
@@ -62,6 +91,11 @@ export class MockProvider implements FiscalProvider {
 		if (ruim) return { status: "REJEITADA", codigo: "778", motivo: `Informado NCM inexistente [nItem:${ruim.seq}]` };
 		const chave = `35${new Date().toISOString().slice(2, 7).replace("-", "")}${p.emitente.cnpj}65${String(p.serie).padStart(3, "0")}${String(p.numero).padStart(9, "0")}1${String(p.numero).padStart(8, "0")}`.padEnd(44, "0").slice(0, 44);
 		return { status: "AUTORIZADA", chave, protocolo: `MOCK${Date.now()}`, qrcodeUrl: `https://www.homologacao.nfce.fazenda.sp.gov.br/qrcode?p=${chave}` };
+	}
+	async obterXml(ref: { notaId: string | null; chave: string }): Promise<string | null> {
+		return `<?xml version="1.0" encoding="UTF-8"?>
+<!-- NFC-e SIMULADA (modo treino): sem valor fiscal -->
+<nfeProc simulado="true"><chNFe>${ref.chave}</chNFe></nfeProc>`;
 	}
 	async consultar(): Promise<EmissaoResultado> {
 		return { status: "PROCESSANDO" };
@@ -249,6 +283,14 @@ export class DevNotaProvider implements FiscalProvider {
 		if (st === "criado" || st === "processando") return { status: "PROCESSANDO", protocolo };
 		if (st === "processado") return { status: "CANCELADA", protocolo };
 		return { status: "RECUSADO", motivo: this.motivoErro(status, json, "Cancelamento recusado pela SEFAZ") };
+	}
+
+	/** GET /v2/nfc/{id}/xml: a DevNota guarda o XML por 5 anos e devolve em base64. */
+	async obterXml(ref: { notaId: string | null; chave: string }): Promise<string | null> {
+		if (!ref.notaId) return null;
+		const { status, json } = await this.call("GET", `/v2/nfc/${encodeURIComponent(ref.notaId)}/xml`);
+		if (status !== 200 || (json as { success?: unknown }).success === false) return null;
+		return extrairXml(json);
 	}
 
 	/** POST /v2/nfc/{id}/cancelar devolve um protocolo; espera alguns segundos pelo resultado da SEFAZ. */

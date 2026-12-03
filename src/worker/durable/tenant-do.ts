@@ -75,6 +75,38 @@ export class TenantDO extends DurableObject<Env> {
 		return new MockProvider();
 	}
 
+	/**
+	 * Guarda no R2 os XMLs das NFC-e do período que ainda não têm cópia local (para o pacote do contador).
+	 * Faz no máximo `limite` downloads por chamada (limite de subrequisições do plano gratuito); o cliente repete até faltar 0.
+	 */
+	async baixarXmls(tenantId: string, de: string, ate: string, limite = 25) {
+		const tdb = new TenantDb(this.env.DB, tenantId);
+		const docs = await tdb.all<{ id: string; chave: string; provider_nota_id: string | null; autorizado_em: string }>(
+			`SELECT id, chave, provider_nota_id, autorizado_em FROM fiscal_docs
+			  WHERE tenant_id = ?1 AND status IN ('AUTORIZADA','CANCELANDO','CANCELADA') AND chave IS NOT NULL AND xml_r2_key IS NULL
+			    AND autorizado_em >= ?2 AND autorizado_em < ?3
+			  ORDER BY autorizado_em LIMIT ?4`,
+			de, ate, limite + 1,
+		);
+		if (!docs.length) return { baixados: 0, faltam: 0, falhas: [] as string[] };
+		const t = await tdb.tenant<TenantFiscal>();
+		const prov = await this.provider(t!);
+		let baixados = 0;
+		const falhas: string[] = [];
+		for (const d of docs.slice(0, limite)) {
+			const xml = await prov.obterXml({ notaId: d.provider_nota_id, chave: d.chave }).catch(() => null);
+			if (!xml) {
+				falhas.push(d.chave);
+				continue;
+			}
+			const key = `${tenantId}/nfce/${d.autorizado_em.slice(0, 7)}/${d.chave}.xml`;
+			await this.env.FILES.put(key, xml, { httpMetadata: { contentType: "application/xml" } });
+			await tdb.run("UPDATE fiscal_docs SET xml_r2_key = ?3 WHERE tenant_id = ?1 AND id = ?2", d.id, key);
+			baixados++;
+		}
+		return { baixados, faltam: Math.max(docs.length - baixados - falhas.length, 0), falhas };
+	}
+
 	/** Emite a NFC-e de uma venda já sincronizada. Idempotente: venda autorizada não é reemitida. */
 	async emitir(tenantId: string, saleId: string) {
 		const tdb = new TenantDb(this.env.DB, tenantId);
