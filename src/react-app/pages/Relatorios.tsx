@@ -333,7 +333,7 @@ function Contador({ me }: { me: Me }) {
 				...(falhas.length ? ["", "XMLs não obtidos do emissor (baixe pelo painel da DevNota):", ...falhas] : []),
 				"",
 				me.tenant.ambiente !== "PRODUCAO" ? "ATENÇÃO: loja fora do ambiente de produção — notas SEM valor fiscal." : "",
-				`Gerado pelo PDV Express em ${new Date().toLocaleString("pt-BR")}`,
+				`Gerado pelo PDV SigaExpress em ${new Date().toLocaleString("pt-BR")}`,
 			].join("\r\n");
 			const zip = criarZip([
 				{ nome: "LEIA-ME.txt", conteudo: leia },

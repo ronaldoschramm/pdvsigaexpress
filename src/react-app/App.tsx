@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { LogoSiga, NomeProduto } from "./components/Marca";
 import { api, ApiError, type Me } from "./lib/api";
 import { kvGet, kvSet, pedirArmazenamentoPersistente } from "./lib/idb";
 import Login from "./pages/Login";
@@ -75,18 +76,18 @@ export default function App() {
 	return (
 		<div className="flex h-full flex-col">
 			<header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 bg-slate-950 px-3 py-2 text-sm text-slate-300 lg:h-14 lg:flex-nowrap lg:gap-4 lg:px-4 lg:py-0">
-				<div className="flex min-w-0 items-center gap-2.5">
-					<div className="grid size-8 shrink-0 place-items-center rounded-lg bg-emerald-500 font-black text-slate-950">P</div>
+				<div className="flex min-w-0 items-center gap-2.5 lg:shrink-0">
+					<LogoSiga className="size-8" />
 					<div className="min-w-0 leading-tight">
-						<div className="max-w-[32vw] truncate font-semibold text-white sm:max-w-[40vw] lg:max-w-none">{me.tenant.nome_fantasia || me.tenant.razao_social}</div>
-						<div className="hidden text-[11px] text-slate-500 sm:block">PDV Express</div>
+						<NomeProduto escuro className="text-[15px]" />
+						<div className="hidden max-w-[40vw] truncate text-[11px] text-slate-500 sm:block lg:max-w-[16rem]">{me.tenant.nome_fantasia || me.tenant.razao_social}</div>
 					</div>
 				</div>
 				{me.tenant.ambiente === "SANDBOX" && (
-					<span className="rounded-full bg-amber-400/15 px-2.5 py-1 text-xs font-semibold text-amber-300 ring-1 ring-amber-400/30">Treino<span className="hidden sm:inline"> · notas fictícias</span></span>
+					<span className="rounded-full bg-amber-400/15 px-2.5 py-1 text-xs font-semibold text-amber-300 ring-1 ring-amber-400/30">Treino<span className="hidden sm:inline lg:hidden xl:inline"> · notas fictícias</span></span>
 				)}
 				{me.tenant.ambiente === "HOMOLOGACAO" && (
-					<span className="rounded-full bg-sky-400/15 px-2.5 py-1 text-xs font-semibold text-sky-300 ring-1 ring-sky-400/30">Homologação<span className="hidden sm:inline"> · sem valor fiscal</span></span>
+					<span className="rounded-full bg-sky-400/15 px-2.5 py-1 text-xs font-semibold text-sky-300 ring-1 ring-sky-400/30">Homologação<span className="hidden sm:inline lg:hidden xl:inline"> · sem valor fiscal</span></span>
 				)}
 				<nav className="order-last flex w-full overflow-x-auto rounded-xl [scrollbar-width:none] bg-white/5 p-1 ring-1 ring-white/10 lg:order-none lg:ml-auto lg:w-auto">
 					{(

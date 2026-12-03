@@ -1,11 +1,11 @@
 /*
- * Service worker do PDV Express: guarda o app (HTML, JS, CSS, ícones) no aparelho
+ * Service worker do PDV SigaExpress: guarda o app (HTML, JS, CSS, ícones) no aparelho
  * para o caixa abrir e vender mesmo sem internet.
  * - Página: rede primeiro (sempre a versão mais nova); sem rede, a cópia guardada.
  * - /assets/*: têm hash no nome (nunca mudam), então vêm do cache.
  * - /api/*: nunca passa por aqui. As vendas offline ficam na fila do IndexedDB.
  */
-const CACHE = "pdv-app-v3";
+const CACHE = "pdv-app-v4";
 const FIXOS = ["/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/favicon-48.png"];
 
 /** Guarda a página atual e todos os arquivos que ela usa; numa versão nova, apaga os da anterior. */
@@ -59,7 +59,7 @@ self.addEventListener("fetch", (e) => {
 					return rede;
 				} catch {
 					const cache = await caches.open(CACHE);
-					return (await cache.match("/", { ignoreVary: true })) ?? new Response("PDV Express: sem internet e sem cópia do app neste aparelho.", { status: 503, headers: { "content-type": "text/plain; charset=utf-8" } });
+					return (await cache.match("/", { ignoreVary: true })) ?? new Response("PDV SigaExpress: sem internet e sem cópia do app neste aparelho.", { status: 503, headers: { "content-type": "text/plain; charset=utf-8" } });
 				}
 			})(),
 		);

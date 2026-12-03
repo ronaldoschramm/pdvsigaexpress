@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { LogoSiga, NomeProduto } from "../components/Marca";
 import { api } from "../lib/api";
 
 const input = "w-full rounded border border-slate-300 px-3 py-2 focus:border-slate-900 focus:outline-none";
@@ -27,7 +28,10 @@ export default function Login({ onEntrou }: { onEntrou: () => void }) {
 	return (
 		<div className="grid min-h-full place-items-center p-4">
 			<form onSubmit={submit} className="w-full max-w-md space-y-3 rounded-xl bg-white p-6 shadow">
-				<h1 className="text-2xl font-bold">PDV Express</h1>
+				<h1 className="flex items-center gap-3 pb-2 text-2xl">
+					<LogoSiga className="size-11" />
+					<NomeProduto />
+				</h1>
 				<div className="flex gap-2 text-sm">
 					<button type="button" onClick={() => setModo("login")} className={modo === "login" ? "font-semibold underline" : "text-slate-500"}>
 						Entrar

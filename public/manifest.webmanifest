@@ -1,6 +1,6 @@
 {
-	"name": "PDV Express",
-	"short_name": "PDV Express",
+	"name": "PDV SigaExpress",
+	"short_name": "SigaExpress",
 	"description": "Frente de caixa com NFC-e que continua vendendo sem internet",
 	"lang": "pt-BR",
 	"start_url": "/",

@@ -452,13 +452,16 @@ export default function Pdv({ me }: { me: Me }) {
 						))}
 						{vazio && (
 							<div className="grid h-full place-items-center p-6 text-center text-slate-400 sm:p-10">
-								<div>
+								<div className="w-full">
 									{logoTela ? (
 										<img src={logoTela} alt={me.tenant.nome_fantasia ?? "Logotipo da loja"} className="mx-auto max-h-[min(40vh,16rem)] w-auto max-w-[min(80%,28rem)] object-contain" />
 									) : (
-										<IconeCesta />
+										<p className="mx-auto max-w-[90%] text-balance text-3xl font-extrabold leading-tight tracking-tight text-slate-800 sm:text-4xl xl:text-5xl">
+											{me.tenant.nome_fantasia || me.tenant.razao_social}
+										</p>
 									)}
-									<p className={logoTela ? "mt-6 lg:hidden" : "mt-3"}>{logoTela ? "Caixa livre" : "Nenhum item na venda"}</p>
+									{!logoTela && <div className="mx-auto mt-4 h-1 w-16 rounded-full bg-emerald-500" />}
+									<p className="mt-6 text-slate-400 lg:hidden">Caixa livre</p>
 									{TOQUE && <p className="mt-1 text-sm">Toque na câmera para ler o código de barras ou digite o produto acima</p>}
 								</div>
 							</div>
@@ -961,13 +964,6 @@ function IconeScanner() {
 	return (
 		<svg viewBox="0 0 24 24" className="size-7 shrink-0 text-emerald-600" {...svg}>
 			<path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 8v8M10.5 8v8M14 8v8M17 8v8" />
-		</svg>
-	);
-}
-function IconeCesta() {
-	return (
-		<svg viewBox="0 0 24 24" className="mx-auto size-12 text-slate-300" {...svg}>
-			<path d="M5 9h14l-1.5 9.5a2 2 0 0 1-2 1.5h-7a2 2 0 0 1-2-1.5L5 9ZM9 9l3-5 3 5M3 9h18" />
 		</svg>
 	);
 }
