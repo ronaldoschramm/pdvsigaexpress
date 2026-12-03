@@ -7,6 +7,7 @@ interface ItemCarrinho {
 	product: Product;
 	qtdMilesimos: number;
 	precoCent: number;
+	descontoCent: number;
 }
 
 type Forma = VendaLocal["pagamentos"][number]["forma"];
@@ -17,7 +18,8 @@ const FORMAS: { forma: Forma; rotulo: string; tecla: string }[] = [
 	{ forma: "CREDITO", rotulo: "Crédito", tecla: "C" },
 ];
 
-const subtotalItem = (i: ItemCarrinho) => Math.round((i.precoCent * i.qtdMilesimos) / 1000);
+const brutoItem = (i: ItemCarrinho) => Math.round((i.precoCent * i.qtdMilesimos) / 1000);
+const subtotalItem = (i: ItemCarrinho) => brutoItem(i) - i.descontoCent;
 const fmtQtd = (m: number, un: string) => (un === "UN" || un === "CX" || un === "PC" ? String(m / 1000) : (m / 1000).toFixed(3).replace(".", ","));
 
 /** Catálogo em cache local + sync incremental (?since=). */
@@ -68,7 +70,7 @@ export default function Pdv({ me }: { me: Me }) {
 	const focar = () => setTimeout(() => buscaRef.current?.focus(), 0);
 
 	const adicionar = useCallback((product: Product, qtdMilesimos = 1000, precoCent = product.preco_cent) => {
-		setCarrinho((c) => [...c, { product, qtdMilesimos, precoCent }]);
+		setCarrinho((c) => [...c, { product, qtdMilesimos, precoCent, descontoCent: 0 }]);
 		setSel(-1);
 		setBusca("");
 		setAviso(null);
@@ -112,7 +114,7 @@ export default function Pdv({ me }: { me: Me }) {
 			customerDoc: cpf || null,
 			descontoCent,
 			pediuNota: false,
-			itens: carrinho.map((i) => ({ productId: i.product.id, qtdMilesimos: i.qtdMilesimos, precoCent: i.precoCent, descontoCent: 0 })),
+			itens: carrinho.map((i) => ({ productId: i.product.id, qtdMilesimos: i.qtdMilesimos, precoCent: i.precoCent, descontoCent: i.descontoCent })),
 			pagamentos,
 		};
 		enfileirar(tenantId, venda); // 1º grava no aparelho
@@ -166,16 +168,8 @@ export default function Pdv({ me }: { me: Me }) {
 		return () => clearInterval(t);
 	}, [tenantId]);
 
-	// Atalhos de teclado
-	useEffect(() => {
-		function onKey(e: KeyboardEvent) {
-			if (modal) {
-				if (e.key === "Escape") {
-					setModal(null);
-					focar();
-				}
-				return;
-			}
+	/** Ação de cada atalho; usada pelo teclado e pelos botões da tela. Retorna false se a tecla não é atalho. */
+	const executar = (tecla: string): boolean => {
 			const vazio = carrinho.length === 0;
 			const acoes: Record<string, () => void> = {
 				F2: () => buscaRef.current?.focus(),
@@ -197,15 +191,41 @@ export default function Pdv({ me }: { me: Me }) {
 					if (!vazio && confirm("Cancelar a venda atual?")) limpar();
 				},
 			};
-			const fn = acoes[e.key];
-			if (fn) {
+			const fn = acoes[tecla];
+			if (!fn) return false;
+			fn();
+			// Ações que abrem janela deixam o foco com ela; as demais devolvem o foco à busca.
+			if (["Delete", "ArrowUp", "ArrowDown", "Escape"].includes(tecla)) focar();
+			return true;
+	};
+
+	// Atalhos de teclado
+	useEffect(() => {
+		function onKey(e: KeyboardEvent) {
+			if (modal) {
+				if (e.key === "Escape") {
+					setModal(null);
+					focar();
+				}
+				return;
+			}
+			if (["F2", "F3", "F4", "F6", "F8", "F9", "Delete", "ArrowUp", "ArrowDown", "Escape"].includes(e.key)) {
 				e.preventDefault();
-				fn();
+				executar(e.key);
 			}
 		}
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
-	}, [modal, carrinho, sel, busca]);
+	});
+
+	// Se itens forem removidos e o desconto no total passar a ser maior que a venda, zera o desconto.
+	useEffect(() => {
+		const bruto = carrinho.reduce((a, i) => a + subtotalItem(i), 0);
+		if (descontoCent > 0 && descontoCent >= bruto) {
+			setDescontoCent(0);
+			setAviso({ tipo: "info", texto: "Desconto no total removido: ficou maior que a venda." });
+		}
+	}, [carrinho, descontoCent]);
 
 	return (
 		<div className="grid h-full grid-cols-[1fr_380px] gap-3 p-3">
@@ -250,7 +270,10 @@ export default function Pdv({ me }: { me: Me }) {
 							{carrinho.map((i, n) => (
 								<tr key={n} onClick={() => setSel(n)} className={`border-t ${n === sel ? "bg-amber-100" : ""}`}>
 									<td className="px-3 py-2 text-slate-400">{n + 1}</td>
-									<td>{i.product.descricao}</td>
+									<td>
+										{i.product.descricao}
+										{i.descontoCent > 0 && <span className="ml-2 rounded bg-emerald-100 px-1.5 text-xs text-emerald-800">−{brl(i.descontoCent)}</span>}
+									</td>
 									<td className="text-right font-mono">{fmtQtd(i.qtdMilesimos, i.product.unidade)} {i.product.unidade}</td>
 									<td className="text-right font-mono">{brl(i.precoCent)}</td>
 									<td className="px-3 text-right font-mono font-semibold">{brl(subtotalItem(i))}</td>
@@ -291,14 +314,21 @@ export default function Pdv({ me }: { me: Me }) {
 				)}
 
 				<div className="grid grid-cols-2 gap-2 text-sm">
-					{[
-						["F2", "Buscar"], ["F3", "CPF/CNPJ"], ["F4", "Desconto"], ["F6", "Quantidade"],
-						["Del", "Remover item"], ["Esc", "Cancelar"],
-					].map(([k, t]) => (
-						<div key={k} className="rounded-lg bg-white px-3 py-2 shadow-sm">
+					{(
+						[
+							["F2", "Buscar", "F2"], ["F3", "CPF/CNPJ", "F3"], ["F4", "Desconto", "F4"], ["F6", "Quantidade", "F6"],
+							["Del", "Remover item", "Delete"], ["Esc", "Cancelar venda", "Escape"],
+						] as const
+					).map(([k, t, tecla]) => (
+						<button
+							key={k}
+							onClick={() => executar(tecla)}
+							disabled={tecla !== "F2" && tecla !== "F3" && carrinho.length === 0}
+							className="rounded-lg bg-white px-3 py-2 text-left shadow-sm hover:bg-slate-50 disabled:opacity-40"
+						>
 							<kbd className="mr-2 rounded bg-slate-200 px-1.5 font-mono text-xs">{k}</kbd>
 							{t}
-						</div>
+						</button>
 					))}
 				</div>
 				<button disabled={!carrinho.length} onClick={() => setModal({ pagar: "GERENCIAL" })} className="rounded-xl bg-slate-200 py-4 text-lg font-semibold hover:bg-slate-300 disabled:opacity-40">
@@ -316,13 +346,15 @@ export default function Pdv({ me }: { me: Me }) {
 				<Prompt titulo="CPF/CNPJ do consumidor (F3)" inicial={cpf} onOk={(v) => { setCpf(v.replace(/\D/g, "")); setModal(null); focar(); }} />
 			)}
 			{modal === "desconto" && (
-				<Prompt
-					titulo="Desconto no total (R$ ou %)"
-					inicial=""
-					onOk={(v) => {
-						const subtotal = total + descontoCent;
-						const d = v.trim().endsWith("%") ? Math.round((subtotal * Number(v.replace("%", "").replace(",", "."))) / 100) : parseCent(v);
-						if (Number.isFinite(d) && d >= 0 && d < subtotal) setDescontoCent(d);
+				<Desconto
+					carrinho={carrinho}
+					sel={sel}
+					descontoTotalCent={descontoCent}
+					limitePct={me.user.limiteDescontoPct}
+					onAplicar={(alvo, d) => {
+						if (alvo === "total") setDescontoCent(d);
+						else setCarrinho((c) => c.map((i, n) => (n === alvo ? { ...i, descontoCent: d } : i)));
+						setAviso({ tipo: "ok", texto: d > 0 ? `Desconto de ${brl(d)} aplicado` : "Desconto removido" });
 						setModal(null);
 						focar();
 					}}
@@ -345,6 +377,78 @@ export default function Pdv({ me }: { me: Me }) {
 
 			{cupom && <Cupom dados={cupom} />}
 		</div>
+	);
+}
+
+/**
+ * Desconto no item selecionado (clique ou setas) ou no total da venda.
+ * Aceita "5", "5,50", "R$ 5,50" ou "10%". Zero remove. Respeita o limite % do operador.
+ */
+function Desconto({
+	carrinho, sel, descontoTotalCent, limitePct, onAplicar,
+}: {
+	carrinho: ItemCarrinho[]; sel: number; descontoTotalCent: number; limitePct: number;
+	onAplicar: (alvo: number | "total", descontoCent: number) => void;
+}) {
+	const [alvo, setAlvo] = useState<number | "total">(sel >= 0 ? sel : "total");
+	const [v, setV] = useState("");
+	const brutoVenda = carrinho.reduce((a, i) => a + brutoItem(i), 0);
+	const base = alvo === "total" ? carrinho.reduce((a, i) => a + subtotalItem(i), 0) : brutoItem(carrinho[alvo]);
+	const atual = alvo === "total" ? descontoTotalCent : carrinho[alvo].descontoCent;
+
+	const texto = v.trim();
+	const d = texto.endsWith("%") ? Math.round((base * Number(texto.slice(0, -1).replace(",", "."))) / 100) : parseCent(texto);
+	// desconto total da venda depois de aplicar este
+	const outros = carrinho.reduce((a, i, n) => a + (n === alvo ? 0 : i.descontoCent), 0) + (alvo === "total" ? 0 : descontoTotalCent);
+	const pctVenda = brutoVenda ? ((outros + (Number.isFinite(d) ? d : 0)) / brutoVenda) * 100 : 0;
+
+	let erro = "";
+	if (texto && !Number.isFinite(d)) erro = "Valor inválido. Use 5, 5,50 ou 10%";
+	else if (d < 0) erro = "O desconto não pode ser negativo";
+	else if (d >= base) erro = `O desconto precisa ser menor que ${brl(base)}`;
+	else if (pctVenda > limitePct + 1e-9) erro = `Acima do seu limite de ${limitePct}% da venda. Peça ao gerente.`;
+
+	const ok = texto !== "" && !erro;
+	return (
+		<Modal>
+			<h2 className="mb-3 text-lg font-semibold">Desconto (F4)</h2>
+			<label className="mb-1 block text-sm text-slate-600">Aplicar em</label>
+			<select
+				value={String(alvo)}
+				onChange={(e) => setAlvo(e.target.value === "total" ? "total" : Number(e.target.value))}
+				className="mb-3 w-full rounded border-2 px-3 py-2"
+			>
+				<option value="total">Total da venda ({brl(carrinho.reduce((a, i) => a + subtotalItem(i), 0))})</option>
+				{carrinho.map((i, n) => (
+					<option key={n} value={n}>
+						Item {n + 1}: {i.product.descricao} ({brl(brutoItem(i))})
+					</option>
+				))}
+			</select>
+			<input
+				autoFocus
+				value={v}
+				onChange={(e) => setV(e.target.value)}
+				onKeyDown={(e) => e.key === "Enter" && ok && onAplicar(alvo, d)}
+				placeholder="R$ ou %  (ex.: 5,00 ou 10%)"
+				className="w-full rounded border-2 px-3 py-2 text-xl"
+			/>
+			{erro ? (
+				<p className="mt-2 text-sm text-red-700">{erro}</p>
+			) : ok ? (
+				<p className="mt-2 text-sm text-emerald-700">
+					Desconto de {brl(d)} → {alvo === "total" ? "total" : "item"} fica {brl(base - d)}
+				</p>
+			) : (
+				atual > 0 && <p className="mt-2 text-sm text-slate-600">Desconto atual: {brl(atual)}. Digite 0 para remover.</p>
+			)}
+			<div className="mt-3 flex items-center justify-between">
+				<p className="text-xs text-slate-500">Enter aplica · Esc cancela · seu limite: {limitePct}%</p>
+				<button disabled={!ok} onClick={() => onAplicar(alvo, d)} className="rounded bg-slate-900 px-4 py-2 font-semibold text-white disabled:opacity-40">
+					Aplicar
+				</button>
+			</div>
+		</Modal>
 	);
 }
 

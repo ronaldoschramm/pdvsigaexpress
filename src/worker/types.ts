@@ -8,6 +8,7 @@ export interface AuthCtx {
 	userId: string;
 	papel: Papel;
 	nome: string;
+	limiteDescontoPct: number;
 }
 
 export interface AppEnv {

@@ -109,3 +109,19 @@ r = await M(`/sales/${sm}/nfce`, { method: "POST" });
 ok(r.json.status === "AUTORIZADA", "MEI emite NFC-e");
 r = await M("/auth/signup", { body: { cnpj: `55666777${sfx}`.replace(/.$/, "9"), razaoSocial: "Teste Regime", uf: "SC", regime: "LUCRO", nome: "Teste", email: `t${sfx}@m.test`, senha: "senha1234", pin: "2222" } });
 ok(r.status === 400, "regime inválido recusado");
+
+// Desconto: item + total (gerente), limite do operador, desconto inválido
+const sd = crypto.randomUUID();
+// 2 x 18,00 = 36,00; item -2,00; total -4,00 → 30,00
+r = await M("/sales/sync", { body: { sales: [{ id: sd, tipo: "FISCAL", criadoEm: new Date().toISOString(), descontoCent: 400, itens: [{ productId: pM, qtdMilesimos: 2000, precoCent: 1800, descontoCent: 200 }], pagamentos: [{ forma: "DINHEIRO", valorCent: 5000, trocoCent: 2000 }] }] } });
+ok(r.json.result[0].ok, `venda com desconto no item e no total aceita (${JSON.stringify(r.json.result[0])})`);
+ok((await M(`/sales/${sd}`)).json.sale.total_cent === 3000, "total com desconto = R$ 30,00");
+ok((await M(`/sales/${sd}/nfce`, { method: "POST" })).json.status === "AUTORIZADA", "NFC-e com desconto autorizada");
+r = await M("/sales/sync", { body: { sales: [{ id: crypto.randomUUID(), tipo: "GERENCIAL", criadoEm: new Date().toISOString(), itens: [{ productId: pM, qtdMilesimos: 1000, precoCent: 1800, descontoCent: 1800 }], pagamentos: [{ forma: "PIX", valorCent: 1 }] }] } });
+ok(r.json.result[0].ok === false, "desconto igual ao valor do item recusado");
+// A está logado como operador Caio (limite padrão 5%): 10% deve ser recusado, 5% aceito
+r = await A("/sales/sync", { body: { sales: [{ id: crypto.randomUUID(), tipo: "GERENCIAL", criadoEm: new Date().toISOString(), descontoCent: 110, itens: [{ productId: coca, qtdMilesimos: 1000, precoCent: 1099 }], pagamentos: [{ forma: "PIX", valorCent: 989 }] }] } });
+ok(r.json.result[0].ok === false && /limite/.test(r.json.result[0].erro), "operador: desconto de 10% acima do limite recusado");
+r = await A("/sales/sync", { body: { sales: [{ id: crypto.randomUUID(), tipo: "GERENCIAL", criadoEm: new Date().toISOString(), descontoCent: 50, itens: [{ productId: coca, qtdMilesimos: 1000, precoCent: 1099 }], pagamentos: [{ forma: "PIX", valorCent: 1049 }] }] } });
+ok(r.json.result[0].ok, "operador: desconto dentro do limite aceito");
+ok((await A("/auth/me")).json.user.limiteDescontoPct === 5, "me informa o limite de desconto do operador");

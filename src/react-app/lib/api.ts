@@ -24,7 +24,7 @@ export async function api<T = unknown>(path: string, init: { method?: string; bo
 }
 
 export interface Me {
-	user: { id: string; nome: string; papel: "GERENTE" | "OPERADOR" };
+	user: { id: string; nome: string; papel: "GERENTE" | "OPERADOR"; limiteDescontoPct: number };
 	tenant: {
 		id: string; slug: string; cnpj: string; razao_social: string; nome_fantasia: string | null; uf: string;
 		regime: string; ambiente: "HOMOLOGACAO" | "PRODUCAO"; serie_nfce: number; chave_pix: string | null; devnota_configurado: number;
@@ -38,8 +38,11 @@ export interface Product {
 
 export const brl = (cent: number) => (cent / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
-/** "12,50" | "12.50" | "1250" → centavos */
+/** "12,50" | "R$ 1.234,50" | "12.50" | "12" → centavos. Vazio ou inválido → NaN. */
 export const parseCent = (s: string) => {
-	const n = Number(s.replace(/\./g, "").replace(",", "."));
+	const limpo = s.replace(/R\$|\s/gi, "");
+	if (!limpo) return NaN;
+	// Com vírgula: padrão BR (ponto = milhar). Sem vírgula: ponto é decimal.
+	const n = Number(limpo.includes(",") ? limpo.replace(/\./g, "").replace(",", ".") : limpo);
 	return Number.isFinite(n) ? Math.round(n * 100) : NaN;
 };

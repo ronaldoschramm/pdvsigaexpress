@@ -70,7 +70,17 @@ export const salesRoutes = new Hono<AppEnv>()
 				result.push({ id: s.id, ok: false, erro: `Produto ${faltando.productId} não pertence a esta loja` });
 				continue;
 			}
+			const bruto = s.itens.reduce((acc, i) => acc + Math.round((i.precoCent * i.qtdMilesimos) / 1000), 0);
 			const total = s.itens.reduce((acc, i) => acc + itemTotal(i), 0) - s.descontoCent;
+			if (s.itens.some((i) => itemTotal(i) <= 0) || total <= 0) {
+				result.push({ id: s.id, ok: false, erro: "Desconto maior ou igual ao valor do item/venda" });
+				continue;
+			}
+			const descontoPct = bruto ? ((bruto - total) / bruto) * 100 : 0;
+			if (descontoPct > c.get("auth").limiteDescontoPct + 1e-9) {
+				result.push({ id: s.id, ok: false, erro: `Desconto de ${descontoPct.toFixed(1)}% acima do limite do operador` });
+				continue;
+			}
 			const pago = s.pagamentos.reduce((acc, p) => acc + p.valorCent - p.trocoCent, 0);
 			if (pago !== total) {
 				result.push({ id: s.id, ok: false, erro: `Pagamentos (${pago}) diferem do total (${total})` });

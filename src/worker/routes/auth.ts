@@ -114,7 +114,7 @@ export const authRoutes = new Hono<AppEnv>()
 			.tenant(
 				"id, slug, cnpj, razao_social, nome_fantasia, uf, regime, ambiente, serie_nfce, chave_pix, (devnota_token_enc IS NOT NULL) AS devnota_configurado",
 			);
-		return c.json({ user: { id: a.userId, nome: a.nome, papel: a.papel }, tenant });
+		return c.json({ user: { id: a.userId, nome: a.nome, papel: a.papel, limiteDescontoPct: a.limiteDescontoPct }, tenant });
 	})
 
 	/** Troca de operador no caixa: sessão continua na mesma loja, só muda o usuário. */
