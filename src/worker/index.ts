@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { adminRoutes, planoRoutes } from "./routes/planos";
 import { HTTPException } from "hono/http-exception";
 import { ZodError } from "zod";
 import { requireAuth } from "./middleware/auth";
@@ -34,6 +35,8 @@ app.use("/*", requireAuth);
 app.route("/tenant/fiscal/ibscbs", ibscbsRoutes);
 app.route("/tenant/cupom", cupomRoutes);
 app.route("/tenant/numeracao", numeracaoRoutes);
+app.route("/tenant/plano", planoRoutes);
+app.route("/admin", adminRoutes);
 app.route("/tenant/fiscal", fiscalRoutes);
 app.route("/tenant", tenantRoutes);
 app.route("/products", productRoutes);

@@ -1,4 +1,6 @@
 import { Hono } from "hono";
+import type { TenantDb } from "../lib/tenant-db";
+import { planoDe } from "../lib/planos";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { encryptSecret, hashSecret, uuid } from "../lib/crypto";
@@ -93,6 +95,20 @@ const userUpdateSchema = z.object({
 	ativo: z.boolean().optional(),
 });
 
+/** Usuários ativos não podem passar do limite do plano (criar ou reativar). */
+async function conferirLimiteUsuarios(tdb: TenantDb) {
+	const [t, n] = await Promise.all([
+		tdb.tenant<{ plano: string }>("plano"),
+		tdb.first<{ n: number }>("SELECT COUNT(*) AS n FROM users WHERE tenant_id = ?1 AND ativo = 1"),
+	]);
+	const p = planoDe(t?.plano);
+	if ((n?.n ?? 0) >= p.usuarios) {
+		throw new HTTPException(409, {
+			message: `O plano ${p.nome} permite ${p.usuarios} usuários ativos. Desative um usuário ou mude de plano para cadastrar outro.`,
+		});
+	}
+}
+
 type UserRow = { id: string; nome: string; papel: string; ativo: number; email: string | null };
 
 export const userRoutes = new Hono<AppEnv>()
@@ -119,6 +135,7 @@ export const userRoutes = new Hono<AppEnv>()
 		if (u.email && u.papel !== "GERENTE") throw new HTTPException(422, { message: "Só gerente entra por e-mail; operador usa o PIN" });
 		const id = uuid();
 		const tdb = c.get("tdb");
+		await conferirLimiteUsuarios(tdb);
 		try {
 			await tdb.batch([
 				tdb.prepare(
@@ -145,6 +162,7 @@ export const userRoutes = new Hono<AppEnv>()
 		const tdb = c.get("tdb");
 		const alvo = await tdb.first<UserRow>("SELECT id, nome, papel, ativo, email FROM users WHERE tenant_id = ?1 AND id = ?2", id);
 		if (!alvo) throw new HTTPException(404, { message: "Usuário não encontrado" });
+		if (d.ativo === true && !alvo.ativo) await conferirLimiteUsuarios(tdb);
 
 		const perdeGerencia = alvo.papel === "GERENTE" && (d.papel === "OPERADOR" || d.ativo === false);
 		if (perdeGerencia) {

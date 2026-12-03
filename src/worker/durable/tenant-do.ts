@@ -216,8 +216,8 @@ export class TenantDO extends DurableObject<Env> {
 		if (!anterior) {
 			await tdb.batch([
 				tdb.prepare(
-					"INSERT INTO fiscal_docs (tenant_id, id, sale_id, serie, numero, status) VALUES (?1, ?2, ?3, ?4, ?5, 'PROCESSANDO')",
-					docId, saleId, tenant.serie_nfce, numero,
+					"INSERT INTO fiscal_docs (tenant_id, id, sale_id, serie, numero, status, ambiente) VALUES (?1, ?2, ?3, ?4, ?5, 'PROCESSANDO', ?6)",
+					docId, saleId, tenant.serie_nfce, numero, tenant.ambiente,
 				),
 				tdb.prepare("UPDATE sales SET status = 'FISCAL_PROCESSANDO', tipo = 'FISCAL' WHERE tenant_id = ?1 AND id = ?2", saleId),
 			]);

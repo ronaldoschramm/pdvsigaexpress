@@ -2,7 +2,7 @@
 const BASE = process.env.BASE ?? "http://localhost:5173/api";
 const ok = (c, m) => { if (!c) { console.error("FALHOU:", m); process.exitCode = 1; } else console.log("ok -", m); };
 
-function client() {
+function client() { // eslint-disable-line
 	let cookie = "";
 	const f = async (path, { method, body } = {}) => {
 		const r = await fetch(BASE + path, {
@@ -24,6 +24,32 @@ for (let i = 0; i < 60; i++) {
 }
 
 const sfx = Date.now().toString().slice(-6);
+
+// Administrador da plataforma (local): e-mail no ADMIN_EMAILS do .dev.vars
+const ADMIN_EMAIL = "admin@pdvsiga.test";
+const ADM = client();
+if ((await ADM("/auth/login", { body: { email: ADMIN_EMAIL, senha: "admin-local-1234" } })).status !== 200) {
+	await ADM("/auth/signup", { body: { cnpj: "10101010000110", razaoSocial: "Plataforma SigaExpress", uf: "SP", nome: "Admin", email: ADMIN_EMAIL, senha: "admin-local-1234", pin: "9090" } });
+}
+ok((await ADM("/auth/me")).json?.user?.admin === true, "administrador da plataforma reconhecido (ADMIN_EMAILS)");
+/** Lojas de teste rodam no Prata (lojas novas começam no Básico, que tem só 2 usuários e não emite NFC-e). */
+async function mudarPlano(cli, plano) {
+	const id = (await cli("/auth/me")).json.tenant.id;
+	return ADM(`/admin/lojas/${id}/plano`, { method: "PUT", body: { plano } });
+}
+const _client = client;
+// eslint-disable-next-line no-func-assign
+client = (basico = false) => {
+	const f = _client();
+	const g = async (path, opt) => {
+		const r = await f(path, opt);
+		if (path === "/auth/signup" && r.status === 201 && !basico) await mudarPlano(f, "PRATA");
+		return r;
+	};
+	g.cookie = f.cookie;
+	return g;
+};
+
 const A = client(), B = client();
 
 let r = await A("/auth/signup", { body: { cnpj: `11222333${sfx}`, razaoSocial: "Mercadinho A Ltda", nomeFantasia: "Mercadinho A", uf: "SP", nome: "Ana", email: `ana${sfx}@a.test`, senha: "senha1234", pin: "1234" } });
@@ -368,3 +394,43 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 	ok((await P("/tenant/numeracao", { method: "PUT", body: { proximo: 9999 } })).status === 403, "operador não altera a numeração");
 	ok((await P("/tenant/cupom")).status === 200, "operador lê a configuração do cupom (para imprimir)");
 }
+
+// Planos
+{
+	const Q = client(true);
+	let r = await Q("/auth/signup", { body: { cnpj: `66777888${sfx}`, razaoSocial: "Loja do Plano Ltda", uf: "SP", nome: "Quim", email: `quim${sfx}@q.test`, senha: "senha1234", pin: "1234" } });
+	ok(r.status === 201 && (await Q("/auth/me")).json.tenant.plano === "BASICO", "loja nova começa no plano Básico");
+	ok((await Q("/auth/me")).json.user.admin === false, "gerente comum não é administrador");
+	r = await Q("/tenant/plano");
+	ok(r.status === 200 && r.json.plano === "BASICO" && r.json.planos.length === 3 && r.json.conta.totalCent === 900 && r.json.notaExtraCent === 69, "tela do plano: Básico R$ 9,00");
+	ok((await Q("/admin/lojas")).status === 403, "gerente comum não vê a administração");
+	ok((await Q(`/admin/lojas/${(await Q("/auth/me")).json.tenant.id}/plano`, { method: "PUT", body: { plano: "PRATA" } })).status === 403, "gerente comum não muda o próprio plano");
+
+	// 2 usuários no Básico
+	ok((await Q("/users", { body: { nome: "Op 1", papel: "OPERADOR", pin: "1111" } })).status === 201, "Básico: 2º usuário aceito");
+	r = await Q("/users", { body: { nome: "Op 2", papel: "OPERADOR", pin: "2222" } });
+	ok(r.status === 409 && /2 usuários/.test(r.json?.erro ?? ""), "Básico: 3º usuário recusado");
+
+	// NFC-e: no Treino pode (notas fictícias); fora dele o Básico não emite
+	const pr = (await Q("/products", { body: { descricao: "Bala", codigo: "1", precoCent: 100, ncm: "17049020" } })).json.id;
+	const venda = (tipo) => ({ id: crypto.randomUUID(), tipo, criadoEm: new Date().toISOString(), itens: [{ productId: pr, qtdMilesimos: 1000, precoCent: 100 }], pagamentos: [{ forma: "DINHEIRO", valorCent: 100 }] });
+	ok((await Q("/sales/sync", { body: { sales: [venda("FISCAL")] } })).json.result[0].ok === true, "Básico no Treino: NFC-e fictícia liberada");
+	ok((await Q("/tenant", { method: "PUT", body: { ie: "123456789", devnotaCompanyUuid: crypto.randomUUID(), ambiente: "PRODUCAO" } })).status === 200, "Básico em produção");
+	r = await Q("/sales/sync", { body: { sales: [venda("FISCAL"), venda("GERENCIAL")] } });
+	ok(r.json.result[0].ok === false && /Básico não emite/.test(r.json.result[0].erro) && r.json.result[1].ok === true, "Básico em produção: NFC-e recusada, gerencial aceita");
+	const g = venda("GERENCIAL");
+	await Q("/sales/sync", { body: { sales: [g] } });
+	ok((await Q(`/sales/${g.id}/nfce`, { body: {} })).status === 409, "Básico: não converte gerencial em NFC-e");
+
+	// administrador muda para Essencial
+	ok((await mudarPlano(Q, "OURO")).status === 400, "plano inexistente recusado");
+	ok((await mudarPlano(Q, "ESSENCIAL")).status === 200 && (await Q("/auth/me")).json.tenant.plano === "ESSENCIAL", "administrador muda a loja para Essencial");
+	ok((await Q("/users", { body: { nome: "Op 2", papel: "OPERADOR", pin: "2222" } })).status === 201, "Essencial: 3º usuário aceito");
+	ok((await Q("/users", { body: { nome: "Op 3", papel: "OPERADOR", pin: "3333" } })).status === 409, "Essencial: 4º usuário recusado");
+	ok((await Q("/sales/sync", { body: { sales: [venda("FISCAL")] } })).json.result[0].ok === true, "Essencial em produção: NFC-e aceita");
+	r = await ADM("/admin/lojas");
+	const loja = r.json?.lojas?.find((l) => l.razao_social === "Loja do Plano Ltda");
+	ok(r.status === 200 && loja?.plano === "ESSENCIAL" && loja.usuarios === 3 && loja.conta.totalCent === 2900 && r.json.totalCent > 0, "administração lista a loja com plano, usuários e conta do mês");
+	ok(loja && !("devnota_token_enc" in loja) && !("senha_hash" in loja), "administração não expõe segredos");
+}
+

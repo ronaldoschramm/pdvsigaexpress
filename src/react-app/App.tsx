@@ -9,9 +9,10 @@ import Configuracoes from "./pages/Configuracoes";
 import { diasParaVencer } from "./pages/CadastroFiscal";
 import Operadores from "./pages/Operadores";
 import Relatorios from "./pages/Relatorios";
+import AdminLojas from "./pages/AdminLojas";
 import TrocarOperador from "./components/TrocarOperador";
 
-type Tela = "pdv" | "produtos" | "operadores" | "relatorios" | "config";
+type Tela = "pdv" | "produtos" | "operadores" | "relatorios" | "config" | "lojas";
 
 export default function App() {
 	const [me, setMe] = useState<Me | null | undefined>(undefined);
@@ -97,6 +98,7 @@ export default function App() {
 							["operadores", "Operadores", me.user.papel === "GERENTE"],
 							["relatorios", "Relatórios", me.user.papel === "GERENTE"],
 							["config", "Configurações", me.user.papel === "GERENTE"],
+							["lojas", "Lojas", me.user.papel === "GERENTE" && !!me.user.admin],
 						] as const
 					)
 						.filter(([, , ver]) => ver)
@@ -163,6 +165,8 @@ export default function App() {
 					<Operadores me={me} />
 				) : tela === "relatorios" ? (
 					<Relatorios me={me} />
+				) : tela === "lojas" && me.user.admin ? (
+					<AdminLojas />
 				) : (
 					<Configuracoes onSalvo={carregar} />
 				)}

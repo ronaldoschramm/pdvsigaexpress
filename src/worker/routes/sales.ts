@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { emiteNfce } from "../lib/planos";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import type { AppEnv } from "../types";
@@ -39,6 +40,8 @@ const saleSchema = z.object({
 });
 type Sale = z.infer<typeof saleSchema>;
 
+const SEM_NFCE = "O plano Básico não emite NFC-e. Faça a venda como gerencial ou mude para o plano Essencial ou Prata.";
+
 const itemTotal = (i: Sale["itens"][number]) => Math.round((i.precoCent * i.qtdMilesimos) / 1000) - i.descontoCent;
 
 export const salesRoutes = new Hono<AppEnv>()
@@ -50,6 +53,8 @@ export const salesRoutes = new Hono<AppEnv>()
 		const body = z.object({ sales: z.array(saleSchema).min(1).max(50) }).parse(await c.req.json());
 		const tdb = c.get("tdb");
 		const { userId } = c.get("auth");
+		const loja = await tdb.tenant<{ plano: string; ambiente: string }>("plano, ambiente");
+		const podeNfce = emiteNfce(loja?.plano, loja?.ambiente ?? "SANDBOX");
 
 		const ids = [...new Set(body.sales.flatMap((s) => s.itens.map((i) => i.productId)))];
 		const prods = await tdb.all<{ id: string; descricao: string; unidade: string; ncm: string; cfop: string | null; csosn_cst: string | null }>(
@@ -67,6 +72,10 @@ export const salesRoutes = new Hono<AppEnv>()
 		const result: { id: string; ok: boolean; erro?: string }[] = [];
 
 		for (const s of body.sales) {
+			if (s.tipo === "FISCAL" && !podeNfce) {
+				result.push({ id: s.id, ok: false, erro: SEM_NFCE });
+				continue;
+			}
 			const faltando = s.itens.find((i) => !byId.has(i.productId));
 			if (faltando) {
 				result.push({ id: s.id, ok: false, erro: `Produto ${faltando.productId} não pertence a esta loja` });
@@ -122,6 +131,8 @@ export const salesRoutes = new Hono<AppEnv>()
 	.post("/:id/nfce", async (c) => {
 		const { tenantId } = c.get("auth");
 		const saleId = c.req.param("id");
+		const loja = await c.get("tdb").tenant<{ plano: string; ambiente: string }>("plano, ambiente");
+		if (!emiteNfce(loja?.plano, loja?.ambiente ?? "SANDBOX")) throw new HTTPException(409, { message: SEM_NFCE });
 		// Converter gerencial → NFC-e: pode informar o CPF/CNPJ do consumidor nessa hora.
 		const corpo = z
 			.object({ customerDoc: z.string().transform((s) => s.replace(/\D/g, "")).pipe(z.string().regex(/^(\d{11}|\d{14})?$/, "CPF/CNPJ inválido")).optional() })

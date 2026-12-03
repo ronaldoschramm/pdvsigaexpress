@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, brl, parseCent, type Me, type Product } from "../lib/api";
+import { api, brl, parseCent, type Me, type Product, semNfce } from "../lib/api";
 import { enfileirar, lerFila, sincronizar, type VendaLocal } from "../lib/fila";
 import { kvGet, kvSet } from "../lib/idb";
 import Cupom, { type CupomDados } from "../components/Cupom";
@@ -64,6 +64,7 @@ export default function Pdv({ me }: { me: Me }) {
 	const { produtos, atualizar: atualizarCatalogo } = useCatalogo(tenantId);
 	const logo = useLogoLoja(tenantId, me.tenant.logo_versao);
 	const logoTela = useLogoLoja(tenantId, me.tenant.logo_versao, "tela");
+	const semNota = semNfce(me.tenant);
 	const [lendo, setLendo] = useState(false);
 	const [busca, setBusca] = useState("");
 	const [carrinho, setCarrinho] = useState<ItemCarrinho[]>([]);
@@ -254,7 +255,7 @@ export default function Pdv({ me }: { me: Me }) {
 				F4: () => !vazio && setModal("desconto"),
 				F6: () => !vazio && setModal("qtd"),
 				F8: () => !vazio && setModal({ pagar: "GERENCIAL" }),
-				F9: () => !vazio && setModal({ pagar: "FISCAL" }),
+				F9: () => !vazio && !semNota && setModal({ pagar: "FISCAL" }),
 				F10: () => setModal("vendas"),
 				F5: () => {
 					if (typeof caixa !== "object" || !caixa) return;
@@ -573,13 +574,14 @@ export default function Pdv({ me }: { me: Me }) {
 						</span>
 					</button>
 					<button
-						disabled={vazio}
+						disabled={vazio || semNota}
+						title={semNota ? "O plano Básico não emite NFC-e" : undefined}
 						onClick={() => setModal({ pagar: "FISCAL" })}
 						className="flex w-full items-center justify-center rounded-2xl bg-emerald-600 px-3 py-4 text-base font-bold text-white sm:text-lg lg:justify-between lg:px-5 lg:py-5 shadow-lg shadow-emerald-600/25 transition hover:bg-emerald-500 disabled:opacity-40 disabled:shadow-none"
 					>
 						<span>
-							<span className="lg:hidden">NFC-e</span>
-							<span className="hidden lg:inline">Finalizar com NFC-e</span>
+							<span className="lg:hidden">{semNota ? "NFC-e (plano Básico)" : "NFC-e"}</span>
+							<span className="hidden lg:inline">{semNota ? "NFC-e indisponível no plano Básico" : "Finalizar com NFC-e"}</span>
 						</span>
 						<kbd className="hidden rounded-md bg-white/20 px-2 py-0.5 font-mono text-sm lg:inline">F9</kbd>
 					</button>

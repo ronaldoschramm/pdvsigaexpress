@@ -1,4 +1,5 @@
 import { Hono, type Context } from "hono";
+import { ehAdmin } from "./planos";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
@@ -72,7 +73,7 @@ export const authRoutes = new Hono<AppEnv>()
 
 		await db.batch([
 			db
-				.prepare("INSERT INTO tenants (id, slug, cnpj, razao_social, nome_fantasia, uf, regime, ambiente) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'SANDBOX')")
+				.prepare("INSERT INTO tenants (id, slug, cnpj, razao_social, nome_fantasia, uf, regime, ambiente, plano) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'SANDBOX', 'BASICO')")
 				.bind(tenantId, slug, d.cnpj, d.razaoSocial, d.nomeFantasia ?? null, d.uf, d.regime),
 			db
 				.prepare("INSERT INTO users (id, tenant_id, nome, email, senha_hash, pin_hash, papel, limite_desconto_pct) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'GERENTE', 100)")
@@ -116,9 +117,9 @@ export const authRoutes = new Hono<AppEnv>()
 		const tenant = await c
 			.get("tdb")
 			.tenant(
-				"id, slug, cnpj, razao_social, nome_fantasia, uf, regime, ambiente, serie_nfce, chave_pix, municipio, devnota_company_uuid, certificado_validade, (devnota_token_enc IS NOT NULL) AS devnota_configurado, logo_versao, cupom_mensagem, cupom_msg_inicio, cupom_msg_fim",
+				"id, slug, cnpj, razao_social, nome_fantasia, uf, regime, ambiente, serie_nfce, chave_pix, municipio, devnota_company_uuid, certificado_validade, (devnota_token_enc IS NOT NULL) AS devnota_configurado, logo_versao, cupom_mensagem, cupom_msg_inicio, cupom_msg_fim, plano",
 			);
-		return c.json({ user: { id: a.userId, nome: a.nome, papel: a.papel, limiteDescontoPct: a.limiteDescontoPct }, tenant });
+		return c.json({ user: { id: a.userId, nome: a.nome, papel: a.papel, limiteDescontoPct: a.limiteDescontoPct, admin: await ehAdmin(c) }, tenant });
 	})
 
 	/** Troca de operador no caixa: sessão continua na mesma loja, só muda o usuário. */

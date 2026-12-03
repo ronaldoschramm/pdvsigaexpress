@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, brl, type Me } from "../lib/api";
+import { api, brl, type Me, semNfce } from "../lib/api";
 import type { CupomDados } from "./Cupom";
 import { mensagemVigente } from "../lib/cupomLoja";
 import { EnviarWhatsApp } from "./PixWhats";
@@ -95,7 +95,8 @@ export default function UltimasVendas({
 	};
 	const podeCancelar = (x: VendaLista | null) =>
 		!!x && gerente && (x.status === "GERENCIAL_CONCLUIDA" || x.status === "CANCELANDO" || (restante(x) ?? -1) > 0);
-	const podeEmitir = (x: VendaLista | null) => !!x && ["GERENCIAL_CONCLUIDA", "REJEITADA", "FISCAL_PENDENTE", "FISCAL_PROCESSANDO"].includes(x.status);
+	const podeEmitir = (x: VendaLista | null) =>
+		!!x && ["GERENCIAL_CONCLUIDA", "REJEITADA", "FISCAL_PENDENTE", "FISCAL_PROCESSANDO"].includes(x.status) && !(x.status === "GERENCIAL_CONCLUIDA" && semNfce(me.tenant));
 
 	async function cupomDe(id: string): Promise<CupomDados> {
 		const d = await api<Detalhe>(`/sales/${id}`);

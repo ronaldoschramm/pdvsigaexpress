@@ -71,4 +71,5 @@ No pagamento: D dinheiro · P Pix · B débito · C crédito · Enter confirma.
 - [x] Próxima NFC-e: continuar a numeração do sistema anterior na mesma série (nunca abaixo da última nota emitida pelo PDV)
 - [x] Papel da impressora por computador (bobina 80 mm, 58 mm ou folha A4), cupom de teste e instruções da janela de impressão do Chrome; página do tamanho exato do cupom (o antigo `size: 80mm auto` era ignorado pelo Chrome, que imprimia em A4)
 - [x] Celular e tablet: telas em uma coluna abaixo de 1024 px (caixa com total e finalização embaixo, janelas com botões de confirmar/fechar), leitura de código de barras pela câmera (nativa no Android; ZXing em WebAssembly servido pelo próprio PDV no iPhone) no caixa e no cadastro de produtos
+- [x] Planos (src/worker/lib/planos.ts): Básico R$ 9 (2 usuários, só gerencial), Essencial R$ 29 (3 usuários, 20 NFC-e/mês), Prata R$ 79 (6 usuários, 100 NFC-e/mês), NFC-e extra R$ 0,69; só NFC-e de produção conta; tela Lojas para o administrador (secret ADMIN_EMAILS)
 - [ ] DANFE NFC-e com QR Code renderizado no cupom impresso

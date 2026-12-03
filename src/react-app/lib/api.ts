@@ -24,13 +24,17 @@ export async function api<T = unknown>(path: string, init: { method?: string; bo
 }
 
 export interface Me {
-	user: { id: string; nome: string; papel: "GERENTE" | "OPERADOR"; limiteDescontoPct: number };
+	user: { id: string; nome: string; papel: "GERENTE" | "OPERADOR"; limiteDescontoPct: number; admin?: boolean };
 	tenant: {
 		id: string; slug: string; cnpj: string; razao_social: string; nome_fantasia: string | null; uf: string;
 		regime: string; ambiente: "SANDBOX" | "HOMOLOGACAO" | "PRODUCAO"; devnota_company_uuid: string | null; certificado_validade: string | null; serie_nfce: number; chave_pix: string | null; municipio: string | null; devnota_configurado: number;
 		logo_versao: string | null; cupom_mensagem: string | null; cupom_msg_inicio: string | null; cupom_msg_fim: string | null;
+		plano?: string;
 	};
 }
+
+/** Plano Básico não emite NFC-e fora do modo Treino (mesma regra do servidor: src/worker/lib/planos.ts). */
+export const semNfce = (t: Pick<Me["tenant"], "plano" | "ambiente">) => t.ambiente !== "SANDBOX" && !["ESSENCIAL", "PRATA"].includes(t.plano ?? "");
 
 export interface Product {
 	id: string; codigo: string | null; ean: string | null; descricao: string; preco_cent: number; unidade: string;
