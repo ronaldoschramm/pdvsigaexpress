@@ -59,6 +59,7 @@ No pagamento: D dinheiro · P Pix · B débito · C crédito · Enter confirma.
 ## Próximos passos (Sprint 1)
 
 - [x] `DevNotaProvider` (emissão, consulta por protocolo, cancelamento, diagnóstico) e tela de Configurações
+- [x] F10 Últimas vendas: reimprimir, converter gerencial em NFC-e, reenviar rejeitada, cancelar NFC-e (30 min, assíncrono na SEFAZ) e venda gerencial
 - [ ] Emitir a 1ª NFC-e real no sandbox e em homologação da DevNota
 - [ ] Grupo IBS/CBS: obrigatório no Simples a partir de 01/01/2027 (configurar o padrão no cadastro da empresa na DevNota)
 - [ ] Tela de troca de operador por PIN — a API `POST /api/auth/pin` já existe

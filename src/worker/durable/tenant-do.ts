@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { uuid } from "../lib/crypto";
 import { credenciaisDevNota } from "../fiscal/devnota-admin";
 import { TenantDb } from "../lib/tenant-db";
-import { DevNotaProvider, MockProvider, type Ambiente, type FiscalProvider, type NfcePayload } from "../fiscal/provider";
+import { DevNotaProvider, MockProvider, type Ambiente, type CancelResultado, type FiscalProvider, type NfcePayload } from "../fiscal/provider";
 import { traduzirRejeicao } from "../fiscal/mensagens";
 import { CRT, type Regime } from "../lib/fiscal-templates";
 
@@ -18,6 +18,9 @@ interface TenantFiscal {
 	devnota_token_enc: string | null;
 	devnota_company_uuid: string | null;
 }
+
+/** Prazo para cancelar NFC-e após a autorização (regra nacional da NFC-e). */
+export const PRAZO_CANCELAMENTO_MIN = 30;
 
 /** Rateia o desconto do total entre os itens, proporcional ao valor (a NFC-e só tem desconto por item). */
 export function ratearDesconto(valores: number[], desconto: number): number[] {
@@ -79,6 +82,7 @@ export class TenantDO extends DurableObject<Env> {
 			"SELECT id, status, customer_doc, desconto_cent FROM sales WHERE tenant_id = ?1 AND id = ?2", saleId,
 		);
 		if (!sale) return { ok: false as const, mensagem: "Venda não encontrada" };
+		if (sale.status === "CANCELADA" || sale.status === "CANCELANDO") return { ok: false as const, status: sale.status, mensagem: "Venda cancelada: não pode emitir NFC-e" };
 		if (sale.status === "AUTORIZADA") {
 			const doc = await tdb.first("SELECT chave, numero, serie, qrcode_url, danfe_url FROM fiscal_docs WHERE tenant_id = ?1 AND sale_id = ?2 AND status = 'AUTORIZADA'", saleId);
 			return { ok: true as const, status: "AUTORIZADA", doc };
@@ -214,6 +218,101 @@ export class TenantDO extends DurableObject<Env> {
 
 		await tdb.run("UPDATE fiscal_docs SET provider_ref = ?3 WHERE tenant_id = ?1 AND id = ?2", docId, r.providerRef ?? anterior?.provider_ref ?? null);
 		return { ok: false as const, status: "FISCAL_PROCESSANDO", mensagem: "Nota em processamento na SEFAZ. O caixa pode seguir; o resultado aparece em instantes." };
+	}
+
+	/**
+	 * Cancela uma venda.
+	 * - Gerencial: estorno simples (status CANCELADA).
+	 * - NFC-e autorizada: pede o cancelamento à SEFAZ via emissor, dentro do prazo (PRAZO_CANCELAMENTO_MIN).
+	 *   Se a SEFAZ não responder na hora, a venda fica CANCELANDO e o cron consulta de novo.
+	 * - CANCELANDO: só consulta o resultado pendente.
+	 */
+	async cancelar(tenantId: string, saleId: string, userId: string | null, justificativa: string) {
+		const tdb = new TenantDb(this.env.DB, tenantId);
+		const sale = await tdb.first<{ status: string }>("SELECT status FROM sales WHERE tenant_id = ?1 AND id = ?2", saleId);
+		if (!sale) return { ok: false as const, status: "ERRO", mensagem: "Venda não encontrada" };
+		if (sale.status === "CANCELADA") return { ok: true as const, status: "CANCELADA", mensagem: "Venda já estava cancelada" };
+
+		if (sale.status === "GERENCIAL_CONCLUIDA") {
+			await tdb.batch([
+				tdb.prepare(
+					"UPDATE sales SET status = 'CANCELADA', cancelado_em = strftime('%Y-%m-%dT%H:%M:%fZ','now'), cancelado_por = ?3 WHERE tenant_id = ?1 AND id = ?2",
+					saleId, userId,
+				),
+				tdb.prepare(
+					"INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, 'CANCELAMENTO_GERENCIAL', ?4, ?5)",
+					uuid(), userId, saleId, JSON.stringify({ justificativa }),
+				),
+			]);
+			return { ok: true as const, status: "CANCELADA", mensagem: "Venda gerencial cancelada" };
+		}
+
+		if (sale.status !== "AUTORIZADA" && sale.status !== "CANCELANDO") {
+			return { ok: false as const, status: "ERRO", mensagem: "Só é possível cancelar NFC-e autorizada ou venda gerencial" };
+		}
+		const doc = await tdb.first<{ id: string; numero: number; provider_nota_id: string | null; autorizado_em: string | null; cancel_protocolo: string | null; cancel_justificativa: string | null }>(
+			"SELECT id, numero, provider_nota_id, autorizado_em, cancel_protocolo, cancel_justificativa FROM fiscal_docs WHERE tenant_id = ?1 AND sale_id = ?2 AND status IN ('AUTORIZADA','CANCELANDO') ORDER BY criado_em DESC LIMIT 1",
+			saleId,
+		);
+		if (!doc) return { ok: false as const, status: "ERRO", mensagem: "NFC-e autorizada não encontrada" };
+
+		const t = await tdb.tenant<TenantFiscal>();
+		let prov: FiscalProvider;
+		try {
+			prov = await this.provider(t!);
+		} catch (e) {
+			return { ok: false as const, status: "ERRO", mensagem: (e as Error).message };
+		}
+
+		let r: CancelResultado;
+		try {
+			if (sale.status === "CANCELANDO" && doc.cancel_protocolo) {
+				r = await prov.consultarCancelamento(doc.cancel_protocolo);
+			} else {
+				const minutos = doc.autorizado_em ? (Date.now() - Date.parse(doc.autorizado_em)) / 60_000 : 0;
+				if (minutos > PRAZO_CANCELAMENTO_MIN) {
+					return { ok: false as const, status: "ERRO", mensagem: `Prazo de cancelamento encerrado (${PRAZO_CANCELAMENTO_MIN} minutos após a autorização). Fale com o contador.` };
+				}
+				if (justificativa.trim().length < 15) return { ok: false as const, status: "ERRO", mensagem: "A justificativa precisa ter pelo menos 15 caracteres (exigência da SEFAZ)" };
+				if (prov instanceof DevNotaProvider && !doc.provider_nota_id) {
+					return { ok: false as const, status: "ERRO", mensagem: "Esta nota foi emitida pelo emissor simulado e não existe na DevNota" };
+				}
+				r = await prov.cancelar(doc.provider_nota_id ?? "", justificativa.trim(), t!.ambiente);
+			}
+		} catch (e) {
+			return { ok: false as const, status: "ERRO", mensagem: `Sem resposta do emissor: ${(e as Error).message}. Tente de novo em instantes.` };
+		}
+
+		const just = doc.cancel_justificativa ?? justificativa.trim();
+		if (r.status === "RECUSADO") {
+			await tdb.batch([
+				tdb.prepare("UPDATE fiscal_docs SET status = 'AUTORIZADA', cancel_protocolo = NULL WHERE tenant_id = ?1 AND id = ?2", doc.id),
+				tdb.prepare("UPDATE sales SET status = 'AUTORIZADA' WHERE tenant_id = ?1 AND id = ?2", saleId),
+			]);
+			return { ok: false as const, status: "AUTORIZADA", mensagem: `Cancelamento recusado: ${r.motivo}` };
+		}
+		if (r.status === "PROCESSANDO") {
+			await tdb.batch([
+				tdb.prepare("UPDATE fiscal_docs SET status = 'CANCELANDO', cancel_protocolo = ?3, cancel_justificativa = ?4 WHERE tenant_id = ?1 AND id = ?2", doc.id, r.protocolo, just),
+				tdb.prepare("UPDATE sales SET status = 'CANCELANDO', cancelado_por = COALESCE(?3, cancelado_por) WHERE tenant_id = ?1 AND id = ?2", saleId, userId),
+			]);
+			return { ok: false as const, status: "CANCELANDO", mensagem: "Cancelamento enviado à SEFAZ. O resultado aparece em instantes." };
+		}
+		await tdb.batch([
+			tdb.prepare(
+				"UPDATE fiscal_docs SET status = 'CANCELADA', cancel_protocolo = ?3, cancel_justificativa = ?4, cancelado_em = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE tenant_id = ?1 AND id = ?2",
+				doc.id, r.protocolo ?? doc.cancel_protocolo, just,
+			),
+			tdb.prepare(
+				"UPDATE sales SET status = 'CANCELADA', cancelado_em = strftime('%Y-%m-%dT%H:%M:%fZ','now'), cancelado_por = COALESCE(?3, cancelado_por) WHERE tenant_id = ?1 AND id = ?2",
+				saleId, userId,
+			),
+			tdb.prepare(
+				"INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, 'CANCELAMENTO_NFCE', ?4, ?5)",
+				uuid(), userId, saleId, JSON.stringify({ numero: doc.numero, justificativa: just, protocolo: r.protocolo ?? null }),
+			),
+		]);
+		return { ok: true as const, status: "CANCELADA", mensagem: `NFC-e ${doc.numero} cancelada` };
 	}
 
 	/** Diagnóstico da conexão com a DevNota (tela de configurações). */

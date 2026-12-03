@@ -25,3 +25,8 @@ ok(r.json.doc?.numero === num1, `reenvio após correção reaproveita o número 
 ok(/nota\/pdf/.test(r.json.doc?.danfe_url ?? ""), "link do DANFCE salvo");
 const d = (await call(`/sales/${s1}`)).json;
 ok(d.docs.length === 1 && d.docs[0].status === "AUTORIZADA", "uma única linha fiscal (sem número perdido)");
+// Cancelamento assíncrono: POST /cancelar → protocolo → processado
+r = await call(`/sales/${s1}/cancelar`, { body: { justificativa: "RECUSAR: teste de recusa da SEFAZ" } });
+ok(r.status === 422 && r.json.status === "AUTORIZADA" && /Prazo de cancelamento superior/.test(r.json.mensagem), `recusa da SEFAZ mantém a nota autorizada: ${r.json.mensagem}`);
+r = await call(`/sales/${s1}/cancelar`, { body: { justificativa: "Cliente desistiu da compra após a emissão" } });
+ok(r.status === 200 && r.json.status === "CANCELADA", `cancelada após a SEFAZ confirmar: ${r.json.mensagem}`);

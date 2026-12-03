@@ -147,3 +147,28 @@ ok((await A("/tenant/fiscal")).status === 403, "operador não vê o cadastro fis
 ok((await A("/tenant/fiscal/certificado", { body: { arquivoBase64: "A".repeat(200), senha: "x" } })).status === 403, "operador não envia certificado");
 r = await M("/tenant/fiscal", { method: "PUT", body: { razaoSocial: "Loja M", ie: "123456789", cep: "88010000", logradouro: "Rua A", numero: "1", bairro: "Centro", municipio: "Florianópolis", codigoIbge: "4205407" } });
 ok(r.status === 200 && r.json.enviadoDevnota === false, "sem DevNota na plataforma: cadastro fiscal fica salvo no PDV");
+
+// F10: converter gerencial em NFC-e, cancelar NFC-e e venda gerencial (loja B, emissor simulado)
+const g1 = crypto.randomUUID(), g2 = crypto.randomUUID();
+const vendaB = (id) => ({ id, tipo: "GERENCIAL", criadoEm: new Date().toISOString(), itens: [{ productId: pB, qtdMilesimos: 500, precoCent: 1590 }], pagamentos: [{ forma: "PIX", valorCent: 795 }] });
+await B("/sales/sync", { body: { sales: [vendaB(g1), vendaB(g2)] } });
+r = await B(`/sales/${g1}/nfce`, { method: "POST", body: { customerDoc: "529.982.247-25" } });
+ok(r.json.ok && r.json.status === "AUTORIZADA", "F10: venda gerencial convertida em NFC-e");
+r = await B("/sales");
+const lg1 = r.json.sales.find((x) => x.id === g1);
+ok(lg1?.fiscal_status === "AUTORIZADA" && lg1.customer_doc === "52998224725" && lg1.numero > 0 && lg1.autorizado_em, "lista F10 traz número, CPF e hora da autorização");
+ok(r.json.prazoCancelamentoMin === 30, "prazo de cancelamento informado (30 min)");
+r = await M(`/sales/${g1}/cancelar`, { body: { justificativa: "tentativa de outra loja cancelar" } });
+ok(r.status === 422 && /não encontrada/.test(r.json.mensagem), "gerente de outra loja não cancela a venda");
+r = await A(`/sales/${g1}/cancelar`, { body: { justificativa: "operador tentando cancelar" } });
+ok(r.status === 403, "operador não cancela venda");
+r = await B(`/sales/${g1}/cancelar`, { body: { justificativa: "curta" } });
+ok(r.status === 422 && /15 caracteres/.test(r.json.mensagem), "justificativa curta recusada");
+r = await B(`/sales/${g1}/cancelar`, { body: { justificativa: "Cliente desistiu da compra após a emissão" } });
+ok(r.status === 200 && r.json.status === "CANCELADA", `NFC-e cancelada: ${r.json.mensagem}`);
+r = await B(`/sales/${g1}/nfce`, { method: "POST" });
+ok(r.json.ok === false && /cancelada/.test(r.json.mensagem), "venda cancelada não emite NFC-e de novo");
+r = await B(`/sales/${g2}/cancelar`, { body: {} });
+ok(r.status === 200 && r.json.status === "CANCELADA", "venda gerencial cancelada");
+r = await B("/sales");
+ok(r.json.sales.filter((x) => x.id === g1 || x.id === g2).every((x) => x.status === "CANCELADA") && r.json.sales.find((x) => x.id === g1).fiscal_status === "CANCELADA", "lista mostra as duas como canceladas");

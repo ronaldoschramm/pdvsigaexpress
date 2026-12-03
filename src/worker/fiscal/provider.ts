@@ -44,8 +44,15 @@ export interface FiscalProvider {
 	emitir(p: NfcePayload): Promise<EmissaoResultado>;
 	/** Consulta uma emissão em andamento pelo protocolo (providerRef) ou pela referência externa (id da venda). */
 	consultar(ref: { protocolo?: string | null; referencia: string; ambiente: Ambiente }): Promise<EmissaoResultado>;
-	cancelar(notaId: string, justificativa: string, ambiente: Ambiente): Promise<{ ok: boolean; protocolo?: string; motivo?: string }>;
+	/** Cancelamento é assíncrono na DevNota: pode voltar PROCESSANDO com o protocolo para consultar depois. */
+	cancelar(notaId: string, justificativa: string, ambiente: Ambiente): Promise<CancelResultado>;
+	consultarCancelamento(protocolo: string): Promise<CancelResultado>;
 }
+
+export type CancelResultado =
+	| { status: "CANCELADA"; protocolo?: string }
+	| { status: "PROCESSANDO"; protocolo: string }
+	| { status: "RECUSADO"; motivo: string };
 
 /** Provedor falso para desenvolvimento: autoriza tudo, rejeita NCM 00000000. */
 export class MockProvider implements FiscalProvider {
@@ -59,8 +66,11 @@ export class MockProvider implements FiscalProvider {
 	async consultar(): Promise<EmissaoResultado> {
 		return { status: "PROCESSANDO" };
 	}
-	async cancelar() {
-		return { ok: true };
+	async cancelar(): Promise<CancelResultado> {
+		return { status: "CANCELADA", protocolo: `MOCKCANC${Date.now()}` };
+	}
+	async consultarCancelamento(protocolo: string): Promise<CancelResultado> {
+		return { status: "CANCELADA", protocolo };
 	}
 }
 
@@ -226,14 +236,37 @@ export class DevNotaProvider implements FiscalProvider {
 		return protocolo ? this.protocolo(protocolo, ref.ambiente) : { status: "PROCESSANDO" };
 	}
 
-	async cancelar(notaId: string, justificativa: string, ambiente: Ambiente) {
+	private motivoErro(status: number, json: Record<string, unknown>, padrao: string) {
+		const e = this.erro(status, json);
+		return e.status === "REJEITADA" ? e.motivo : padrao;
+	}
+
+	async consultarCancelamento(protocolo: string): Promise<CancelResultado> {
+		const { status, json } = await this.call("GET", `/v2/consulta/protocolo/${encodeURIComponent(protocolo)}`);
+		if (status >= 500) return { status: "PROCESSANDO", protocolo };
+		if (status >= 400) return { status: "RECUSADO", motivo: this.motivoErro(status, json, `HTTP ${status}`) };
+		const st = String(json.status ?? "");
+		if (st === "criado" || st === "processando") return { status: "PROCESSANDO", protocolo };
+		if (st === "processado") return { status: "CANCELADA", protocolo };
+		return { status: "RECUSADO", motivo: this.motivoErro(status, json, "Cancelamento recusado pela SEFAZ") };
+	}
+
+	/** POST /v2/nfc/{id}/cancelar devolve um protocolo; espera alguns segundos pelo resultado da SEFAZ. */
+	async cancelar(notaId: string, justificativa: string, ambiente: Ambiente): Promise<CancelResultado> {
 		const { status, json } = await this.call("POST", `/v2/nfc/${encodeURIComponent(notaId)}/cancelar`, {
 			ambiente: AMBIENTE_DEVNOTA[ambiente],
 			justificativa,
 		});
-		if (status === 200 || status === 201) return { ok: true, protocolo: String(json.protocolo ?? "") };
-		const e = this.erro(status, json);
-		return { ok: false, motivo: e.status === "REJEITADA" ? e.motivo : `HTTP ${status}` };
+		if (status >= 500) throw new Error(`DevNota indisponível (HTTP ${status})`);
+		if (status !== 200 && status !== 201) return { status: "RECUSADO", motivo: this.motivoErro(status, json, `HTTP ${status}`) };
+		const protocolo = String(json.protocolo ?? "");
+		if (!protocolo) return { status: "RECUSADO", motivo: "A DevNota não devolveu o protocolo do cancelamento" };
+		for (const espera of [800, 1200, 1500, 2000, 2500]) {
+			await sleep(espera);
+			const r = await this.consultarCancelamento(protocolo);
+			if (r.status !== "PROCESSANDO") return r;
+		}
+		return { status: "PROCESSANDO", protocolo };
 	}
 
 	/** Diagnóstico para a tela de configuração: token válido? empresa encontrada e pronta para NFC-e? */

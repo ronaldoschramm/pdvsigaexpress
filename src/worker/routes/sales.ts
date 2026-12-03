@@ -2,6 +2,8 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import type { AppEnv } from "../types";
+import { requireGerente } from "../middleware/auth";
+import { PRAZO_CANCELAMENTO_MIN } from "../durable/tenant-do";
 
 const saleSchema = z.object({
 	id: z.string().uuid(), // gerado no aparelho
@@ -119,6 +121,16 @@ export const salesRoutes = new Hono<AppEnv>()
 	.post("/:id/nfce", async (c) => {
 		const { tenantId } = c.get("auth");
 		const saleId = c.req.param("id");
+		// Converter gerencial → NFC-e: pode informar o CPF/CNPJ do consumidor nessa hora.
+		const corpo = z
+			.object({ customerDoc: z.string().transform((s) => s.replace(/\D/g, "")).pipe(z.string().regex(/^(\d{11}|\d{14})?$/, "CPF/CNPJ inválido")).optional() })
+			.parse(await c.req.json().catch(() => ({})));
+		if (corpo.customerDoc) {
+			await c.get("tdb").run(
+				"UPDATE sales SET customer_doc = ?3 WHERE tenant_id = ?1 AND id = ?2 AND status = 'GERENCIAL_CONCLUIDA'",
+				saleId, corpo.customerDoc,
+			);
+		}
 		const stub = c.env.TENANT.get(c.env.TENANT.idFromName(tenantId));
 		const r = await stub.emitir(tenantId, saleId);
 		return c.json(r, r.ok ? 200 : r.status === "REJEITADA" ? 422 : 202);
@@ -128,16 +140,19 @@ export const salesRoutes = new Hono<AppEnv>()
 	.get("/", async (c) => {
 		const desde = c.req.query("desde") ?? new Date(Date.now() - 864e5).toISOString();
 		const rows = await c.get("tdb").all(
-			`SELECT s.id, s.tipo, s.status, s.total_cent, s.customer_doc, s.criado_em, s.pediu_nota,
-			        f.numero, f.chave, f.motivo_rejeicao
+			`SELECT s.id, s.tipo, s.status, s.total_cent, s.desconto_cent, s.customer_doc, s.criado_em, s.pediu_nota, s.cancelado_em,
+			        f.numero, f.serie, f.chave, f.status AS fiscal_status, f.motivo_rejeicao, f.autorizado_em, f.danfe_url,
+			        u.nome AS operador,
+			        (SELECT COUNT(*) FROM sale_items i WHERE i.tenant_id = s.tenant_id AND i.sale_id = s.id) AS qtd_itens
 			   FROM sales s
+			   LEFT JOIN users u ON u.tenant_id = s.tenant_id AND u.id = s.user_id
 			   LEFT JOIN fiscal_docs f ON f.tenant_id = s.tenant_id AND f.sale_id = s.id
 			        AND f.criado_em = (SELECT MAX(criado_em) FROM fiscal_docs WHERE tenant_id = s.tenant_id AND sale_id = s.id)
 			  WHERE s.tenant_id = ?1 AND s.criado_em >= ?2
 			  ORDER BY s.criado_em DESC LIMIT 200`,
 			desde,
 		);
-		return c.json({ sales: rows });
+		return c.json({ sales: rows, prazoCancelamentoMin: PRAZO_CANCELAMENTO_MIN, agora: new Date().toISOString() });
 	})
 
 	.get("/:id", async (c) => {
@@ -148,7 +163,14 @@ export const salesRoutes = new Hono<AppEnv>()
 		const [itens, pagamentos, docs] = await Promise.all([
 			tdb.all("SELECT * FROM sale_items WHERE tenant_id = ?1 AND sale_id = ?2 ORDER BY seq", id),
 			tdb.all("SELECT * FROM sale_payments WHERE tenant_id = ?1 AND sale_id = ?2 ORDER BY seq", id),
-			tdb.all("SELECT numero, serie, chave, protocolo, status, motivo_rejeicao, qrcode_url, autorizado_em FROM fiscal_docs WHERE tenant_id = ?1 AND sale_id = ?2 ORDER BY criado_em", id),
+			tdb.all("SELECT numero, serie, chave, protocolo, status, motivo_rejeicao, qrcode_url, danfe_url, autorizado_em FROM fiscal_docs WHERE tenant_id = ?1 AND sale_id = ?2 ORDER BY criado_em", id),
 		]);
 		return c.json({ sale, itens, pagamentos, docs });
+	})
+	/** Cancela NFC-e (dentro do prazo) ou venda gerencial. Só gerente. */
+	.post("/:id/cancelar", requireGerente, async (c) => {
+		const { tenantId, userId } = c.get("auth");
+		const { justificativa } = z.object({ justificativa: z.string().trim().max(255).default("") }).parse(await c.req.json().catch(() => ({})));
+		const r = await c.env.TENANT.get(c.env.TENANT.idFromName(tenantId)).cancelar(tenantId, c.req.param("id"), userId, justificativa);
+		return c.json(r, r.ok ? 200 : r.status === "CANCELANDO" ? 202 : 422);
 	});

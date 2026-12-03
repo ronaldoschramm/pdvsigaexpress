@@ -22,10 +22,23 @@ http
 			protos.set(String(p), { b, polls: 0, rej });
 			return send(201, { empresa: { uuid: "x", cnpj: "1" }, protocolo: p, status: "criado" });
 		}
+		const canc = /^\/v2\/nfc\/(nota-\d+)\/cancelar$/.exec(req.url);
+		if (req.method === "POST" && canc) {
+			const b = JSON.parse(body);
+			if (!b.justificativa) return send(422, { message: "The justificativa field is required.", errors: { justificativa: ["The justificativa field is required."] } });
+			const p = ++proto;
+			protos.set(String(p), { cancel: true, recusar: /RECUSAR/.test(b.justificativa), polls: 0 });
+			return send(201, { empresa: { uuid: "x", cnpj: "1" }, protocolo: p, status: "criado" });
+		}
 		const m = /^\/v2\/consulta\/protocolo\/(\d+)$/.exec(req.url);
 		if (m) {
 			const e = protos.get(m[1]);
 			if (!e) return send(404, { message: "nao encontrado" });
+			if (e.cancel) {
+				if (e.polls++ < 1) return send(200, { protocolo: Number(m[1]), status: "processando" });
+				if (e.recusar) return send(200, { protocolo: Number(m[1]), status: "processado_com_erro", response: [{ codigo: "501", mensagem: "Rejeição: Prazo de cancelamento superior ao previsto na legislação" }] });
+				return send(200, { protocolo: Number(m[1]), status: "processado", response: { status: "cancelada" } });
+			}
 			if (e.polls++ < 1) return send(200, { protocolo: Number(m[1]), status: "processando" });
 			if (e.rej) return send(200, { protocolo: Number(m[1]), status: "processado_com_erro", response: [{ codigo: "778", mensagem: "Rejeição: Informado NCM inexistente [nItem:1]", correcao: "Corrija o NCM do item 1 (itens.0.ncm) para um código válido da tabela TIPI." }] });
 			return send(200, { protocolo: Number(m[1]), status: "processado", response: { id: `nota-${m[1]}`, numero: String(e.b.numero), serie: String(e.b.serie), chave: "4".repeat(44), status: "emitida" } });

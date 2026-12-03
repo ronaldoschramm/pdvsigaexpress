@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, brl, parseCent, type Me, type Product } from "../lib/api";
 import { enfileirar, lerFila, sincronizar, type VendaLocal } from "../lib/fila";
 import Cupom, { type CupomDados } from "../components/Cupom";
+import UltimasVendas from "../components/UltimasVendas";
 
 interface ItemCarrinho {
 	product: Product;
@@ -53,7 +54,7 @@ export default function Pdv({ me }: { me: Me }) {
 	const [sel, setSel] = useState(-1);
 	const [cpf, setCpf] = useState("");
 	const [descontoCent, setDescontoCent] = useState(0);
-	const [modal, setModal] = useState<null | "cpf" | "desconto" | "qtd" | { pagar: "GERENCIAL" | "FISCAL" }>(null);
+	const [modal, setModal] = useState<null | "cpf" | "desconto" | "qtd" | "vendas" | { pagar: "GERENCIAL" | "FISCAL" }>(null);
 	const [aviso, setAviso] = useState<{ tipo: "ok" | "erro" | "info"; texto: string } | null>(null);
 	const [pendentes, setPendentes] = useState(() => lerFila(tenantId).length);
 	const [cupom, setCupom] = useState<CupomDados | null>(null);
@@ -189,6 +190,7 @@ export default function Pdv({ me }: { me: Me }) {
 				F6: () => !vazio && setModal("qtd"),
 				F8: () => !vazio && setModal({ pagar: "GERENCIAL" }),
 				F9: () => !vazio && setModal({ pagar: "FISCAL" }),
+				F10: () => setModal("vendas"),
 				Delete: () => {
 					if (vazio) return;
 					const idx = sel >= 0 ? sel : carrinho.length - 1;
@@ -213,6 +215,7 @@ export default function Pdv({ me }: { me: Me }) {
 	// Atalhos de teclado
 	useEffect(() => {
 		function onKey(e: KeyboardEvent) {
+			if (modal === "vendas") return; // a janela de últimas vendas trata o próprio teclado
 			if (modal) {
 				if (e.key === "Escape") {
 					setModal(null);
@@ -220,7 +223,7 @@ export default function Pdv({ me }: { me: Me }) {
 				}
 				return;
 			}
-			if (["F2", "F3", "F4", "F6", "F8", "F9", "Delete", "ArrowUp", "ArrowDown", "Escape"].includes(e.key)) {
+			if (["F2", "F3", "F4", "F6", "F8", "F9", "F10", "Delete", "ArrowUp", "ArrowDown", "Escape"].includes(e.key)) {
 				e.preventDefault();
 				executar(e.key);
 			}
@@ -415,14 +418,14 @@ export default function Pdv({ me }: { me: Me }) {
 					{(
 						[
 							["F2", "Buscar produto", "F2"], ["F3", "CPF/CNPJ", "F3"], ["F4", "Desconto", "F4"], ["F6", "Quantidade", "F6"],
-							["Del", "Remover item", "Delete"], ["Esc", "Cancelar venda", "Escape"],
+							["Del", "Remover item", "Delete"], ["Esc", "Cancelar venda", "Escape"], ["F10", "Últimas vendas", "F10"],
 						] as const
 					).map(([k, t, tecla]) => (
 						<button
 							key={k}
 							onClick={() => executar(tecla)}
-							disabled={tecla !== "F2" && tecla !== "F3" && vazio}
-							className="flex items-center gap-2.5 rounded-xl bg-white px-3 py-2.5 text-left text-sm font-medium shadow-sm ring-1 ring-slate-200 transition hover:ring-slate-300 disabled:opacity-40"
+							disabled={!["F2", "F3", "F10"].includes(tecla) && vazio}
+							className={`${tecla === "F10" ? "col-span-2 " : ""}flex items-center gap-2.5 rounded-xl bg-white px-3 py-2.5 text-left text-sm font-medium shadow-sm ring-1 ring-slate-200 transition hover:ring-slate-300 disabled:opacity-40`}
 						>
 							<Tecla>{k}</Tecla>
 							{t}
@@ -490,6 +493,20 @@ export default function Pdv({ me }: { me: Me }) {
 				/>
 			)}
 			{modal && typeof modal === "object" && <Pagamento tipo={modal.pagar} total={total} onConfirmar={(p) => finalizar(modal.pagar, p)} />}
+
+			{modal === "vendas" && (
+				<UltimasVendas
+					me={me}
+					onFechar={() => { setModal(null); focar(); }}
+					onAviso={setAviso}
+					onImprimir={(c) => {
+						setModal(null);
+						setCupom(c);
+						setTimeout(() => window.print(), 50);
+						focar();
+					}}
+				/>
+			)}
 
 			{cupom && <Cupom dados={cupom} />}
 		</div>

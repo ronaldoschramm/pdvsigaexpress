@@ -49,6 +49,14 @@ export default {
 			const stub = env.TENANT.get(env.TENANT.idFromName(s.tenant_id));
 			ctx.waitUntil(stub.emitir(s.tenant_id, s.id).catch((e) => console.error("cron emitir", s.id, e)));
 		}
+		// Cancelamentos que ficaram aguardando a SEFAZ
+		const canc = await env.DB.prepare(
+			"SELECT tenant_id, id FROM sales WHERE status = 'CANCELANDO' AND criado_em > strftime('%Y-%m-%dT%H:%M:%fZ','now','-2 day') LIMIT 50",
+		).all<{ tenant_id: string; id: string }>();
+		for (const s of canc.results) {
+			const stub = env.TENANT.get(env.TENANT.idFromName(s.tenant_id));
+			ctx.waitUntil(stub.cancelar(s.tenant_id, s.id, null, "").catch((e) => console.error("cron cancelar", s.id, e)));
+		}
 
 		// 1x por dia (06:00 em Brasília): atualiza a validade dos certificados A1 das lojas que usam o token da plataforma.
 		const agora = new Date(_ctrl.scheduledTime);
