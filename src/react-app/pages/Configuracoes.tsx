@@ -44,7 +44,6 @@ export default function Configuracoes({ onSalvo }: { onSalvo: () => void }) {
 					ambiente: f.ambiente,
 					serieNfce: Number(f.serieNfce),
 					chavePix: f.chavePix,
-					devnotaCompanyUuid: f.devnotaCompanyUuid.trim(),
 					...(f.devnotaToken ? { devnotaToken: f.devnotaToken.trim() } : {}),
 				},
 			});
@@ -110,13 +109,12 @@ export default function Configuracoes({ onSalvo }: { onSalvo: () => void }) {
 
 				<section className="space-y-2 rounded-xl bg-white p-5 shadow">
 					<h2 className="text-lg font-semibold">Integração DevNota</h2>
-					<p className="text-xs text-slate-500">
-						O UUID é preenchido sozinho quando você salva o Cadastro fiscal abaixo. Só altere se a empresa já existir em outra conta DevNota.
-					</p>
-					<label className="block text-sm">
-						UUID da empresa na DevNota
-						<input name="devnotaCompanyUuid" defaultValue={t.devnota_company_uuid ?? ""} placeholder="ex.: 550e8400-e29b-41d4-a716-446655440000" className={`${input} font-mono`} />
-					</label>
+					<div className="text-sm">
+						Empresa na DevNota
+						<p className="mt-1 rounded bg-slate-50 px-3 py-2 font-mono text-xs text-slate-700">
+							{t.devnota_company_uuid ?? <span className="font-sans text-slate-500">ainda não cadastrada: salve o Cadastro fiscal abaixo</span>}
+						</p>
+					</div>
 					<label className="block text-sm">
 						Token de API próprio da loja (opcional)
 						<input name="devnotaToken" type="password" autoComplete="off" placeholder={t.devnota_token_proprio ? "•••••• (configurado — deixe vazio para manter)" : tokenPlataforma ? "vazio = usa o token da plataforma" : "cole o token da DevNota"} className={`${input} font-mono`} />
