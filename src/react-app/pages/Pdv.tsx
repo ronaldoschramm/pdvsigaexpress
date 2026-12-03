@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, brl, parseCent, type Me, type Product } from "../lib/api";
 import { enfileirar, lerFila, sincronizar, type VendaLocal } from "../lib/fila";
+import { kvGet, kvSet } from "../lib/idb";
 import Cupom, { type CupomDados } from "../components/Cupom";
 import UltimasVendas from "../components/UltimasVendas";
 import { caixaAtual } from "../lib/estado";
@@ -27,23 +28,25 @@ const brutoItem = (i: ItemCarrinho) => Math.round((i.precoCent * i.qtdMilesimos)
 const subtotalItem = (i: ItemCarrinho) => brutoItem(i) - i.descontoCent;
 const fmtQtd = (m: number, un: string) => (un === "UN" || un === "CX" || un === "PC" ? String(m / 1000) : (m / 1000).toFixed(3).replace(".", ","));
 
-/** Catálogo em cache local + sync incremental (?since=). */
+/** Catálogo guardado no aparelho (IndexedDB) + sincronização incremental (?since=). Funciona sem internet. */
 function useCatalogo(tenantId: string) {
-	const key = `pdv:catalogo:${tenantId}`;
-	const [produtos, setProdutos] = useState<Product[]>(() => JSON.parse(localStorage.getItem(key) ?? '{"p":[]}').p);
+	const chave = `catalogo:${tenantId}`;
+	const [produtos, setProdutos] = useState<Product[]>([]);
 	const atualizar = useCallback(async () => {
-		const cache = JSON.parse(localStorage.getItem(key) ?? '{"p":[],"since":""}') as { p: Product[]; since: string };
+		const cache = (await kvGet<{ p: Product[]; since: string }>(chave)) ?? { p: [], since: "" };
+		if (cache.p.length) setProdutos(cache.p); // mostra já o que tem no aparelho
 		try {
 			const r = await api<{ products: Product[]; now: string }>(`/products?since=${encodeURIComponent(cache.since)}`);
 			const mapa = new Map(cache.p.map((p) => [p.id, p]));
 			r.products.forEach((p) => mapa.set(p.id, p));
 			const lista = [...mapa.values()].filter((p) => p.ativo);
-			localStorage.setItem(key, JSON.stringify({ p: lista, since: r.now }));
+			await kvSet(chave, { p: lista, since: r.now });
+			localStorage.removeItem(`pdv:catalogo:${tenantId}`); // formato antigo
 			setProdutos(lista);
 		} catch {
-			/* offline: segue com o cache */
+			/* offline: segue com o que está no aparelho */
 		}
-	}, [key]);
+	}, [chave, tenantId]);
 	useEffect(() => {
 		atualizar();
 	}, [atualizar]);
@@ -52,7 +55,7 @@ function useCatalogo(tenantId: string) {
 
 export default function Pdv({ me }: { me: Me }) {
 	const tenantId = me.tenant.id;
-	const { produtos } = useCatalogo(tenantId);
+	const { produtos, atualizar: atualizarCatalogo } = useCatalogo(tenantId);
 	const [busca, setBusca] = useState("");
 	const [carrinho, setCarrinho] = useState<ItemCarrinho[]>([]);
 	const [sel, setSel] = useState(-1);
@@ -60,7 +63,10 @@ export default function Pdv({ me }: { me: Me }) {
 	const [descontoCent, setDescontoCent] = useState(0);
 	const [modal, setModal] = useState<null | "cpf" | "desconto" | "qtd" | "vendas" | "caixa" | { pagar: "GERENCIAL" | "FISCAL" }>(null);
 	const [aviso, setAviso] = useState<{ tipo: "ok" | "erro" | "info"; texto: string } | null>(null);
-	const [pendentes, setPendentes] = useState(() => lerFila(tenantId).length);
+	const [pendentes, setPendentes] = useState(0);
+	useEffect(() => {
+		lerFila(tenantId).then((f) => setPendentes(f.length));
+	}, [tenantId]);
 	const [cupom, setCupom] = useState<CupomDados | null>(null);
 	const [danfe, setDanfe] = useState<string | null>(null);
 	/** Última venda concluída: para enviar o cupom pelo WhatsApp. */
@@ -137,7 +143,12 @@ export default function Pdv({ me }: { me: Me }) {
 			itens: carrinho.map((i) => ({ productId: i.product.id, qtdMilesimos: i.qtdMilesimos, precoCent: i.precoCent, descontoCent: i.descontoCent })),
 			pagamentos,
 		};
-		enfileirar(tenantId, venda); // 1º grava no aparelho
+		try {
+			await enfileirar(tenantId, venda); // 1º grava no aparelho
+		} catch (e) {
+			setAviso({ tipo: "erro", texto: `Não consegui gravar a venda neste aparelho: ${(e as Error).message}. A venda NÃO foi registrada.` });
+			return;
+		}
 		const dadosCupom: CupomDados = {
 			loja: me.tenant.nome_fantasia || me.tenant.razao_social,
 			cnpj: me.tenant.cnpj,
@@ -198,9 +209,18 @@ export default function Pdv({ me }: { me: Me }) {
 
 	// Reenvia a fila periodicamente (internet voltou)
 	useEffect(() => {
-		const t = setInterval(async () => setPendentes((await sincronizar(tenantId)).pendentes), 30_000);
-		return () => clearInterval(t);
-	}, [tenantId]);
+		const enviar = async () => {
+			setPendentes((await sincronizar(tenantId)).pendentes);
+			atualizarCatalogo();
+			carregarCaixa(); // também confirma se o servidor voltou (tira o "sem conexão")
+		};
+		const t = setInterval(enviar, 30_000);
+		window.addEventListener("online", enviar); // internet voltou: envia na hora
+		return () => {
+			clearInterval(t);
+			window.removeEventListener("online", enviar);
+		};
+	}, [tenantId, atualizarCatalogo, carregarCaixa]);
 
 	/** Ação de cada atalho; usada pelo teclado e pelos botões da tela. Retorna false se a tecla não é atalho. */
 	const executar = (tecla: string): boolean => {
@@ -506,8 +526,8 @@ export default function Pdv({ me }: { me: Me }) {
 					</button>
 					<div className="flex items-center justify-between px-1 pt-1 text-xs text-slate-500">
 						<span className="flex items-center gap-1.5">
-							<span className={`size-2 rounded-full ${navigator.onLine ? "bg-emerald-500" : "bg-red-500"}`} />
-							{navigator.onLine ? "Online" : "Offline"}
+							<span className={`size-2 rounded-full ${navigator.onLine && caixa !== "offline" ? "bg-emerald-500" : "bg-red-500"}`} />
+							{!navigator.onLine ? "Sem internet" : caixa === "offline" ? "Sem conexão com o servidor" : "Online"}
 						</span>
 						<span>
 							{caixa === "offline" ? "Caixa: sem conexão" : `Caixa aberto às ${new Date(caixa.abertoEm).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`}

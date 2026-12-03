@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
-import { api, type Me } from "./lib/api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, ApiError, type Me } from "./lib/api";
+import { kvGet, kvSet, pedirArmazenamentoPersistente } from "./lib/idb";
 import Login from "./pages/Login";
 import Pdv from "./pages/Pdv";
 import Produtos from "./pages/Produtos";
@@ -16,16 +17,58 @@ export default function App() {
 	const [tela, setTela] = useState<Tela>("pdv");
 	const [trocando, setTrocando] = useState(false);
 
+	const online = useOnline();
+	const instalar = useInstalavel();
+	const [semCache, setSemCache] = useState(false);
+
+	/**
+	 * Sessão: vem do servidor e fica guardada no aparelho. Sem internet, abre com a cópia
+	 * guardada (o caixa continua vendendo); só volta para o login se o servidor disser 401.
+	 */
 	const carregar = useCallback(() => {
-		api<Me>("/auth/me").then(setMe).catch(() => setMe(null));
+		setSemCache(false);
+		api<Me>("/auth/me")
+			.then((m) => {
+				setMe(m);
+				kvSet("me", m);
+			})
+			.catch(async (e) => {
+				if (e instanceof ApiError) {
+					await kvSet("me", null);
+					return setMe(null);
+				}
+				const guardado = await kvGet<Me | null>("me");
+				if (guardado) setMe(guardado);
+				else setSemCache(true);
+			});
 	}, []);
 	useEffect(carregar, [carregar]);
+	useEffect(() => {
+		pedirArmazenamentoPersistente();
+	}, []);
+	// Voltou a internet: confirma a sessão com o servidor.
+	const estavaOnline = useRef(online);
+	useEffect(() => {
+		if (online && !estavaOnline.current) carregar();
+		estavaOnline.current = online;
+	}, [online, carregar]);
 
+	if (semCache && me === undefined)
+		return (
+			<div className="grid h-full place-items-center p-6 text-center">
+				<div>
+					<p className="text-lg font-semibold">Sem internet</p>
+					<p className="mt-1 text-sm text-slate-500">Este aparelho ainda não entrou no PDV. Conecte-se uma vez para fazer o login; depois ele funciona mesmo offline.</p>
+					<button onClick={carregar} className="mt-4 rounded-xl bg-slate-900 px-4 py-2 font-semibold text-white">Tentar de novo</button>
+				</div>
+			</div>
+		);
 	if (me === undefined) return <div className="grid h-full place-items-center text-slate-500">Carregando…</div>;
 	if (me === null) return <Login onEntrou={carregar} />;
 
 	const sair = async () => {
-		await api("/auth/logout", { method: "POST" });
+		await api("/auth/logout", { method: "POST" }).catch(() => undefined);
+		await kvSet("me", null);
 		setMe(null);
 	};
 
@@ -66,6 +109,15 @@ export default function App() {
 							</button>
 						))}
 				</nav>
+				{instalar && (
+					<button
+						onClick={instalar}
+						className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-300 ring-1 ring-white/15 hover:bg-white/5 hover:text-white"
+						title="Instala o PDV como aplicativo neste computador (abre em janela própria e funciona sem internet)"
+					>
+						Instalar app
+					</button>
+				)}
 				<Relogio />
 				<div className="flex items-center gap-2.5 border-l border-white/10 pl-4">
 					<div className="grid size-8 place-items-center rounded-full bg-slate-800 text-xs font-bold text-slate-200 ring-1 ring-white/10">
@@ -94,6 +146,11 @@ export default function App() {
 						: `⚠ O certificado digital da loja vence em ${diasParaVencer(me.tenant.certificado_validade)} dia(s). Clique para enviar o novo.`}
 				</button>
 			)}
+			{!online && (
+				<div className="bg-slate-800 px-4 py-1.5 text-center text-sm text-slate-100">
+					<b>Sem internet.</b> Pode continuar vendendo: as vendas ficam guardadas neste aparelho e são enviadas sozinhas quando a conexão voltar.
+				</div>
+			)}
 			<main className="min-h-0 flex-1">
 				{tela === "pdv" || me.user.papel !== "GERENTE" ? (
 					<Pdv key={me.user.id} me={me} />
@@ -120,6 +177,47 @@ export default function App() {
 			)}
 		</div>
 	);
+}
+
+function useOnline() {
+	const [online, setOnline] = useState(() => navigator.onLine);
+	useEffect(() => {
+		const on = () => setOnline(true);
+		const off = () => setOnline(false);
+		window.addEventListener("online", on);
+		window.addEventListener("offline", off);
+		return () => {
+			window.removeEventListener("online", on);
+			window.removeEventListener("offline", off);
+		};
+	}, []);
+	return online;
+}
+
+interface PromptInstalacao extends Event { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> }
+
+/** Botão "Instalar app": aparece quando o navegador oferece a instalação (Chrome/Edge). */
+function useInstalavel() {
+	const [evento, setEvento] = useState<PromptInstalacao | null>(null);
+	useEffect(() => {
+		const pegar = (e: Event) => {
+			e.preventDefault();
+			setEvento(e as PromptInstalacao);
+		};
+		const instalado = () => setEvento(null);
+		window.addEventListener("beforeinstallprompt", pegar);
+		window.addEventListener("appinstalled", instalado);
+		return () => {
+			window.removeEventListener("beforeinstallprompt", pegar);
+			window.removeEventListener("appinstalled", instalado);
+		};
+	}, []);
+	if (!evento) return null;
+	return async () => {
+		await evento.prompt();
+		await evento.userChoice;
+		setEvento(null);
+	};
 }
 
 function Relogio() {
