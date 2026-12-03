@@ -79,7 +79,7 @@ export default function Configuracoes({ onSalvo }: { onSalvo: () => void }) {
 	if (!t) return <p className="p-6 text-slate-500">Carregando…</p>;
 
 	return (
-		<div className="h-full overflow-auto p-3">
+		<div className="h-full overflow-auto p-2 sm:p-3">
 			<form key={JSON.stringify(t)} onSubmit={salvar} className="mx-auto max-w-2xl space-y-4">
 				<section className="space-y-2 rounded-xl bg-white p-5 shadow">
 					<h2 className="text-lg font-semibold">Loja</h2>

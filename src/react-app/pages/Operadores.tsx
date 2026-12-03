@@ -31,7 +31,7 @@ export default function Operadores({ me }: { me: Me }) {
 	}
 
 	return (
-		<div className="h-full overflow-auto p-4">
+		<div className="h-full overflow-auto p-2 sm:p-4">
 			<div className="mx-auto max-w-4xl space-y-4">
 				<div className="flex items-end justify-between">
 					<div>
@@ -58,24 +58,24 @@ export default function Operadores({ me }: { me: Me }) {
 					/>
 				)}
 
-				<div className="overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-slate-200">
+				<div className="overflow-x-auto rounded-2xl bg-white shadow-sm ring-1 ring-slate-200">
 					{lista === null ? (
 						<p className="p-8 text-center text-slate-400">Carregando…</p>
 					) : (
 						<table className="w-full text-sm">
 							<thead className="text-left text-xs uppercase tracking-wider text-slate-400">
 								<tr>
-									<th className="px-5 py-3 font-medium">Pessoa</th>
-									<th className="font-medium">Papel</th>
-									<th className="pr-6 text-right font-medium">Limite de desconto</th>
-									<th className="font-medium">Acesso</th>
+									<th className="px-3 py-3 font-medium sm:px-5">Pessoa</th>
+									<th className="hidden font-medium sm:table-cell">Papel</th>
+									<th className="hidden pr-6 text-right font-medium md:table-cell">Limite de desconto</th>
+									<th className="hidden font-medium sm:table-cell">Acesso</th>
 									<th className="px-5 text-right font-medium" />
 								</tr>
 							</thead>
 							<tbody>
 								{lista.map((u) => (
 									<tr key={u.id} className={`border-t border-slate-100 ${u.ativo ? "" : "text-slate-400"}`}>
-										<td className="px-5 py-3">
+										<td className="px-3 py-3 sm:px-5">
 											<div className="flex items-center gap-3">
 												<span className={`grid size-9 place-items-center rounded-full text-xs font-bold ${!u.ativo ? "bg-slate-100" : u.papel === "GERENTE" ? "bg-slate-900 text-white" : "bg-emerald-50 text-emerald-700"}`}>
 													{iniciais(u.nome)}
@@ -88,15 +88,15 @@ export default function Operadores({ me }: { me: Me }) {
 												</div>
 											</div>
 										</td>
-										<td>{u.papel === "GERENTE" ? "Gerente" : "Operador"}</td>
-										<td className="pr-6 text-right tabular-nums">{u.limite_desconto_pct}%</td>
-										<td>
+										<td className="hidden sm:table-cell">{u.papel === "GERENTE" ? "Gerente" : "Operador"}</td>
+										<td className="hidden pr-6 text-right tabular-nums md:table-cell">{u.limite_desconto_pct}%</td>
+										<td className="hidden sm:table-cell">
 											<span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${u.ativo ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-500"}`}>
 												{u.ativo ? "Ativo" : "Desativado"}
 											</span>
 										</td>
-										<td className="px-5 text-right">
-											<div className="flex justify-end gap-1">
+										<td className="px-2 text-right sm:px-5">
+											<div className="flex flex-wrap justify-end gap-1">
 												<button onClick={() => { setEditando(u); setAviso(null); }} className="rounded-lg px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-100">
 													Editar
 												</button>

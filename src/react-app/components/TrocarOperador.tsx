@@ -59,8 +59,8 @@ export default function TrocarOperador({ me, onFechar, onTrocou }: { me: Me; onF
 	});
 
 	return (
-		<div className="fixed inset-0 z-30 grid place-items-center bg-slate-950/70 p-4 backdrop-blur">
-			<div className="w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl">
+		<div className="fixed inset-0 z-30 grid place-items-center bg-slate-950/70 p-2 sm:p-4 backdrop-blur">
+			<div className="max-h-[calc(100dvh-1rem)] w-full max-w-lg overflow-y-auto rounded-3xl bg-white p-5 shadow-2xl sm:p-6">
 				<div className="mb-5 flex items-center">
 					<div>
 						<h2 className="text-xl font-semibold">{escolhido ? `Olá, ${escolhido.nome.split(" ")[0]}` : "Trocar operador"}</h2>

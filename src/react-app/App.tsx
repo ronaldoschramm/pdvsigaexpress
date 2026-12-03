@@ -74,21 +74,21 @@ export default function App() {
 
 	return (
 		<div className="flex h-full flex-col">
-			<header className="flex h-14 shrink-0 items-center gap-4 bg-slate-950 px-4 text-sm text-slate-300">
-				<div className="flex items-center gap-2.5">
-					<div className="grid size-8 place-items-center rounded-lg bg-emerald-500 font-black text-slate-950">P</div>
-					<div className="leading-tight">
-						<div className="font-semibold text-white">{me.tenant.nome_fantasia || me.tenant.razao_social}</div>
-						<div className="text-[11px] text-slate-500">PDV Express</div>
+			<header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 bg-slate-950 px-3 py-2 text-sm text-slate-300 lg:h-14 lg:flex-nowrap lg:gap-4 lg:px-4 lg:py-0">
+				<div className="flex min-w-0 items-center gap-2.5">
+					<div className="grid size-8 shrink-0 place-items-center rounded-lg bg-emerald-500 font-black text-slate-950">P</div>
+					<div className="min-w-0 leading-tight">
+						<div className="max-w-[32vw] truncate font-semibold text-white sm:max-w-[40vw] lg:max-w-none">{me.tenant.nome_fantasia || me.tenant.razao_social}</div>
+						<div className="hidden text-[11px] text-slate-500 sm:block">PDV Express</div>
 					</div>
 				</div>
 				{me.tenant.ambiente === "SANDBOX" && (
-					<span className="rounded-full bg-amber-400/15 px-2.5 py-1 text-xs font-semibold text-amber-300 ring-1 ring-amber-400/30">Modo treino · notas fictícias</span>
+					<span className="rounded-full bg-amber-400/15 px-2.5 py-1 text-xs font-semibold text-amber-300 ring-1 ring-amber-400/30">Treino<span className="hidden sm:inline"> · notas fictícias</span></span>
 				)}
 				{me.tenant.ambiente === "HOMOLOGACAO" && (
-					<span className="rounded-full bg-sky-400/15 px-2.5 py-1 text-xs font-semibold text-sky-300 ring-1 ring-sky-400/30">Homologação · sem valor fiscal</span>
+					<span className="rounded-full bg-sky-400/15 px-2.5 py-1 text-xs font-semibold text-sky-300 ring-1 ring-sky-400/30">Homologação<span className="hidden sm:inline"> · sem valor fiscal</span></span>
 				)}
-				<nav className="ml-auto flex rounded-xl bg-white/5 p-1 ring-1 ring-white/10">
+				<nav className="order-last flex w-full overflow-x-auto rounded-xl [scrollbar-width:none] bg-white/5 p-1 ring-1 ring-white/10 lg:order-none lg:ml-auto lg:w-auto">
 					{(
 						[
 							["pdv", "Caixa", true],
@@ -103,7 +103,7 @@ export default function App() {
 							<button
 								key={id}
 								onClick={() => setTela(id)}
-								className={`rounded-lg px-4 py-1.5 font-medium transition ${tela === id ? "bg-white text-slate-900 shadow" : "text-slate-400 hover:text-white"}`}
+								className={`flex-1 whitespace-nowrap rounded-lg px-3 py-2 font-medium transition lg:flex-none lg:px-4 lg:py-1.5 ${tela === id ? "bg-white text-slate-900 shadow" : "text-slate-400 hover:text-white"}`}
 							>
 								{rotulo}
 							</button>
@@ -112,18 +112,20 @@ export default function App() {
 				{instalar && (
 					<button
 						onClick={instalar}
-						className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-300 ring-1 ring-white/15 hover:bg-white/5 hover:text-white"
+						className="hidden rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-300 ring-1 ring-white/15 hover:bg-white/5 hover:text-white sm:block"
 						title="Instala o PDV como aplicativo neste computador (abre em janela própria e funciona sem internet)"
 					>
 						Instalar app
 					</button>
 				)}
-				<Relogio />
-				<div className="flex items-center gap-2.5 border-l border-white/10 pl-4">
-					<div className="grid size-8 place-items-center rounded-full bg-slate-800 text-xs font-bold text-slate-200 ring-1 ring-white/10">
+				<div className="hidden md:block">
+					<Relogio />
+				</div>
+				<div className="ml-auto flex items-center gap-1.5 sm:gap-2.5 lg:ml-0 lg:border-l lg:border-white/10 lg:pl-4">
+					<div className="hidden size-8 place-items-center rounded-full bg-slate-800 text-xs font-bold text-slate-200 ring-1 ring-white/10 sm:grid">
 						{me.user.nome.split(/\s+/).map((p) => p[0]).slice(0, 2).join("").toUpperCase()}
 					</div>
-					<div className="leading-tight">
+					<div className="hidden leading-tight sm:block">
 						<div className="font-medium text-white">{me.user.nome}</div>
 						<div className="text-[11px] capitalize text-slate-500">{me.user.papel.toLowerCase()}</div>
 					</div>
@@ -132,7 +134,7 @@ export default function App() {
 						onClick={() => setTrocando(true)}
 						title="Outra pessoa vai assumir o caixa"
 					>
-						Trocar operador
+						Trocar<span className="hidden sm:inline"> operador</span>
 					</button>
 					<button className="rounded-lg px-2.5 py-1.5 text-slate-400 hover:bg-white/5 hover:text-white" onClick={sair} title="Sair deste aparelho (precisa do e-mail e senha do gerente para entrar de novo)">
 						Sair

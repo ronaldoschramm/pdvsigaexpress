@@ -102,7 +102,7 @@ export default function ReformaTributaria() {
 					</>
 				) : (
 					<>
-						<div className="grid grid-cols-3 gap-3">
+						<div className="grid gap-3 sm:grid-cols-3">
 							<label className="text-sm text-slate-600">
 								CBS
 								<input name="cbsPct" inputMode="decimal" defaultValue={num(loja.cbs_pct)} placeholder="obrigatória em 2027" className={`${campo} mt-1`} />
@@ -169,7 +169,7 @@ function LinhaPerfil({ perfil, tabela, normal, onSalvo, onErro }: { perfil: Perf
 				{perfil.nome} {perfil.padrao ? <span className="text-xs font-normal text-slate-400">(padrão)</span> : null}
 			</div>
 			{opcoes.length > 0 ? (
-				<select value={conhecida ? cclass : ""} onChange={(e) => { setCclass(e.target.value); setSalvo(false); }} className="max-w-md rounded-lg bg-white px-2 py-1.5 text-sm ring-1 ring-slate-200">
+				<select value={conhecida ? cclass : ""} onChange={(e) => { setCclass(e.target.value); setSalvo(false); }} className="w-full min-w-0 rounded-lg bg-white px-2 py-1.5 text-sm ring-1 ring-slate-200 sm:w-auto sm:max-w-md">
 					{!conhecida && <option value="">{cclass || "escolha"} (fora da tabela)</option>}
 					{tabela.map((t) => (
 						<optgroup key={t.cst} label={`CST ${t.cst} — ${t.descricao}`}>

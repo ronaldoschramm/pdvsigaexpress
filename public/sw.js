@@ -5,10 +5,10 @@
  * - /assets/*: têm hash no nome (nunca mudam), então vêm do cache.
  * - /api/*: nunca passa por aqui. As vendas offline ficam na fila do IndexedDB.
  */
-const CACHE = "pdv-app-v2";
+const CACHE = "pdv-app-v3";
 const FIXOS = ["/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/favicon-48.png"];
 
-/** Guarda a página atual e todos os arquivos que ela usa; apaga os de versões antigas. */
+/** Guarda a página atual e todos os arquivos que ela usa; numa versão nova, apaga os da anterior. */
 async function guardarApp(resposta) {
 	const cache = await caches.open(CACHE);
 	const html = await resposta.clone().text();
@@ -16,7 +16,11 @@ async function guardarApp(resposta) {
 	const faltando = [];
 	for (const a of [...assets, ...FIXOS]) if (!(await cache.match(a, { ignoreVary: true }))) faltando.push(a);
 	await cache.addAll(faltando);
+	// Mesma versão do app: mantém também os arquivos carregados sob demanda (ex.: leitor de código de barras)
+	const anterior = await cache.match("/", { ignoreVary: true });
+	const mesmaVersao = anterior ? (await anterior.text()) === html : false;
 	await cache.put("/", resposta);
+	if (mesmaVersao) return;
 	for (const req of await cache.keys()) {
 		const p = new URL(req.url).pathname;
 		if (p.startsWith("/assets/") && !assets.includes(p)) await cache.delete(req);

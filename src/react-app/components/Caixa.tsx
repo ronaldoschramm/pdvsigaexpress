@@ -57,7 +57,7 @@ export function AbrirCaixa({ me, onAberto }: { me: Me; onAberto: () => void }) {
 
 	return (
 		<div className="grid h-full place-items-center bg-slate-100 p-4">
-			<div className="w-full max-w-md rounded-3xl bg-white p-8 shadow-xl ring-1 ring-slate-200">
+			<div className="w-full max-w-md rounded-3xl bg-white p-5 shadow-xl ring-1 ring-slate-200 sm:p-8">
 				<div className="mb-6 flex items-center gap-3">
 					<div className="grid size-12 place-items-center rounded-2xl bg-emerald-50 text-emerald-600">
 						<svg viewBox="0 0 24 24" className="size-7" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
@@ -142,9 +142,9 @@ export function JanelaCaixa({
 	const suprimentos = caixa.movimentos.filter((m) => m.tipo === "SUPRIMENTO").reduce((a, m) => a + m.valor_cent, 0);
 
 	return (
-		<div className="fixed inset-0 z-20 grid place-items-center bg-slate-900/50 p-4 backdrop-blur-sm">
-			<div ref={raiz} tabIndex={-1} className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-auto rounded-3xl bg-white shadow-2xl outline-none">
-				<div className="flex items-center gap-3 border-b border-slate-100 px-6 py-4">
+		<div className="fixed inset-0 z-20 grid place-items-center bg-slate-900/50 p-2 sm:p-4 backdrop-blur-sm">
+			<div ref={raiz} tabIndex={-1} className="flex max-h-[calc(100dvh-1rem)] w-full max-w-2xl flex-col overflow-auto rounded-3xl sm:max-h-[92vh] bg-white shadow-2xl outline-none">
+				<div className="flex items-center gap-3 border-b border-slate-100 px-4 py-3 sm:px-6 sm:py-4">
 					<div>
 						<h2 className="text-xl font-semibold">{relatorio ? "Caixa fechado" : "Caixa"}</h2>
 						<p className="text-xs text-slate-500">
@@ -375,7 +375,7 @@ function VerRelatorio({ r, onImprimir, onConcluir }: { r: Relatorio; onImprimir:
 				<div className="text-sm">{totalDif === 0 ? "Caixa conferido sem diferença" : totalDif > 0 ? "Sobra no caixa" : "Falta no caixa"}</div>
 				<div className="text-3xl font-bold tabular-nums">{sinal(totalDif)}</div>
 			</div>
-			<table className="w-full text-sm">
+			<table className="w-full min-w-[22rem] text-sm">
 				<thead className="text-left text-xs uppercase tracking-wider text-slate-400">
 					<tr>
 						<th className="py-1 font-medium">Forma</th>

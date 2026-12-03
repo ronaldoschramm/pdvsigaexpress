@@ -5,6 +5,10 @@ import { kvGet, kvSet } from "../lib/idb";
 import Cupom, { type CupomDados } from "../components/Cupom";
 import { mensagemVigente, useLogoLoja } from "../lib/cupomLoja";
 import { imprimirCupom } from "../lib/impressao";
+import LeitorCamera, { cameraDisponivel } from "../components/LeitorCamera";
+
+/** Aparelho com tela de toque como principal (celular/tablet). */
+const TOQUE = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches;
 import UltimasVendas from "../components/UltimasVendas";
 import { caixaAtual } from "../lib/estado";
 import { normalizarChavePix } from "../lib/pix";
@@ -59,6 +63,7 @@ export default function Pdv({ me }: { me: Me }) {
 	const tenantId = me.tenant.id;
 	const { produtos, atualizar: atualizarCatalogo } = useCatalogo(tenantId);
 	const logo = useLogoLoja(tenantId, me.tenant.logo_versao);
+	const [lendo, setLendo] = useState(false);
 	const [busca, setBusca] = useState("");
 	const [carrinho, setCarrinho] = useState<ItemCarrinho[]>([]);
 	const [sel, setSel] = useState(-1);
@@ -96,7 +101,8 @@ export default function Pdv({ me }: { me: Me }) {
 		return produtos.filter((p) => p.descricao.toLowerCase().includes(t)).slice(0, 8);
 	}, [busca, produtos]);
 
-	const focar = () => setTimeout(() => buscaRef.current?.focus(), 0);
+	// Em tela de toque não foca a busca sozinho (abriria o teclado virtual a cada ação)
+	const focar = () => !TOQUE && setTimeout(() => buscaRef.current?.focus(), 0);
 
 	const adicionar = useCallback((product: Product, qtdMilesimos = 1000, precoCent = product.preco_cent) => {
 		setCarrinho((c) => [...c, { product, qtdMilesimos, precoCent, descontoCent: 0 }]);
@@ -106,11 +112,12 @@ export default function Pdv({ me }: { me: Me }) {
 	}, []);
 
 	/** Interpreta o que foi digitado/bipado: "3*789...", código, EAN, etiqueta de balança. */
-	function lancar() {
-		const m = /^(\d+(?:[.,]\d+)?)\*(.*)$/.exec(busca.trim());
+	/** Lança o produto digitado/bipado (ou lido pela câmera). true = achou e lançou. */
+	function lancar(texto = busca): boolean {
+		const m = /^(\d+(?:[.,]\d+)?)\*(.*)$/.exec(texto.trim());
 		const qtd = m ? Math.round(Number(m[1].replace(",", ".")) * 1000) : 1000;
-		const termo = (m ? m[2] : busca).trim();
-		if (!termo) return;
+		const termo = (m ? m[2] : texto).trim();
+		if (!termo) return false;
 
 		// Etiqueta de balança: 2 CCCCC PPPPP D (código do produto + preço total)
 		if (/^2\d{12}$/.test(termo)) {
@@ -118,14 +125,25 @@ export default function Pdv({ me }: { me: Me }) {
 			const p = produtos.find((x) => x.codigo === cod || x.codigo === termo.slice(1, 6));
 			if (p) {
 				const totalCent = Number(termo.slice(6, 11));
-				return adicionar(p, Math.max(1, Math.round((totalCent * 1000) / p.preco_cent)), p.preco_cent);
+				adicionar(p, Math.max(1, Math.round((totalCent * 1000) / p.preco_cent)), p.preco_cent);
+				return true;
 			}
 		}
 		const exato = produtos.find((p) => p.ean === termo || p.codigo === termo);
-		if (exato) return adicionar(exato, qtd);
-		if (sugestoes.length === 1) return adicionar(sugestoes[0], qtd);
+		if (exato) {
+			adicionar(exato, qtd);
+			return true;
+		}
+		if (texto === busca && sugestoes.length === 1) {
+			adicionar(sugestoes[0], qtd);
+			return true;
+		}
 		setAviso({ tipo: "erro", texto: `Produto "${termo}" não encontrado` });
+		return false;
 	}
+	const lancarRef = useRef(lancar);
+	lancarRef.current = lancar;
+	const lidoCamera = useCallback((codigo: string) => lancarRef.current(codigo), []);
 
 	function limpar() {
 		setCarrinho([]);
@@ -317,21 +335,32 @@ export default function Pdv({ me }: { me: Me }) {
 	}
 
 	return (
-		<div className="grid h-full grid-cols-[minmax(0,1fr)_400px] gap-4 bg-slate-100 p-4">
+		<div className="flex h-full flex-col gap-2 overflow-hidden bg-slate-100 p-2 sm:gap-3 sm:p-3 lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-4 lg:p-4 xl:grid-cols-[minmax(0,1fr)_400px]">
 			{/* ===== Esquerda: busca, item em destaque, lista ===== */}
-			<section className="flex min-h-0 flex-col gap-4">
+			<section className="flex min-h-0 flex-1 flex-col gap-2 sm:gap-3 lg:gap-4">
 				<div className="relative">
-					<div className="flex items-center gap-3 rounded-2xl bg-white px-5 shadow-sm ring-1 ring-slate-200 focus-within:ring-2 focus-within:ring-emerald-500">
+					<div className="flex items-center gap-2 rounded-2xl bg-white pl-4 pr-2 shadow-sm ring-1 ring-slate-200 focus-within:ring-2 focus-within:ring-emerald-500 sm:gap-3 sm:px-5">
 						<IconeScanner />
 						<input
 							ref={buscaRef}
-							autoFocus
+							autoFocus={!TOQUE}
+							enterKeyHint="go"
 							value={busca}
 							onChange={(e) => setBusca(e.target.value)}
 							onKeyDown={(e) => e.key === "Enter" && lancar()}
-							placeholder="Bipe o código de barras ou digite o nome do produto"
-							className="h-16 min-w-0 flex-1 bg-transparent text-xl placeholder:text-slate-400 focus:outline-none"
+							placeholder={TOQUE ? "Código ou nome do produto" : "Bipe o código de barras ou digite o nome do produto"}
+							className="h-12 min-w-0 flex-1 bg-transparent text-base placeholder:text-slate-400 focus:outline-none sm:h-16 sm:text-xl"
 						/>
+						{cameraDisponivel() && (
+							<button
+								onClick={() => setLendo(true)}
+								title="Ler código de barras com a câmera"
+								aria-label="Ler código de barras com a câmera"
+								className={`grid size-10 shrink-0 place-items-center rounded-xl bg-emerald-600 text-white hover:bg-emerald-500 sm:size-12 ${TOQUE ? "" : "lg:hidden"}`}
+							>
+								<IconeCamera />
+							</button>
+						)}
 						<span className="hidden shrink-0 text-xs text-slate-400 xl:block">
 							<Tecla>3</Tecla>
 							<span className="mx-1">*</span>
@@ -342,7 +371,7 @@ export default function Pdv({ me }: { me: Me }) {
 						<ul className="absolute inset-x-0 top-full z-10 mt-2 overflow-hidden rounded-2xl bg-white shadow-xl ring-1 ring-slate-200">
 							{sugestoes.map((p) => (
 								<li key={p.id}>
-									<button className="flex w-full items-center justify-between px-5 py-3 text-left hover:bg-emerald-50" onClick={() => { adicionar(p); focar(); }}>
+									<button className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-emerald-50 sm:px-5" onClick={() => { adicionar(p); focar(); }}>
 										<span>
 											<span className="font-medium">{p.descricao}</span>
 											<span className="ml-2 text-xs text-slate-400">{p.codigo ?? p.ean}</span>
@@ -356,7 +385,7 @@ export default function Pdv({ me }: { me: Me }) {
 				</div>
 
 				{/* Item em destaque (último lançado ou selecionado) */}
-				<div className="flex items-center gap-5 rounded-2xl bg-white px-6 py-5 shadow-sm ring-1 ring-slate-200">
+				<div className="hidden items-center gap-5 rounded-2xl bg-white px-6 py-5 shadow-sm ring-1 ring-slate-200 lg:flex">
 					{ultimo ? (
 						<>
 							<div className="grid size-14 shrink-0 place-items-center rounded-xl bg-emerald-50 text-xl font-bold text-emerald-700">
@@ -390,7 +419,7 @@ export default function Pdv({ me }: { me: Me }) {
 
 				{/* Lista de itens */}
 				<div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-slate-200">
-					<div className="grid grid-cols-[3rem_minmax(0,1fr)_7rem_7rem_8rem] gap-2 border-b border-slate-100 px-5 py-3 text-xs font-medium uppercase tracking-wider text-slate-400">
+					<div className="hidden grid-cols-[3rem_minmax(0,1fr)_7rem_7rem_8rem] gap-2 border-b sm:grid border-slate-100 px-5 py-3 text-xs font-medium uppercase tracking-wider text-slate-400">
 						<span>#</span>
 						<span>Produto</span>
 						<span className="text-right">Qtd</span>
@@ -402,7 +431,7 @@ export default function Pdv({ me }: { me: Me }) {
 							<button
 								key={n}
 								onClick={() => setSel(n === sel ? -1 : n)}
-								className={`grid w-full grid-cols-[3rem_minmax(0,1fr)_7rem_7rem_8rem] items-center gap-2 border-l-4 px-5 py-3 text-left transition-colors ${
+								className={`grid w-full grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-2 border-l-4 px-3 py-2.5 text-left transition-colors sm:grid-cols-[3rem_minmax(0,1fr)_7rem_7rem_8rem] sm:px-5 sm:py-3 ${
 									n === sel ? "border-emerald-500 bg-emerald-50" : "border-transparent hover:bg-slate-50"
 								}`}
 							>
@@ -410,20 +439,22 @@ export default function Pdv({ me }: { me: Me }) {
 								<span className="min-w-0">
 									<span className="block truncate font-medium">{i.product.descricao}</span>
 									<span className="text-xs text-slate-400">
-										{i.product.codigo ?? i.product.ean ?? ""}
+										<span className="sm:hidden">{fmtQtd(i.qtdMilesimos, i.product.unidade)} {i.product.unidade} × {brl(i.precoCent)} </span>
+										<span className="hidden sm:inline">{i.product.codigo ?? i.product.ean ?? ""}</span>
 										{i.descontoCent > 0 && <span className="ml-2 rounded-full bg-emerald-100 px-2 py-0.5 font-medium text-emerald-700">desconto {brl(i.descontoCent)}</span>}
 									</span>
 								</span>
-								<span className="text-right tabular-nums">{fmtQtd(i.qtdMilesimos, i.product.unidade)} <span className="text-xs text-slate-400">{i.product.unidade}</span></span>
-								<span className="text-right text-slate-500 tabular-nums">{brl(i.precoCent)}</span>
+								<span className="hidden text-right tabular-nums sm:block">{fmtQtd(i.qtdMilesimos, i.product.unidade)} <span className="text-xs text-slate-400">{i.product.unidade}</span></span>
+								<span className="hidden text-right text-slate-500 tabular-nums sm:block">{brl(i.precoCent)}</span>
 								<span className="text-right font-semibold tabular-nums">{brl(subtotalItem(i))}</span>
 							</button>
 						))}
 						{vazio && (
-							<div className="grid h-full place-items-center p-10 text-center text-slate-400">
+							<div className="grid h-full place-items-center p-6 text-center text-slate-400 sm:p-10">
 								<div>
 									<IconeCesta />
 									<p className="mt-3">Nenhum item na venda</p>
+									{TOQUE && <p className="mt-1 text-sm">Toque na câmera para ler o código de barras ou digite o produto acima</p>}
 								</div>
 							</div>
 						)}
@@ -431,12 +462,12 @@ export default function Pdv({ me }: { me: Me }) {
 				</div>
 
 				{favoritos.length > 0 && (
-					<div className="grid grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] gap-2">
+					<div className="-mx-2 flex shrink-0 gap-2 overflow-x-auto px-2 pb-1 sm:mx-0 sm:grid sm:grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] sm:overflow-visible sm:px-0 sm:pb-0">
 						{favoritos.map((p) => (
 							<button
 								key={p.id}
 								onClick={() => { adicionar(p); focar(); }}
-								className="rounded-xl bg-white px-3 py-2.5 text-left shadow-sm ring-1 ring-slate-200 transition hover:-translate-y-0.5 hover:ring-emerald-400"
+								className="w-36 shrink-0 rounded-xl bg-white px-3 py-2.5 text-left shadow-sm ring-1 ring-slate-200 transition hover:-translate-y-0.5 hover:ring-emerald-400 sm:w-auto"
 							>
 								<span className="block truncate text-sm font-medium">{p.descricao}</span>
 								<span className="text-xs text-emerald-700 tabular-nums">{brl(p.preco_cent)}</span>
@@ -447,23 +478,29 @@ export default function Pdv({ me }: { me: Me }) {
 			</section>
 
 			{/* ===== Direita: total, atalhos e finalização ===== */}
-			<aside className="flex min-h-0 flex-col gap-3">
-				<div className="rounded-2xl bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950 p-6 text-white shadow-lg">
-					<div className="space-y-1.5 text-sm">
+			<aside className="flex shrink-0 flex-col gap-2 sm:gap-3 lg:min-h-0">
+				<div className="rounded-2xl bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950 p-3 text-white shadow-lg sm:p-4 lg:p-6">
+					<div className="hidden space-y-1.5 text-sm lg:block">
 						<Linha rotulo="Itens" valor={`${carrinho.length} ${carrinho.length === 1 ? "item" : "itens"} · ${Number(qtdVolumes.toFixed(3)).toLocaleString("pt-BR")} vol.`} />
 						<Linha rotulo="Subtotal" valor={brl(brutoVenda)} />
 						{descontoItens + descontoCent > 0 && <Linha rotulo="Descontos" valor={`− ${brl(descontoItens + descontoCent)}`} destaque />}
 					</div>
-					<div className="mt-4 border-t border-white/10 pt-4">
-						<div className="text-xs font-medium uppercase tracking-[0.2em] text-emerald-300/80">Total a pagar</div>
-						<div className="mt-1 text-5xl font-bold tracking-tight tabular-nums">{brl(Math.max(total, 0))}</div>
+					<div className="flex items-end justify-between gap-3 lg:mt-4 lg:block lg:border-t lg:border-white/10 lg:pt-4">
+						<div>
+							<div className="text-xs font-medium uppercase tracking-[0.2em] text-emerald-300/80">Total a pagar</div>
+							<div className="text-xs text-slate-400 lg:hidden">
+								{carrinho.length} {carrinho.length === 1 ? "item" : "itens"}
+								{descontoItens + descontoCent > 0 && ` · desconto ${brl(descontoItens + descontoCent)}`}
+							</div>
+						</div>
+						<div className="text-3xl font-bold tracking-tight tabular-nums sm:text-4xl lg:mt-1 lg:text-5xl">{brl(Math.max(total, 0))}</div>
 					</div>
 					<button
 						onClick={() => executar("F3")}
-						className="mt-4 flex w-full items-center justify-between rounded-xl bg-white/5 px-3 py-2 text-left text-sm ring-1 ring-white/10 hover:bg-white/10"
+						className="mt-2 flex w-full items-center justify-between gap-2 rounded-xl bg-white/5 px-3 py-2 text-left text-sm ring-1 ring-white/10 hover:bg-white/10 lg:mt-4"
 					>
 						<span className="text-slate-300">CPF/CNPJ na nota</span>
-						<span className="font-medium tabular-nums">{cpf ? formatarDoc(cpf) : <span className="text-slate-500">não informado · F3</span>}</span>
+						<span className="font-medium tabular-nums">{cpf ? formatarDoc(cpf) : <span className="text-slate-500">não informado<span className="hidden lg:inline"> · F3</span></span>}</span>
 					</button>
 				</div>
 
@@ -486,13 +523,13 @@ export default function Pdv({ me }: { me: Me }) {
 				{ultima && vazio && (
 					<button
 						onClick={() => setWhats(ultima)}
-						className="flex items-center justify-center gap-2 rounded-2xl bg-white py-3 font-semibold text-[#128C7E] shadow-sm ring-1 ring-[#25D366]/50 hover:bg-[#25D366]/10"
+						className="flex items-center justify-center gap-2 rounded-2xl bg-white py-2.5 font-semibold text-[#128C7E] sm:py-3 shadow-sm ring-1 ring-[#25D366]/50 hover:bg-[#25D366]/10"
 					>
 						<IconeWhats /> Enviar cupom pelo WhatsApp
 					</button>
 				)}
 
-				<div className="grid grid-cols-2 gap-2">
+				<div className="grid grid-cols-4 gap-1.5 sm:gap-2 lg:grid-cols-2">
 					{(
 						[
 							["F2", "Buscar produto", "F2"], ["F3", "CPF/CNPJ", "F3"], ["F4", "Desconto", "F4"], ["F6", "Quantidade", "F6"],
@@ -503,32 +540,42 @@ export default function Pdv({ me }: { me: Me }) {
 							key={k}
 							onClick={() => executar(tecla)}
 							disabled={!["F2", "F3", "F5", "F10"].includes(tecla) && vazio}
-							className={`flex items-center gap-2.5 rounded-xl bg-white px-3 py-2.5 text-left text-sm font-medium shadow-sm ring-1 ring-slate-200 transition hover:ring-slate-300 disabled:opacity-40`}
+							className={`flex min-h-11 items-center justify-center gap-2.5 rounded-xl bg-white px-1.5 py-2 text-center text-xs font-medium leading-tight shadow-sm ring-1 ring-slate-200 transition hover:ring-slate-300 disabled:opacity-40 sm:text-sm lg:justify-start lg:px-3 lg:py-2.5 lg:text-left`}
 						>
-							<Tecla>{k}</Tecla>
+							<span className="hidden lg:inline">
+								<Tecla>{k}</Tecla>
+							</span>
 							{t}
 						</button>
 					))}
 				</div>
 
-				<div className="mt-auto space-y-2">
+				<div className="mt-auto grid grid-cols-[2fr_3fr] gap-2 lg:block lg:space-y-2">
 					<button
 						disabled={vazio}
 						onClick={() => setModal({ pagar: "GERENCIAL" })}
-						className="flex w-full items-center justify-between rounded-2xl bg-white px-5 py-4 font-semibold shadow-sm ring-1 ring-slate-200 hover:ring-slate-300 disabled:opacity-40"
+						className="flex w-full items-center justify-center rounded-2xl bg-white px-3 py-4 font-semibold lg:justify-between lg:px-5 shadow-sm ring-1 ring-slate-200 hover:ring-slate-300 disabled:opacity-40"
 					>
-						<span>Venda gerencial</span>
-						<Tecla>F8</Tecla>
+						<span>
+							<span className="lg:hidden">Gerencial</span>
+							<span className="hidden lg:inline">Venda gerencial</span>
+						</span>
+						<span className="hidden lg:inline">
+							<Tecla>F8</Tecla>
+						</span>
 					</button>
 					<button
 						disabled={vazio}
 						onClick={() => setModal({ pagar: "FISCAL" })}
-						className="flex w-full items-center justify-between rounded-2xl bg-emerald-600 px-5 py-5 text-lg font-bold text-white shadow-lg shadow-emerald-600/25 transition hover:bg-emerald-500 disabled:opacity-40 disabled:shadow-none"
+						className="flex w-full items-center justify-center rounded-2xl bg-emerald-600 px-3 py-4 text-base font-bold text-white sm:text-lg lg:justify-between lg:px-5 lg:py-5 shadow-lg shadow-emerald-600/25 transition hover:bg-emerald-500 disabled:opacity-40 disabled:shadow-none"
 					>
-						<span>Finalizar com NFC-e</span>
-						<kbd className="rounded-md bg-white/20 px-2 py-0.5 font-mono text-sm">F9</kbd>
+						<span>
+							<span className="lg:hidden">NFC-e</span>
+							<span className="hidden lg:inline">Finalizar com NFC-e</span>
+						</span>
+						<kbd className="hidden rounded-md bg-white/20 px-2 py-0.5 font-mono text-sm lg:inline">F9</kbd>
 					</button>
-					<div className="flex items-center justify-between px-1 pt-1 text-xs text-slate-500">
+					<div className="col-span-2 flex flex-wrap items-center justify-between gap-x-3 px-1 pt-1 text-[11px] text-slate-500 sm:text-xs">
 						<span className="flex items-center gap-1.5">
 							<span className={`size-2 rounded-full ${navigator.onLine && caixa !== "offline" ? "bg-emerald-500" : "bg-red-500"}`} />
 							{!navigator.onLine ? "Sem internet" : caixa === "offline" ? "Sem conexão com o servidor" : "Online"}
@@ -543,7 +590,7 @@ export default function Pdv({ me }: { me: Me }) {
 			</aside>
 
 			{modal === "cpf" && (
-				<Prompt titulo="CPF/CNPJ do consumidor" atalho="F3" inicial={cpf} onOk={(v) => { setCpf(v.replace(/\D/g, "")); setModal(null); focar(); }} />
+				<Prompt titulo="CPF/CNPJ do consumidor" atalho="F3" teclado="numeric" inicial={cpf} onOk={(v) => { setCpf(v.replace(/\D/g, "")); setModal(null); focar(); }} />
 			)}
 			{modal === "desconto" && (
 				<Desconto
@@ -563,7 +610,8 @@ export default function Pdv({ me }: { me: Me }) {
 			{modal === "qtd" && (
 				<Prompt
 					titulo="Nova quantidade do item"
-					atalho="F6"
+						atalho="F6"
+						teclado="decimal"
 					inicial=""
 					onOk={(v) => {
 						const q = Math.round(Number(v.replace(",", ".")) * 1000);
@@ -618,6 +666,7 @@ export default function Pdv({ me }: { me: Me }) {
 					}}
 				/>
 			)}
+			{lendo && <LeitorCamera onLido={lidoCamera} onFechar={() => setLendo(false)} />}
 			{cupom && <Cupom dados={cupom} logo={logo} />}
 			{!cupom && impressao && <ImpressaoFechamento r={impressao} loja={me.tenant.nome_fantasia || me.tenant.razao_social} />}
 		</div>
@@ -702,7 +751,7 @@ function Desconto({
 				atual > 0 && <p className="mt-2 text-sm text-slate-600">Desconto atual: {brl(atual)}. Digite 0 para remover.</p>
 			)}
 			<div className="mt-5 flex items-center justify-between">
-				<p className="text-xs text-slate-500">Enter aplica · Esc cancela · seu limite: {limitePct}%</p>
+				<p className="text-xs text-slate-500"><span className="hidden lg:inline">Enter aplica · Esc cancela · </span>seu limite: {limitePct}%</p>
 				<button disabled={!ok} onClick={() => onAplicar(alvo, d)} className="rounded-xl bg-emerald-600 px-5 py-2.5 font-semibold text-white hover:bg-emerald-500 disabled:opacity-40">
 					Aplicar
 				</button>
@@ -713,12 +762,17 @@ function Desconto({
 
 const campo = "w-full rounded-xl border-0 bg-slate-50 px-4 py-3 ring-1 ring-slate-200 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500";
 
-function Prompt({ titulo, atalho, inicial, onOk }: { titulo: string; atalho: string; inicial: string; onOk: (v: string) => void }) {
+function Prompt({ titulo, atalho, inicial, teclado = "text", onOk }: { titulo: string; atalho: string; inicial: string; teclado?: "text" | "numeric" | "decimal"; onOk: (v: string) => void }) {
 	const [v, setV] = useState(inicial);
 	return (
 		<Modal titulo={titulo} atalho={atalho}>
-			<input autoFocus value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === "Enter" && onOk(v)} className={`${campo} text-2xl`} />
-			<p className="mt-3 text-xs text-slate-500">Enter confirma · Esc cancela</p>
+			<input autoFocus inputMode={teclado} enterKeyHint="done" value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === "Enter" && onOk(v)} className={`${campo} text-2xl`} />
+			<div className="mt-4 flex items-center justify-between gap-3">
+				<p className="hidden text-xs text-slate-500 lg:block">Enter confirma · Esc cancela</p>
+				<button onClick={() => onOk(v)} className="ml-auto rounded-xl bg-emerald-600 px-6 py-3 font-semibold text-white hover:bg-emerald-500">
+					Confirmar
+				</button>
+			</div>
 		</Modal>
 	);
 }
@@ -799,14 +853,16 @@ function Pagamento({
 					>
 						<IconeForma forma={f.forma} />
 						{f.rotulo}
-						<span className={`font-mono text-[10px] ${forma === f.forma ? "text-emerald-100" : "text-slate-400"}`}>tecla {f.tecla}</span>
+						{!TOQUE && <span className={`font-mono text-[10px] ${forma === f.forma ? "text-emerald-100" : "text-slate-400"}`}>tecla {f.tecla}</span>}
 					</button>
 				))}
 			</div>
 			<label className="mt-4 block text-sm font-medium text-slate-600">Valor recebido em {rotulo(forma)}</label>
 			<input
 				ref={ref}
-				autoFocus
+				autoFocus={!TOQUE}
+				inputMode="decimal"
+				enterKeyHint="done"
 				onFocus={(e) => e.target.select()}
 				value={valor}
 				onChange={(e) => setValor(e.target.value)}
@@ -844,7 +900,17 @@ function Pagamento({
 					{pix ? "Enter mostra o QR Code do Pix com o valor para o cliente pagar." : "Cadastre a chave Pix da loja em Configurações para mostrar o QR Code aqui."}
 				</p>
 			)}
-			<p className="mt-4 text-xs text-slate-500">D Dinheiro · P Pix · B Débito · C Crédito · Enter confirma · Esc volta</p>
+			<button
+				onClick={() => adicionar()}
+				className="mt-4 w-full rounded-2xl bg-emerald-600 py-4 text-lg font-bold text-white shadow-lg shadow-emerald-600/25 hover:bg-emerald-500"
+			>
+				{forma === "PIX" && pix
+					? "Mostrar QR Code do Pix"
+					: Number.isFinite(parseCent(valor)) && parseCent(valor) < falta
+						? `Receber ${brl(parseCent(valor))} e continuar`
+						: "Confirmar pagamento"}
+			</button>
+			<p className="mt-3 hidden text-xs text-slate-500 lg:block">D Dinheiro · P Pix · B Débito · C Crédito · Enter confirma · Esc volta</p>
 			</>
 			)}
 		</Modal>
@@ -853,11 +919,22 @@ function Pagamento({
 
 function Modal({ titulo, atalho, largo, children }: { titulo: string; atalho?: string; largo?: boolean; children: React.ReactNode }) {
 	return (
-		<div className="fixed inset-0 z-20 grid place-items-center bg-slate-900/50 p-4 backdrop-blur-sm">
-			<div className={`w-full ${largo ? "max-w-lg" : "max-w-md"} rounded-3xl bg-white p-6 shadow-2xl`}>
-				<div className="mb-4 flex items-center justify-between">
+		<div className="fixed inset-0 z-20 grid place-items-center bg-slate-900/50 p-2 sm:p-4 backdrop-blur-sm">
+			<div className={`max-h-[calc(100dvh-1rem)] w-full overflow-y-auto ${largo ? "max-w-lg" : "max-w-md"} rounded-3xl bg-white p-5 shadow-2xl sm:p-6`}>
+				<div className="mb-4 flex items-center justify-between gap-2">
 					<h2 className="text-xl font-semibold">{titulo}</h2>
-					{atalho && <Tecla>{atalho}</Tecla>}
+					<div className="flex items-center gap-2">
+						{atalho && !TOQUE && <Tecla>{atalho}</Tecla>}
+						<button
+							type="button"
+							onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))}
+							aria-label="Fechar"
+							title="Fechar (Esc)"
+							className="grid size-9 place-items-center rounded-lg text-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+						>
+							✕
+						</button>
+					</div>
 				</div>
 				{children}
 			</div>
@@ -906,6 +983,15 @@ function IconeForma({ forma }: { forma: Forma }) {
 	return (
 		<svg viewBox="0 0 24 24" className="size-6" {...svg}>
 			<path d={d[forma] ?? d.DEBITO} />
+		</svg>
+	);
+}
+
+function IconeCamera() {
+	return (
+		<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className="size-6" aria-hidden>
+			<path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2" />
+			<path d="M7 8v8M10 8v8M13 8v8M17 8v8" />
 		</svg>
 	);
 }

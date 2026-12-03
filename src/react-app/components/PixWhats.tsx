@@ -124,8 +124,8 @@ export function EnviarWhatsApp({ dados, link, onFechar }: { dados: CupomDados; l
 	}
 
 	return (
-		<div className="fixed inset-0 z-30 grid place-items-center bg-slate-900/50 p-4 backdrop-blur-sm" onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), onFechar())}>
-			<div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl">
+		<div className="fixed inset-0 z-30 grid place-items-center bg-slate-900/50 p-2 sm:p-4 backdrop-blur-sm" onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), onFechar())}>
+			<div className="max-h-[calc(100dvh-1rem)] w-full max-w-md overflow-y-auto rounded-3xl bg-white p-5 shadow-2xl sm:p-6">
 				<div className="mb-4 flex items-center justify-between">
 					<h2 className="text-xl font-semibold">Enviar cupom pelo WhatsApp</h2>
 					<button onClick={onFechar} className="rounded-lg px-2 py-1 text-slate-400 hover:bg-slate-100" title="Fechar (Esc)">✕</button>

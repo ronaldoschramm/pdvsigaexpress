@@ -49,7 +49,7 @@ export default function Relatorios({ me }: { me: Me }) {
 	const ticket = r && r.vendas ? Math.round(r.total / r.vendas) : 0;
 
 	return (
-		<div className="h-full overflow-auto p-4">
+		<div className="h-full overflow-auto p-2 sm:p-4">
 			<div className="mx-auto max-w-6xl space-y-4">
 				<div className="flex flex-wrap items-end gap-3">
 					<div className="mr-auto">
@@ -121,7 +121,7 @@ export default function Relatorios({ me }: { me: Me }) {
 								<ListaBarras itens={dados!.porForma.map((f) => ({ nome: FORMA[f.forma] ?? f.forma, valor: f.total, sub: `${f.vendas} venda(s)` }))} total={r.total} />
 							</Painel>
 							<Painel titulo="Por operador">
-								<table className="w-full text-sm">
+								<div className="overflow-x-auto"><table className="w-full min-w-[24rem] text-sm">
 									<thead className="text-left text-xs uppercase tracking-wider text-slate-400">
 										<tr><th className="py-1 font-medium">Operador</th><th className="text-right font-medium">Vendas</th><th className="text-right font-medium">Total</th><th className="text-right font-medium">Descontos</th><th className="text-right font-medium">Canc.</th></tr>
 									</thead>
@@ -137,12 +137,12 @@ export default function Relatorios({ me }: { me: Me }) {
 										))}
 										{!dados!.porOperador.length && <tr><td colSpan={5} className="py-6 text-center text-slate-400">Sem vendas no período</td></tr>}
 									</tbody>
-								</table>
+								</table></div>
 							</Painel>
 						</div>
 
 						<Painel titulo="Produtos mais vendidos" extra="valor dos itens, antes do desconto no total da venda">
-							<table className="w-full text-sm">
+							<div className="overflow-x-auto"><table className="w-full min-w-[24rem] text-sm">
 								<thead className="text-left text-xs uppercase tracking-wider text-slate-400">
 									<tr><th className="w-8 py-1 font-medium">#</th><th className="font-medium">Produto</th><th className="text-right font-medium">Quantidade</th><th className="text-right font-medium">Vendas</th><th className="text-right font-medium">Total</th></tr>
 								</thead>
@@ -158,7 +158,7 @@ export default function Relatorios({ me }: { me: Me }) {
 									))}
 									{!dados!.produtos.length && <tr><td colSpan={5} className="py-6 text-center text-slate-400">Sem vendas no período</td></tr>}
 								</tbody>
-							</table>
+							</table></div>
 						</Painel>
 					</>
 				)}
@@ -194,7 +194,7 @@ function Cartao({ rotulo, valor, sub, destaque }: { rotulo: string; valor: strin
 
 function Painel({ titulo, extra, children }: { titulo: string; extra?: string; children: React.ReactNode }) {
 	return (
-		<section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
+		<section className="min-w-0 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200 sm:p-5">
 			<h2 className="mb-3 font-semibold">
 				{titulo} {extra && <span className="text-xs font-normal text-slate-400">· {extra}</span>}
 			</h2>

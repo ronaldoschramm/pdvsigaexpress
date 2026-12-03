@@ -70,4 +70,5 @@ No pagamento: D dinheiro · P Pix · B débito · C crédito · Enter confirma.
 - [x] Cupom personalizado: logotipo (convertido para preto e branco da térmica, guardado no aparelho e enviado à DevNota) e mensagem com período de validade (ex.: Boas Festas), no cupom fiscal e no gerencial; na NFC-e a mensagem vai em `informacoesComplementares`
 - [x] Próxima NFC-e: continuar a numeração do sistema anterior na mesma série (nunca abaixo da última nota emitida pelo PDV)
 - [x] Papel da impressora por computador (bobina 80 mm, 58 mm ou folha A4), cupom de teste e instruções da janela de impressão do Chrome; página do tamanho exato do cupom (o antigo `size: 80mm auto` era ignorado pelo Chrome, que imprimia em A4)
+- [x] Celular e tablet: telas em uma coluna abaixo de 1024 px (caixa com total e finalização embaixo, janelas com botões de confirmar/fechar), leitura de código de barras pela câmera (nativa no Android; ZXing em WebAssembly servido pelo próprio PDV no iPhone) no caixa e no cadastro de produtos
 - [ ] DANFE NFC-e com QR Code renderizado no cupom impresso

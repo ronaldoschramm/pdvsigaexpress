@@ -228,8 +228,8 @@ export default function UltimasVendas({
 
 	const ms = restante(v);
 	return (
-		<div className="fixed inset-0 z-20 grid place-items-center bg-slate-900/50 p-4 backdrop-blur-sm">
-			<div ref={raiz} tabIndex={-1} className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl outline-none">
+		<div className="fixed inset-0 z-20 grid place-items-center bg-slate-900/50 p-2 sm:p-4 backdrop-blur-sm">
+			<div ref={raiz} tabIndex={-1} className="flex h-[calc(100dvh-1rem)] w-full max-w-5xl flex-col overflow-hidden rounded-3xl sm:h-auto sm:max-h-[92vh] bg-white shadow-2xl outline-none">
 				{whats && (
 					<EnviarWhatsApp
 						dados={whats.dados}
@@ -241,7 +241,7 @@ export default function UltimasVendas({
 					/>
 				)}
 				{/* Cabeçalho */}
-				<div className="flex items-center gap-4 border-b border-slate-100 px-6 py-4">
+				<div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-slate-100 px-4 py-3 sm:px-6 sm:py-4">
 					<div>
 						<h2 className="text-xl font-semibold">Últimas vendas</h2>
 						<p className="text-xs text-slate-500">Últimas 24 horas</p>
@@ -252,18 +252,18 @@ export default function UltimasVendas({
 						<Mini rotulo="Gerenciais" valor={String(resumo.gerencial)} />
 						{resumo.pend > 0 && <Mini rotulo="Pendências" valor={String(resumo.pend)} alerta />}
 					</div>
-					<div className="ml-auto flex rounded-xl bg-slate-100 p-1 text-sm">
+					<div className="order-last flex w-full overflow-x-auto rounded-xl bg-slate-100 [scrollbar-width:none] p-1 text-sm sm:order-none sm:ml-auto sm:w-auto">
 						{FILTROS.map(([id, rotulo]) => (
 							<button
 								key={id}
 								onClick={() => { setFiltro(id); setSel(0); }}
-								className={`rounded-lg px-3 py-1.5 font-medium ${filtro === id ? "bg-white shadow" : "text-slate-500 hover:text-slate-800"}`}
+								className={`flex-1 whitespace-nowrap rounded-lg px-3 py-1.5 font-medium sm:flex-none ${filtro === id ? "bg-white shadow" : "text-slate-500 hover:text-slate-800"}`}
 							>
 								{rotulo}
 							</button>
 						))}
 					</div>
-					<button onClick={onFechar} className="rounded-lg px-2 py-1 text-slate-400 hover:bg-slate-100" title="Fechar (Esc)">✕</button>
+					<button onClick={onFechar} className="ml-auto rounded-lg px-3 py-2 text-slate-400 hover:bg-slate-100 sm:ml-0 sm:px-2 sm:py-1" title="Fechar (Esc)">✕</button>
 				</div>
 
 				{/* Lista */}
@@ -276,12 +276,12 @@ export default function UltimasVendas({
 						<table className="w-full text-sm">
 							<thead className="sticky top-0 bg-white text-left text-xs uppercase tracking-wider text-slate-400">
 								<tr>
-									<th className="px-6 py-2 font-medium">Hora</th>
+									<th className="px-3 py-2 font-medium sm:px-6">Hora</th>
 									<th className="font-medium">Documento</th>
 									<th className="font-medium">Situação</th>
-									<th className="font-medium">Operador</th>
-									<th className="text-right font-medium">Itens</th>
-									<th className="px-6 text-right font-medium">Total</th>
+									<th className="hidden font-medium md:table-cell">Operador</th>
+									<th className="hidden text-right font-medium md:table-cell">Itens</th>
+									<th className="px-3 text-right font-medium sm:px-6">Total</th>
 								</tr>
 							</thead>
 							<tbody>
@@ -295,15 +295,15 @@ export default function UltimasVendas({
 											onDoubleClick={() => reimprimir(x)}
 											className={`cursor-pointer border-t border-slate-100 ${i === sel ? "bg-emerald-50" : "hover:bg-slate-50"}`}
 										>
-											<td className={`border-l-4 px-6 py-3 tabular-nums ${i === sel ? "border-emerald-500" : "border-transparent"}`}>{hora(x.criado_em)}</td>
-											<td className="tabular-nums">{x.numero ? `NFC-e ${x.numero} · série ${x.serie}` : <span className="text-slate-500">Venda gerencial</span>}</td>
+											<td className={`border-l-4 px-3 py-3 tabular-nums sm:px-6 ${i === sel ? "border-emerald-500" : "border-transparent"}`}>{hora(x.criado_em)}</td>
+											<td className="tabular-nums">{x.numero ? <>NFC-e {x.numero}<span className="hidden sm:inline"> · série {x.serie}</span></> : <span className="text-slate-500">Gerencial</span>}</td>
 											<td>
 												<span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${st.cor}`}>{st.rotulo}</span>
 												{x.status === "GERENCIAL_CONCLUIDA" && x.pediu_nota ? <span className="ml-1 text-xs text-amber-700">pediu nota</span> : null}
 											</td>
-											<td className="text-slate-500">{x.operador ?? "—"}</td>
-											<td className="text-right tabular-nums text-slate-500">{x.qtd_itens}</td>
-											<td className={`px-6 text-right font-semibold tabular-nums ${x.status === "CANCELADA" ? "text-slate-400 line-through" : ""}`}>{brl(x.total_cent)}</td>
+											<td className="hidden text-slate-500 md:table-cell">{x.operador ?? "—"}</td>
+											<td className="hidden text-right tabular-nums text-slate-500 md:table-cell">{x.qtd_itens}</td>
+											<td className={`px-3 text-right font-semibold tabular-nums sm:px-6 ${x.status === "CANCELADA" ? "text-slate-400 line-through" : ""}`}>{brl(x.total_cent)}</td>
 										</tr>
 									);
 								})}
@@ -314,7 +314,7 @@ export default function UltimasVendas({
 
 				{/* Detalhe e ações da venda selecionada */}
 				{v && (
-					<div className="space-y-3 border-t border-slate-100 bg-slate-50 px-6 py-4">
+					<div className="max-h-[50%] space-y-3 overflow-y-auto border-t border-slate-100 bg-slate-50 px-4 py-3 sm:max-h-none sm:px-6 sm:py-4">
 						<div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-sm">
 							<span className="font-semibold">{v.numero ? `NFC-e ${v.numero}` : "Venda gerencial"} · {brl(v.total_cent)}</span>
 							{v.customer_doc && <span className="text-slate-500">CPF/CNPJ {v.customer_doc}</span>}
