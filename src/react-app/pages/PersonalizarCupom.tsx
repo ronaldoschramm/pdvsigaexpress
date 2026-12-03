@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import Cupom, { type CupomDados } from "../components/Cupom";
-import { converterLogo, hojeBrasilia, mensagemVigente } from "../lib/cupomLoja";
+import { converterLogo, hojeBrasilia, logoParaTela, mensagemVigente } from "../lib/cupomLoja";
 
 interface Config { logoVersao: string | null; mensagem: string; inicio: string | null; fim: string | null }
 
@@ -63,6 +63,8 @@ export default function PersonalizarCupom({ loja, cnpj, onSalvo }: { loja: strin
 		setOcupado(true);
 		setMsg(null);
 		try {
+			// primeiro a versão colorida da tela; o envio do cupom é que troca a versão nos aparelhos
+			if (arquivo) await api("/tenant/cupom/logo/tela", { method: "PUT", body: await logoParaTela(arquivo) });
 			const r = await api<{ devnota: string }>("/tenant/cupom/logo", { method: "PUT", body: novoLogo.blob });
 			setArquivo(null);
 			setNovoLogo(null);

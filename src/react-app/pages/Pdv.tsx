@@ -63,6 +63,7 @@ export default function Pdv({ me }: { me: Me }) {
 	const tenantId = me.tenant.id;
 	const { produtos, atualizar: atualizarCatalogo } = useCatalogo(tenantId);
 	const logo = useLogoLoja(tenantId, me.tenant.logo_versao);
+	const logoTela = useLogoLoja(tenantId, me.tenant.logo_versao, "tela");
 	const [lendo, setLendo] = useState(false);
 	const [busca, setBusca] = useState("");
 	const [carrinho, setCarrinho] = useState<ItemCarrinho[]>([]);
@@ -452,8 +453,12 @@ export default function Pdv({ me }: { me: Me }) {
 						{vazio && (
 							<div className="grid h-full place-items-center p-6 text-center text-slate-400 sm:p-10">
 								<div>
-									<IconeCesta />
-									<p className="mt-3">Nenhum item na venda</p>
+									{logoTela ? (
+										<img src={logoTela} alt={me.tenant.nome_fantasia ?? "Logotipo da loja"} className="mx-auto max-h-[min(40vh,16rem)] w-auto max-w-[min(80%,28rem)] object-contain" />
+									) : (
+										<IconeCesta />
+									)}
+									<p className={logoTela ? "mt-6 lg:hidden" : "mt-3"}>{logoTela ? "Caixa livre" : "Nenhum item na venda"}</p>
 									{TOQUE && <p className="mt-1 text-sm">Toque na câmera para ler o código de barras ou digite o produto acima</p>}
 								</div>
 							</div>

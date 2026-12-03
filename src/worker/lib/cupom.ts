@@ -14,3 +14,7 @@ export function mensagemVigente(
 export const LOGO_MAX_BYTES = 200 * 1024;
 
 export const chaveLogo = (tenantId: string) => `${tenantId}/cupom/logo.png`;
+
+/** Versão colorida do logotipo, mostrada na tela do caixa livre (a do cupom é preto e branco). */
+export const chaveLogoTela = (tenantId: string) => `${tenantId}/cupom/logo-tela`;
+export const LOGO_TELA_MAX_BYTES = 400 * 1024;

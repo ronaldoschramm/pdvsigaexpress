@@ -4,7 +4,7 @@ import { z } from "zod";
 import { uuid } from "../lib/crypto";
 import { requireGerente } from "../middleware/auth";
 import { credenciaisDevNota, DevNotaErro } from "../fiscal/devnota-admin";
-import { chaveLogo, LOGO_MAX_BYTES } from "../lib/cupom";
+import { chaveLogo, chaveLogoTela, LOGO_MAX_BYTES, LOGO_TELA_MAX_BYTES } from "../lib/cupom";
 import type { AppEnv } from "../types";
 
 const data = z.union([z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Data inválida"), z.literal(""), z.null()]).transform((v) => v || null);
@@ -90,6 +90,27 @@ cupomRoutes.get("/logo", async (c) => {
 	});
 });
 
+/** Logotipo colorido para a tela do caixa; sem ele, usa o do cupom. */
+cupomRoutes.get("/logo/tela", async (c) => {
+	const t = c.get("tdb").tenantId;
+	const o = (await c.env.FILES.get(chaveLogoTela(t))) ?? (await c.env.FILES.get(chaveLogo(t)));
+	if (!o) throw new HTTPException(404, { message: "Loja sem logotipo" });
+	return new Response(o.body, {
+		headers: { "Content-Type": o.httpMetadata?.contentType ?? "image/png", "Cache-Control": "private, max-age=31536000, immutable" },
+	});
+});
+
+/** Envia a versão da tela ANTES da do cupom: o envio do cupom é que troca a versão (e os aparelhos baixam as duas). */
+cupomRoutes.put("/logo/tela", requireGerente, async (c) => {
+	const img = await c.req.arrayBuffer();
+	if (img.byteLength === 0) throw new HTTPException(400, { message: "Envie a imagem do logotipo" });
+	if (img.byteLength > LOGO_TELA_MAX_BYTES) throw new HTTPException(413, { message: "Logotipo da tela maior que 400 KB" });
+	const tipo = tipoImagem(new Uint8Array(img, 0, 4));
+	if (!tipo) throw new HTTPException(415, { message: "O logotipo deve ser PNG ou JPEG" });
+	await c.env.FILES.put(chaveLogoTela(c.get("tdb").tenantId), img, { httpMetadata: { contentType: tipo } });
+	return c.json({ ok: true });
+});
+
 cupomRoutes.put("/logo", requireGerente, async (c) => {
 	const img = await c.req.arrayBuffer();
 	if (img.byteLength === 0) throw new HTTPException(400, { message: "Envie a imagem do logotipo" });
@@ -107,7 +128,7 @@ cupomRoutes.put("/logo", requireGerente, async (c) => {
 
 cupomRoutes.delete("/logo", requireGerente, async (c) => {
 	const tdb = c.get("tdb");
-	await c.env.FILES.delete(chaveLogo(tdb.tenantId));
+	await c.env.FILES.delete([chaveLogo(tdb.tenantId), chaveLogoTela(tdb.tenantId)]);
 	await c.env.DB.prepare("UPDATE tenants SET logo_versao = NULL WHERE id = ?1").bind(tdb.tenantId).run();
 	await auditar(c, "CUPOM_LOGO_REMOVIDO", {});
 	const loja = (await tdb.tenant<LojaCupom>("devnota_company_uuid, devnota_token_enc"))!;

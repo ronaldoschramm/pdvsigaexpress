@@ -48,6 +48,28 @@ export async function converterLogo(arquivo: Blob, limiar = 160): Promise<Blob> 
 	return new Promise((ok, falha) => cv.toBlob((b) => (b ? ok(b) : falha(new Error("Não consegui converter a imagem"))), "image/png"));
 }
 
+/**
+ * Versão colorida para a tela do caixa livre: mantém cores e transparência, no máximo
+ * 640×320 px. PNG; se ficar grande demais (foto), JPEG com fundo branco.
+ */
+export async function logoParaTela(arquivo: Blob): Promise<Blob> {
+	const bmp = await createImageBitmap(arquivo);
+	const escala = Math.min(1, 640 / bmp.width, 320 / bmp.height);
+	const cv = document.createElement("canvas");
+	cv.width = Math.max(1, Math.round(bmp.width * escala));
+	cv.height = Math.max(1, Math.round(bmp.height * escala));
+	const ctx = cv.getContext("2d")!;
+	ctx.drawImage(bmp, 0, 0, cv.width, cv.height);
+	bmp.close();
+	const gerar = (tipo: string) => new Promise<Blob>((ok, falha) => cv.toBlob((b) => (b ? ok(b) : falha(new Error("Não consegui converter a imagem"))), tipo, 0.85));
+	const png = await gerar("image/png");
+	if (png.size <= 380 * 1024) return png;
+	ctx.globalCompositeOperation = "destination-over";
+	ctx.fillStyle = "#fff";
+	ctx.fillRect(0, 0, cv.width, cv.height);
+	return gerar("image/jpeg");
+}
+
 const paraDataUrl = (b: Blob) =>
 	new Promise<string>((ok, falha) => {
 		const r = new FileReader();
@@ -60,11 +82,11 @@ const paraDataUrl = (b: Blob) =>
  * Logotipo da loja como data URL, guardado no aparelho (imprime sem internet).
  * Só baixa de novo quando a versão muda (o gerente trocou o logotipo).
  */
-export function useLogoLoja(tenantId: string, versao: string | null | undefined) {
+export function useLogoLoja(tenantId: string, versao: string | null | undefined, onde: "cupom" | "tela" = "cupom") {
 	const [logo, setLogo] = useState<string | null>(null);
 	useEffect(() => {
 		let vivo = true;
-		const chave = `logo:${tenantId}`;
+		const chave = onde === "tela" ? `logo-tela:${tenantId}` : `logo:${tenantId}`;
 		(async () => {
 			if (!versao) {
 				setLogo(null);
@@ -77,7 +99,7 @@ export function useLogoLoja(tenantId: string, versao: string | null | undefined)
 				return;
 			}
 			try {
-				const res = await fetch(`/api/tenant/cupom/logo?v=${encodeURIComponent(versao)}`, { credentials: "include" });
+				const res = await fetch(`/api/tenant/cupom/logo${onde === "tela" ? "/tela" : ""}?v=${encodeURIComponent(versao)}`, { credentials: "include" });
 				if (!res.ok) throw new Error(String(res.status));
 				const dataUrl = await paraDataUrl(await res.blob());
 				await kvSet(chave, { versao, dataUrl });
@@ -90,6 +112,6 @@ export function useLogoLoja(tenantId: string, versao: string | null | undefined)
 		return () => {
 			vivo = false;
 		};
-	}, [tenantId, versao]);
+	}, [tenantId, versao, onde]);
 	return logo;
 }

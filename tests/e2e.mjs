@@ -326,6 +326,16 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 	ok((await fetch(`${BASE}/tenant/cupom/logo`)).status === 401, "logotipo exige login");
 	ok((await fetch(`${BASE}/tenant/cupom/logo`, { headers: { cookie: B.cookie() } })).status === 404, "outra loja não vê este logotipo");
 	ok((await P("/auth/me")).json.tenant.logo_versao === upj.logoVersao, "/me traz a versão do logotipo");
+	// versão colorida da tela do caixa
+	let tela = await fetch(BASE + "/tenant/cupom/logo/tela", { headers: { cookie: P.cookie() } });
+	ok(tela.status === 200 && (await tela.arrayBuffer()).byteLength === png.length, "sem logotipo da tela, a tela usa o do cupom");
+	const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5]);
+	r = await fetch(BASE + "/tenant/cupom/logo/tela", { method: "PUT", headers: { cookie: P.cookie(), "content-type": "image/jpeg" }, body: jpeg });
+	ok(r.status === 200, "logotipo colorido da tela salvo");
+	tela = await fetch(BASE + "/tenant/cupom/logo/tela", { headers: { cookie: P.cookie() } });
+	ok(tela.headers.get("content-type") === "image/jpeg" && (await tela.arrayBuffer()).byteLength === jpeg.length, "tela recebe a versão colorida");
+	ok((await fetch(BASE + "/tenant/cupom/logo/tela", { method: "PUT", headers: { cookie: P.cookie() }, body: new Uint8Array(410 * 1024).fill(1) })).status === 413, "logotipo da tela acima de 400 KB recusado");
+	ok((await fetch(BASE + "/tenant/cupom/logo/tela", { headers: { cookie: B.cookie() } })).status === 404, "outra loja não vê o logotipo da tela");
 
 	// próxima NFC-e
 	const prod = (await P("/products", { body: { descricao: "Panetone", codigo: "1", precoCent: 3990, unidade: "UN", ncm: "19052090" } })).json.id;
@@ -348,6 +358,7 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 
 	r = await fetch(BASE + "/tenant/cupom/logo", { method: "DELETE", headers: { cookie: P.cookie() } });
 	ok(r.status === 200 && (await P("/auth/me")).json.tenant.logo_versao === null, "logotipo removido");
+	ok((await fetch(BASE + "/tenant/cupom/logo/tela", { headers: { cookie: P.cookie() } })).status === 404, "remover apaga também o logotipo da tela");
 
 	// operador (troca de operador no mesmo caixa) não altera cupom nem numeração
 	const op = (await P("/users", { body: { nome: "Op Cupom", papel: "OPERADOR", pin: "9876" } })).json;
