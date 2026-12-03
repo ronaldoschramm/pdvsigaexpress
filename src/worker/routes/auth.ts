@@ -3,7 +3,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { hashSecret, randomToken, sha256, uuid, verifySecret } from "../lib/crypto";
-import { PERFIS_NORMAL, PERFIS_SIMPLES } from "../lib/fiscal-templates";
+import { PERFIS_MEI, PERFIS_NORMAL, PERFIS_SIMPLES } from "../lib/fiscal-templates";
 import { requireAuth, SESSION_COOKIE } from "../middleware/auth";
 import type { AppEnv } from "../types";
 
@@ -14,7 +14,7 @@ const signupSchema = z.object({
 	razaoSocial: z.string().min(2),
 	nomeFantasia: z.string().optional(),
 	uf: z.string().length(2).toUpperCase(),
-	regime: z.enum(["SIMPLES", "NORMAL"]).default("SIMPLES"),
+	regime: z.enum(["MEI", "SIMPLES", "NORMAL"]).default("SIMPLES"),
 	nome: z.string().min(2),
 	email: z.email().toLowerCase(),
 	senha: z.string().min(8, "Senha com no mínimo 8 caracteres"),
@@ -64,7 +64,7 @@ export const authRoutes = new Hono<AppEnv>()
 		const tenantId = uuid();
 		const userId = uuid();
 		const slug = `${slugify(d.nomeFantasia || d.razaoSocial)}-${d.cnpj.slice(8, 12)}`;
-		const perfis = d.regime === "SIMPLES" ? PERFIS_SIMPLES : PERFIS_NORMAL;
+		const perfis = { MEI: PERFIS_MEI, SIMPLES: PERFIS_SIMPLES, NORMAL: PERFIS_NORMAL }[d.regime];
 
 		await db.batch([
 			db

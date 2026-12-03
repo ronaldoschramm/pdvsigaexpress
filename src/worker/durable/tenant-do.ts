@@ -3,6 +3,7 @@ import { decryptSecret, uuid } from "../lib/crypto";
 import { TenantDb } from "../lib/tenant-db";
 import { DevNotaProvider, MockProvider, type FiscalProvider, type NfcePayload } from "../fiscal/provider";
 import { traduzirRejeicao } from "../fiscal/mensagens";
+import { CRT, type Regime } from "../lib/fiscal-templates";
 
 /**
  * Um Durable Object por loja (env.TENANT.idFromName(tenantId)).
@@ -71,7 +72,7 @@ export class TenantDO extends DurableObject<Env> {
 			serie: tenant.serie_nfce,
 			numero,
 			referencia: saleId,
-			emitente: { cnpj: tenant.cnpj, ie: tenant.ie, razaoSocial: tenant.razao_social, uf: tenant.uf, regime: tenant.regime, endereco: tenant.endereco_json ? JSON.parse(tenant.endereco_json) : null },
+			emitente: { cnpj: tenant.cnpj, ie: tenant.ie, razaoSocial: tenant.razao_social, uf: tenant.uf, regime: tenant.regime, crt: CRT[tenant.regime as Regime] ?? 1, endereco: tenant.endereco_json ? JSON.parse(tenant.endereco_json) : null },
 			destinatario: sale.customer_doc ? { documento: sale.customer_doc } : null,
 			itens: itens.map((i) => ({
 				seq: i.seq, codigo: i.product_id ?? String(i.seq), descricao: i.descricao, ncm: i.ncm, cfop: i.cfop, csosnCst: i.csosn_cst,

@@ -7,6 +7,7 @@ export default function Login({ onEntrou }: { onEntrou: () => void }) {
 	const [modo, setModo] = useState<"login" | "criar">("login");
 	const [erro, setErro] = useState("");
 	const [enviando, setEnviando] = useState(false);
+	const [regime, setRegime] = useState("SIMPLES");
 
 	async function submit(e: FormEvent<HTMLFormElement>) {
 		e.preventDefault();
@@ -43,11 +44,23 @@ export default function Login({ onEntrou }: { onEntrou: () => void }) {
 						<input name="nomeFantasia" placeholder="Nome fantasia" className={input} />
 						<div className="flex gap-2">
 							<input name="uf" placeholder="UF" maxLength={2} required className={`${input} w-20 uppercase`} />
-							<select name="regime" className={input} defaultValue="SIMPLES">
-								<option value="SIMPLES">Simples Nacional</option>
-								<option value="NORMAL">Regime Normal</option>
+							<select name="regime" className={input} value={regime} onChange={(e) => setRegime(e.target.value)}>
+								<option value="MEI">MEI (Microempreendedor Individual)</option>
+								<option value="SIMPLES">Simples Nacional (ME/EPP)</option>
+								<option value="NORMAL">Regime Normal (Lucro Presumido/Real)</option>
 							</select>
 						</div>
+						{regime === "MEI" && (
+							<div className="space-y-1 rounded bg-amber-50 p-3 text-xs text-amber-900">
+								<p>
+									<strong>MEI:</strong> as notas saem com o regime específico de MEI (CRT 4).
+								</p>
+								<p>Para emitir NFC-e você precisa de Inscrição Estadual ativa no seu estado.</p>
+								<p>
+									Em geral o MEI não é obrigado a emitir nota para consumidor pessoa física: nesses casos use a <strong>venda gerencial (F8)</strong> e emita NFC-e quando o cliente pedir. Confirme as regras do seu estado com o contador.
+								</p>
+							</div>
+						)}
 						<hr />
 						<input name="nome" placeholder="Seu nome" required className={input} />
 					</>

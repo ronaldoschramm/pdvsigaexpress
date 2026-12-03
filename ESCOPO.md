@@ -66,7 +66,7 @@ O MVP mantém os cinco blocos da ideia original (caixa, NFC-e, gerencial, cadast
 
 ### D. Cadastros mínimos
 
-- **Empresa/emitente:** CNPJ (**[novo]** com busca automática de razão social e endereço por API pública), IE, regime, ambiente, token DevNota, série e numeração, chave Pix, logo do cupom.
+- **Empresa/emitente:** CNPJ (**[novo]** com busca automática de razão social e endereço por API pública), IE, regime (**[novo]** MEI, Simples Nacional ou Normal; MEI sai com CRT 4 e recebe orientação sobre dispensa de nota para pessoa física), ambiente, token DevNota, série e numeração, chave Pix, logo do cupom.
 - **Produtos:** código/EAN, descrição, preço, unidade e perfil fiscal. **[novo]** Importação por planilha CSV/Excel e autocompletar de NCM pela descrição (tabela NCM local).
 - **[novo] Perfis fiscais prontos:** "Revenda Simples Nacional", "Revenda com ST", "Produção própria", "Bebida com ST" etc. O lojista escolhe um; o contador ajusta se precisar.
 - **Clientes (opcional):** nome, CPF/CNPJ e WhatsApp, criados direto pelo F3.
@@ -180,7 +180,7 @@ Um único banco D1 multi-tenant, com `tenant_id` em todas as tabelas e filtro ob
 
 | Tabela | Campos principais | Observação |
 | --- | --- | --- |
-| `tenants` | id, cnpj, razao_social, ie, regime, uf, ambiente, serie_nfce, chave_pix, plano | Uma loja = um tenant |
+| `tenants` | id, cnpj, razao_social, ie, regime (MEI / SIMPLES / NORMAL → CRT 4 / 1 / 3), uf, ambiente, serie_nfce, chave_pix, plano | Uma loja = um tenant |
 | `users` | id, tenant_id, nome, email, papel, pin_hash | Gerente entra por e-mail; operador por PIN |
 | `fiscal_profiles` | id, tenant_id, nome, cfop, csosn_cst, origem, pis_cofins, cest_padrao | Templates prontos copiados no cadastro da loja |
 | `products` | id, tenant_id, codigo, ean, descricao, preco_cent, unidade, ncm, cest, fiscal_profile_id, favorito, ativo, updated_at | `updated_at` serve ao sync incremental do catálogo |

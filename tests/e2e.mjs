@@ -94,3 +94,18 @@ ok(r.status === 401, "loja B NÃO assume operador da loja A");
 r = await A("/auth/pin", { body: { userId: op, pin: "5555" } });
 ok(r.status === 200 && (await A("/auth/me")).json.user.nome === "Caio", "troca para operador por PIN");
 ok((await A("/products", { body: { descricao: "y", precoCent: 1, ncm: "22021000" } })).status === 403, "operador não cadastra produto");
+
+// MEI: regime próprio, perfis MEI e emissão
+const M = client();
+r = await M("/auth/signup", { body: { cnpj: `55666777${sfx}`, razaoSocial: "Joao da Silva 12345678900", nomeFantasia: "Açaí do João", uf: "SC", regime: "MEI", nome: "João", email: `joao${sfx}@m.test`, senha: "senha1234", pin: "2222" } });
+ok(r.status === 201, "signup loja MEI");
+ok((await M("/auth/me")).json.tenant.regime === "MEI", "loja gravada com regime MEI");
+const perfisMei = (await M("/fiscal-profiles")).json.profiles;
+ok(perfisMei.length === 3 && perfisMei.every((p) => p.nome.includes("MEI")), `loja MEI tem 3 perfis MEI (${perfisMei.length})`);
+const pM = (await M("/products", { body: { descricao: "Açaí 500ml", codigo: "1", precoCent: 1800, ncm: "21069090" } })).json.id;
+const sm = crypto.randomUUID();
+await M("/sales/sync", { body: { sales: [{ id: sm, tipo: "FISCAL", criadoEm: new Date().toISOString(), itens: [{ productId: pM, qtdMilesimos: 1000, precoCent: 1800 }], pagamentos: [{ forma: "PIX", valorCent: 1800 }] }] } });
+r = await M(`/sales/${sm}/nfce`, { method: "POST" });
+ok(r.json.status === "AUTORIZADA", "MEI emite NFC-e");
+r = await M("/auth/signup", { body: { cnpj: `55666777${sfx}`.replace(/.$/, "9"), razaoSocial: "Teste Regime", uf: "SC", regime: "LUCRO", nome: "Teste", email: `t${sfx}@m.test`, senha: "senha1234", pin: "2222" } });
+ok(r.status === 400, "regime inválido recusado");
