@@ -238,27 +238,44 @@ export default function Pdv({ me }: { me: Me }) {
 		}
 	}, [carrinho, descontoCent]);
 
+	const ultimo = carrinho.length ? carrinho[sel >= 0 ? sel : carrinho.length - 1] : null;
+	const brutoVenda = carrinho.reduce((a, i) => a + brutoItem(i), 0);
+	const descontoItens = carrinho.reduce((a, i) => a + i.descontoCent, 0);
+	const qtdVolumes = carrinho.reduce((a, i) => a + (["UN", "CX", "PC"].includes(i.product.unidade) ? i.qtdMilesimos / 1000 : 1), 0);
+	const vazio = carrinho.length === 0;
+
 	return (
-		<div className="grid h-full grid-cols-[1fr_380px] gap-3 p-3">
-			{/* Esquerda: busca + itens */}
-			<section className="flex min-h-0 flex-col rounded-xl bg-white shadow">
-				<div className="relative border-b p-3">
-					<input
-						ref={buscaRef}
-						autoFocus
-						value={busca}
-						onChange={(e) => setBusca(e.target.value)}
-						onKeyDown={(e) => e.key === "Enter" && lancar()}
-						placeholder="Bipe o código, digite o nome ou 3*código  (F2)"
-						className="w-full rounded-lg border-2 border-slate-300 px-4 py-3 text-xl focus:border-slate-900 focus:outline-none"
-					/>
+		<div className="grid h-full grid-cols-[minmax(0,1fr)_400px] gap-4 bg-slate-100 p-4">
+			{/* ===== Esquerda: busca, item em destaque, lista ===== */}
+			<section className="flex min-h-0 flex-col gap-4">
+				<div className="relative">
+					<div className="flex items-center gap-3 rounded-2xl bg-white px-5 shadow-sm ring-1 ring-slate-200 focus-within:ring-2 focus-within:ring-emerald-500">
+						<IconeScanner />
+						<input
+							ref={buscaRef}
+							autoFocus
+							value={busca}
+							onChange={(e) => setBusca(e.target.value)}
+							onKeyDown={(e) => e.key === "Enter" && lancar()}
+							placeholder="Bipe o código de barras ou digite o nome do produto"
+							className="h-16 min-w-0 flex-1 bg-transparent text-xl placeholder:text-slate-400 focus:outline-none"
+						/>
+						<span className="hidden shrink-0 text-xs text-slate-400 xl:block">
+							<Tecla>3</Tecla>
+							<span className="mx-1">*</span>
+							<span>código = quantidade</span>
+						</span>
+					</div>
 					{sugestoes.length > 0 && (
-						<ul className="absolute inset-x-3 top-full z-10 mt-1 rounded-lg border bg-white shadow-lg">
+						<ul className="absolute inset-x-0 top-full z-10 mt-2 overflow-hidden rounded-2xl bg-white shadow-xl ring-1 ring-slate-200">
 							{sugestoes.map((p) => (
 								<li key={p.id}>
-									<button className="flex w-full justify-between px-4 py-2 text-left hover:bg-slate-100" onClick={() => { adicionar(p); focar(); }}>
-										<span>{p.descricao}</span>
-										<span className="font-mono">{brl(p.preco_cent)}</span>
+									<button className="flex w-full items-center justify-between px-5 py-3 text-left hover:bg-emerald-50" onClick={() => { adicionar(p); focar(); }}>
+										<span>
+											<span className="font-medium">{p.descricao}</span>
+											<span className="ml-2 text-xs text-slate-400">{p.codigo ?? p.ean}</span>
+										</span>
+										<span className="font-semibold tabular-nums">{brl(p.preco_cent)}</span>
 									</button>
 								</li>
 							))}
@@ -266,100 +283,182 @@ export default function Pdv({ me }: { me: Me }) {
 					)}
 				</div>
 
-				<div className="min-h-0 flex-1 overflow-auto">
-					<table className="w-full text-sm">
-						<thead className="sticky top-0 bg-slate-50 text-left text-slate-500">
-							<tr>
-								<th className="px-3 py-2">#</th>
-								<th>Produto</th>
-								<th className="text-right">Qtd</th>
-								<th className="text-right">Unit.</th>
-								<th className="px-3 text-right">Total</th>
-							</tr>
-						</thead>
-						<tbody>
-							{carrinho.map((i, n) => (
-								<tr key={n} onClick={() => setSel(n)} className={`border-t ${n === sel ? "bg-amber-100" : ""}`}>
-									<td className="px-3 py-2 text-slate-400">{n + 1}</td>
-									<td>
-										{i.product.descricao}
-										{i.descontoCent > 0 && <span className="ml-2 rounded bg-emerald-100 px-1.5 text-xs text-emerald-800">−{brl(i.descontoCent)}</span>}
-									</td>
-									<td className="text-right font-mono">{fmtQtd(i.qtdMilesimos, i.product.unidade)} {i.product.unidade}</td>
-									<td className="text-right font-mono">{brl(i.precoCent)}</td>
-									<td className="px-3 text-right font-mono font-semibold">{brl(subtotalItem(i))}</td>
-								</tr>
-							))}
-						</tbody>
-					</table>
-					{carrinho.length === 0 && <p className="p-10 text-center text-slate-400">Caixa livre</p>}
+				{/* Item em destaque (último lançado ou selecionado) */}
+				<div className="flex items-center gap-5 rounded-2xl bg-white px-6 py-5 shadow-sm ring-1 ring-slate-200">
+					{ultimo ? (
+						<>
+							<div className="grid size-14 shrink-0 place-items-center rounded-xl bg-emerald-50 text-xl font-bold text-emerald-700">
+								{(sel >= 0 ? sel : carrinho.length - 1) + 1}
+							</div>
+							<div className="min-w-0 flex-1">
+								<div className="truncate text-2xl font-semibold">{ultimo.product.descricao}</div>
+								<div className="mt-1 text-slate-500 tabular-nums">
+									{fmtQtd(ultimo.qtdMilesimos, ultimo.product.unidade)} {ultimo.product.unidade} × {brl(ultimo.precoCent)}
+									{ultimo.descontoCent > 0 && <span className="ml-2 text-emerald-600">− {brl(ultimo.descontoCent)}</span>}
+								</div>
+							</div>
+							<div className="text-right">
+								<div className="text-xs font-medium uppercase tracking-wider text-slate-400">Subtotal do item</div>
+								<div className="text-3xl font-bold tabular-nums">{brl(subtotalItem(ultimo))}</div>
+							</div>
+						</>
+					) : (
+						<div className="flex w-full items-center gap-4 py-1">
+							<span className="relative flex size-3">
+								<span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-400 opacity-60" />
+								<span className="relative inline-flex size-3 rounded-full bg-emerald-500" />
+							</span>
+							<div>
+								<div className="text-2xl font-semibold">Caixa livre</div>
+								<div className="text-slate-500">Bipe um produto para começar a venda</div>
+							</div>
+						</div>
+					)}
+				</div>
+
+				{/* Lista de itens */}
+				<div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-slate-200">
+					<div className="grid grid-cols-[3rem_minmax(0,1fr)_7rem_7rem_8rem] gap-2 border-b border-slate-100 px-5 py-3 text-xs font-medium uppercase tracking-wider text-slate-400">
+						<span>#</span>
+						<span>Produto</span>
+						<span className="text-right">Qtd</span>
+						<span className="text-right">Unitário</span>
+						<span className="text-right">Total</span>
+					</div>
+					<div className="min-h-0 flex-1 overflow-auto">
+						{carrinho.map((i, n) => (
+							<button
+								key={n}
+								onClick={() => setSel(n === sel ? -1 : n)}
+								className={`grid w-full grid-cols-[3rem_minmax(0,1fr)_7rem_7rem_8rem] items-center gap-2 border-l-4 px-5 py-3 text-left transition-colors ${
+									n === sel ? "border-emerald-500 bg-emerald-50" : "border-transparent hover:bg-slate-50"
+								}`}
+							>
+								<span className="text-sm text-slate-400 tabular-nums">{String(n + 1).padStart(3, "0")}</span>
+								<span className="min-w-0">
+									<span className="block truncate font-medium">{i.product.descricao}</span>
+									<span className="text-xs text-slate-400">
+										{i.product.codigo ?? i.product.ean ?? ""}
+										{i.descontoCent > 0 && <span className="ml-2 rounded-full bg-emerald-100 px-2 py-0.5 font-medium text-emerald-700">desconto {brl(i.descontoCent)}</span>}
+									</span>
+								</span>
+								<span className="text-right tabular-nums">{fmtQtd(i.qtdMilesimos, i.product.unidade)} <span className="text-xs text-slate-400">{i.product.unidade}</span></span>
+								<span className="text-right text-slate-500 tabular-nums">{brl(i.precoCent)}</span>
+								<span className="text-right font-semibold tabular-nums">{brl(subtotalItem(i))}</span>
+							</button>
+						))}
+						{vazio && (
+							<div className="grid h-full place-items-center p-10 text-center text-slate-400">
+								<div>
+									<IconeCesta />
+									<p className="mt-3">Nenhum item na venda</p>
+								</div>
+							</div>
+						)}
+					</div>
 				</div>
 
 				{favoritos.length > 0 && (
-					<div className="grid grid-cols-6 gap-2 border-t p-3">
+					<div className="grid grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] gap-2">
 						{favoritos.map((p) => (
-							<button key={p.id} onClick={() => { adicionar(p); focar(); }} className="rounded-lg bg-slate-100 px-2 py-3 text-sm hover:bg-slate-200">
-								{p.descricao}
+							<button
+								key={p.id}
+								onClick={() => { adicionar(p); focar(); }}
+								className="rounded-xl bg-white px-3 py-2.5 text-left shadow-sm ring-1 ring-slate-200 transition hover:-translate-y-0.5 hover:ring-emerald-400"
+							>
+								<span className="block truncate text-sm font-medium">{p.descricao}</span>
+								<span className="text-xs text-emerald-700 tabular-nums">{brl(p.preco_cent)}</span>
 							</button>
 						))}
 					</div>
 				)}
 			</section>
 
-			{/* Direita: total + atalhos */}
-			<aside className="flex flex-col gap-3">
-				<div className="rounded-xl bg-slate-900 p-5 text-white shadow">
-					<div className="text-sm text-slate-400">TOTAL</div>
-					<div className="font-mono text-5xl font-bold">{brl(Math.max(total, 0))}</div>
-					<div className="mt-2 space-y-0.5 text-sm text-slate-300">
-						<div>{carrinho.length} itens</div>
-						{descontoCent > 0 && <div>Desconto: −{brl(descontoCent)}</div>}
-						{cpf && <div>CPF/CNPJ na nota: {cpf}</div>}
+			{/* ===== Direita: total, atalhos e finalização ===== */}
+			<aside className="flex min-h-0 flex-col gap-3">
+				<div className="rounded-2xl bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950 p-6 text-white shadow-lg">
+					<div className="space-y-1.5 text-sm">
+						<Linha rotulo="Itens" valor={`${carrinho.length} ${carrinho.length === 1 ? "item" : "itens"} · ${Number(qtdVolumes.toFixed(3)).toLocaleString("pt-BR")} vol.`} />
+						<Linha rotulo="Subtotal" valor={brl(brutoVenda)} />
+						{descontoItens + descontoCent > 0 && <Linha rotulo="Descontos" valor={`− ${brl(descontoItens + descontoCent)}`} destaque />}
 					</div>
+					<div className="mt-4 border-t border-white/10 pt-4">
+						<div className="text-xs font-medium uppercase tracking-[0.2em] text-emerald-300/80">Total a pagar</div>
+						<div className="mt-1 text-5xl font-bold tracking-tight tabular-nums">{brl(Math.max(total, 0))}</div>
+					</div>
+					<button
+						onClick={() => executar("F3")}
+						className="mt-4 flex w-full items-center justify-between rounded-xl bg-white/5 px-3 py-2 text-left text-sm ring-1 ring-white/10 hover:bg-white/10"
+					>
+						<span className="text-slate-300">CPF/CNPJ na nota</span>
+						<span className="font-medium tabular-nums">{cpf ? formatarDoc(cpf) : <span className="text-slate-500">não informado · F3</span>}</span>
+					</button>
 				</div>
 
 				{aviso && (
-					<div className={`whitespace-pre-line rounded-xl p-3 text-sm ${aviso.tipo === "ok" ? "bg-emerald-100 text-emerald-900" : aviso.tipo === "erro" ? "bg-red-100 text-red-900" : "bg-sky-100 text-sky-900"}`}>
+					<div
+						className={`whitespace-pre-line rounded-2xl px-4 py-3 text-sm ring-1 ${
+							aviso.tipo === "ok" ? "bg-emerald-50 text-emerald-900 ring-emerald-200" : aviso.tipo === "erro" ? "bg-red-50 text-red-900 ring-red-200" : "bg-sky-50 text-sky-900 ring-sky-200"
+						}`}
+					>
 						{aviso.texto}
 					</div>
 				)}
 
 				{danfe && (
-					<a href={danfe} target="_blank" rel="noopener" className="rounded-xl bg-emerald-100 py-3 text-center font-semibold text-emerald-900 hover:bg-emerald-200">
-						🖨 Imprimir DANFCE (NFC-e)
+					<a href={danfe} target="_blank" rel="noopener" className="flex items-center justify-center gap-2 rounded-2xl bg-white py-3 font-semibold text-emerald-700 shadow-sm ring-1 ring-emerald-300 hover:bg-emerald-50">
+						<IconeImpressora /> Imprimir DANFCE (NFC-e)
 					</a>
 				)}
-				<div className="grid grid-cols-2 gap-2 text-sm">
+
+				<div className="grid grid-cols-2 gap-2">
 					{(
 						[
-							["F2", "Buscar", "F2"], ["F3", "CPF/CNPJ", "F3"], ["F4", "Desconto", "F4"], ["F6", "Quantidade", "F6"],
+							["F2", "Buscar produto", "F2"], ["F3", "CPF/CNPJ", "F3"], ["F4", "Desconto", "F4"], ["F6", "Quantidade", "F6"],
 							["Del", "Remover item", "Delete"], ["Esc", "Cancelar venda", "Escape"],
 						] as const
 					).map(([k, t, tecla]) => (
 						<button
 							key={k}
 							onClick={() => executar(tecla)}
-							disabled={tecla !== "F2" && tecla !== "F3" && carrinho.length === 0}
-							className="rounded-lg bg-white px-3 py-2 text-left shadow-sm hover:bg-slate-50 disabled:opacity-40"
+							disabled={tecla !== "F2" && tecla !== "F3" && vazio}
+							className="flex items-center gap-2.5 rounded-xl bg-white px-3 py-2.5 text-left text-sm font-medium shadow-sm ring-1 ring-slate-200 transition hover:ring-slate-300 disabled:opacity-40"
 						>
-							<kbd className="mr-2 rounded bg-slate-200 px-1.5 font-mono text-xs">{k}</kbd>
+							<Tecla>{k}</Tecla>
 							{t}
 						</button>
 					))}
 				</div>
-				<button disabled={!carrinho.length} onClick={() => setModal({ pagar: "GERENCIAL" })} className="rounded-xl bg-slate-200 py-4 text-lg font-semibold hover:bg-slate-300 disabled:opacity-40">
-					<kbd className="mr-2 font-mono">F8</kbd> Venda gerencial
-				</button>
-				<button disabled={!carrinho.length} onClick={() => setModal({ pagar: "FISCAL" })} className="rounded-xl bg-emerald-600 py-4 text-lg font-semibold text-white hover:bg-emerald-700 disabled:opacity-40">
-					<kbd className="mr-2 font-mono">F9</kbd> Emitir NFC-e
-				</button>
-				<div className="mt-auto text-xs text-slate-500">
-					{pendentes > 0 ? `⚠ ${pendentes} venda(s) aguardando envio` : "Tudo sincronizado"} · {navigator.onLine ? "online" : "offline"}
+
+				<div className="mt-auto space-y-2">
+					<button
+						disabled={vazio}
+						onClick={() => setModal({ pagar: "GERENCIAL" })}
+						className="flex w-full items-center justify-between rounded-2xl bg-white px-5 py-4 font-semibold shadow-sm ring-1 ring-slate-200 hover:ring-slate-300 disabled:opacity-40"
+					>
+						<span>Venda gerencial</span>
+						<Tecla>F8</Tecla>
+					</button>
+					<button
+						disabled={vazio}
+						onClick={() => setModal({ pagar: "FISCAL" })}
+						className="flex w-full items-center justify-between rounded-2xl bg-emerald-600 px-5 py-5 text-lg font-bold text-white shadow-lg shadow-emerald-600/25 transition hover:bg-emerald-500 disabled:opacity-40 disabled:shadow-none"
+					>
+						<span>Finalizar com NFC-e</span>
+						<kbd className="rounded-md bg-white/20 px-2 py-0.5 font-mono text-sm">F9</kbd>
+					</button>
+					<div className="flex items-center justify-between px-1 pt-1 text-xs text-slate-500">
+						<span className="flex items-center gap-1.5">
+							<span className={`size-2 rounded-full ${navigator.onLine ? "bg-emerald-500" : "bg-red-500"}`} />
+							{navigator.onLine ? "Online" : "Offline"}
+						</span>
+						<span>{pendentes > 0 ? `${pendentes} venda(s) aguardando envio` : "Tudo sincronizado"}</span>
+					</div>
 				</div>
 			</aside>
 
 			{modal === "cpf" && (
-				<Prompt titulo="CPF/CNPJ do consumidor (F3)" inicial={cpf} onOk={(v) => { setCpf(v.replace(/\D/g, "")); setModal(null); focar(); }} />
+				<Prompt titulo="CPF/CNPJ do consumidor" atalho="F3" inicial={cpf} onOk={(v) => { setCpf(v.replace(/\D/g, "")); setModal(null); focar(); }} />
 			)}
 			{modal === "desconto" && (
 				<Desconto
@@ -379,6 +478,7 @@ export default function Pdv({ me }: { me: Me }) {
 			{modal === "qtd" && (
 				<Prompt
 					titulo="Nova quantidade do item"
+					atalho="F6"
 					inicial=""
 					onOk={(v) => {
 						const q = Math.round(Number(v.replace(",", ".")) * 1000);
@@ -394,6 +494,22 @@ export default function Pdv({ me }: { me: Me }) {
 			{cupom && <Cupom dados={cupom} />}
 		</div>
 	);
+}
+
+const formatarDoc = (d: string) =>
+	d.length === 11 ? d.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.$2.$3-$4") : d.length === 14 ? d.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/, "$1.$2.$3/$4-$5") : d;
+
+function Linha({ rotulo, valor, destaque }: { rotulo: string; valor: string; destaque?: boolean }) {
+	return (
+		<div className="flex justify-between">
+			<span className="text-slate-400">{rotulo}</span>
+			<span className={`tabular-nums ${destaque ? "text-emerald-300" : "text-slate-200"}`}>{valor}</span>
+		</div>
+	);
+}
+
+function Tecla({ children }: { children: React.ReactNode }) {
+	return <kbd className="inline-grid min-w-8 place-items-center rounded-md border border-slate-200 border-b-2 bg-slate-50 px-1.5 py-0.5 font-mono text-xs font-semibold text-slate-600">{children}</kbd>;
 }
 
 /**
@@ -426,13 +542,12 @@ function Desconto({
 
 	const ok = texto !== "" && !erro;
 	return (
-		<Modal>
-			<h2 className="mb-3 text-lg font-semibold">Desconto (F4)</h2>
-			<label className="mb-1 block text-sm text-slate-600">Aplicar em</label>
+		<Modal titulo="Desconto" atalho="F4">
+			<label className="mb-1 block text-sm font-medium text-slate-600">Aplicar em</label>
 			<select
 				value={String(alvo)}
 				onChange={(e) => setAlvo(e.target.value === "total" ? "total" : Number(e.target.value))}
-				className="mb-3 w-full rounded border-2 px-3 py-2"
+				className={campo}
 			>
 				<option value="total">Total da venda ({brl(carrinho.reduce((a, i) => a + subtotalItem(i), 0))})</option>
 				{carrinho.map((i, n) => (
@@ -447,7 +562,7 @@ function Desconto({
 				onChange={(e) => setV(e.target.value)}
 				onKeyDown={(e) => e.key === "Enter" && ok && onAplicar(alvo, d)}
 				placeholder="R$ ou %  (ex.: 5,00 ou 10%)"
-				className="w-full rounded border-2 px-3 py-2 text-xl"
+				className={`${campo} mt-3 text-2xl`}
 			/>
 			{erro ? (
 				<p className="mt-2 text-sm text-red-700">{erro}</p>
@@ -458,9 +573,9 @@ function Desconto({
 			) : (
 				atual > 0 && <p className="mt-2 text-sm text-slate-600">Desconto atual: {brl(atual)}. Digite 0 para remover.</p>
 			)}
-			<div className="mt-3 flex items-center justify-between">
+			<div className="mt-5 flex items-center justify-between">
 				<p className="text-xs text-slate-500">Enter aplica · Esc cancela · seu limite: {limitePct}%</p>
-				<button disabled={!ok} onClick={() => onAplicar(alvo, d)} className="rounded bg-slate-900 px-4 py-2 font-semibold text-white disabled:opacity-40">
+				<button disabled={!ok} onClick={() => onAplicar(alvo, d)} className="rounded-xl bg-emerald-600 px-5 py-2.5 font-semibold text-white hover:bg-emerald-500 disabled:opacity-40">
 					Aplicar
 				</button>
 			</div>
@@ -468,13 +583,14 @@ function Desconto({
 	);
 }
 
-function Prompt({ titulo, inicial, onOk }: { titulo: string; inicial: string; onOk: (v: string) => void }) {
+const campo = "w-full rounded-xl border-0 bg-slate-50 px-4 py-3 ring-1 ring-slate-200 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500";
+
+function Prompt({ titulo, atalho, inicial, onOk }: { titulo: string; atalho: string; inicial: string; onOk: (v: string) => void }) {
 	const [v, setV] = useState(inicial);
 	return (
-		<Modal>
-			<h2 className="mb-3 text-lg font-semibold">{titulo}</h2>
-			<input autoFocus value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === "Enter" && onOk(v)} className="w-full rounded border-2 px-3 py-2 text-xl" />
-			<p className="mt-2 text-xs text-slate-500">Enter confirma · Esc cancela</p>
+		<Modal titulo={titulo} atalho={atalho}>
+			<input autoFocus value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === "Enter" && onOk(v)} className={`${campo} text-2xl`} />
+			<p className="mt-3 text-xs text-slate-500">Enter confirma · Esc cancela</p>
 		</Modal>
 	);
 }
@@ -512,22 +628,33 @@ function Pagamento({ tipo, total, onConfirmar }: { tipo: "GERENCIAL" | "FISCAL";
 	}
 
 	const trocoPrevisto = forma === "DINHEIRO" ? Math.max(parseCent(valor) - falta, 0) : 0;
+	const rotulo = (f: Forma) => FORMAS.find((x) => x.forma === f)?.rotulo ?? f;
 
 	return (
-		<Modal>
-			<h2 className="text-lg font-semibold">{tipo === "FISCAL" ? "Pagamento · NFC-e (F9)" : "Pagamento · Venda gerencial (F8)"}</h2>
-			<div className="my-3 flex justify-between font-mono text-2xl">
-				<span>Falta</span>
-				<span className="font-bold">{brl(falta)}</span>
+		<Modal titulo={tipo === "FISCAL" ? "Pagamento · NFC-e" : "Pagamento · Venda gerencial"} atalho={tipo === "FISCAL" ? "F9" : "F8"} largo>
+			<div className="flex items-end justify-between rounded-2xl bg-slate-900 px-5 py-4 text-white">
+				<div>
+					<div className="text-xs font-medium uppercase tracking-[0.2em] text-emerald-300/80">{pags.length ? "Falta pagar" : "Total"}</div>
+					<div className="text-4xl font-bold tabular-nums">{brl(falta)}</div>
+				</div>
+				{pags.length > 0 && <div className="text-right text-sm text-slate-400 tabular-nums">de {brl(total)}</div>}
 			</div>
-			<div className="grid grid-cols-4 gap-2">
+			<div className="mt-4 grid grid-cols-4 gap-2">
 				{FORMAS.map((f) => (
-					<button key={f.forma} onClick={() => { setForma(f.forma); ref.current?.focus(); }} className={`rounded-lg border-2 py-2 text-sm ${forma === f.forma ? "border-slate-900 bg-slate-900 text-white" : "border-slate-200"}`}>
-						<kbd className="mr-1 font-mono">{f.tecla}</kbd>
+					<button
+						key={f.forma}
+						onClick={() => { setForma(f.forma); ref.current?.focus(); }}
+						className={`flex flex-col items-center gap-1 rounded-xl py-3 text-sm font-medium ring-1 transition ${
+							forma === f.forma ? "bg-emerald-600 text-white ring-emerald-600" : "bg-white text-slate-700 ring-slate-200 hover:ring-slate-300"
+						}`}
+					>
+						<IconeForma forma={f.forma} />
 						{f.rotulo}
+						<span className={`font-mono text-[10px] ${forma === f.forma ? "text-emerald-100" : "text-slate-400"}`}>tecla {f.tecla}</span>
 					</button>
 				))}
 			</div>
+			<label className="mt-4 block text-sm font-medium text-slate-600">Valor recebido em {rotulo(forma)}</label>
 			<input
 				ref={ref}
 				autoFocus
@@ -542,27 +669,76 @@ function Pagamento({ tipo, total, onConfirmar }: { tipo: "GERENCIAL" | "FISCAL";
 					}
 					if (e.key === "Enter") adicionar();
 				}}
-				className="mt-3 w-full rounded border-2 px-3 py-2 text-right font-mono text-3xl"
+				className={`${campo} mt-1 text-right text-4xl font-semibold tabular-nums`}
 			/>
-			{trocoPrevisto > 0 && <p className="mt-2 text-right font-mono text-xl text-emerald-700">Troco: {brl(trocoPrevisto)}</p>}
+			{trocoPrevisto > 0 && (
+				<div className="mt-3 flex items-center justify-between rounded-xl bg-emerald-50 px-4 py-3 text-emerald-800">
+					<span className="font-medium">Troco</span>
+					<span className="text-2xl font-bold tabular-nums">{brl(trocoPrevisto)}</span>
+				</div>
+			)}
 			{pags.length > 0 && (
-				<ul className="mt-3 text-sm text-slate-600">
+				<ul className="mt-3 divide-y divide-slate-100 rounded-xl ring-1 ring-slate-200">
 					{pags.map((p, i) => (
-						<li key={i}>
-							{p.forma} · {brl(p.valorCent)}
+						<li key={i} className="flex justify-between px-4 py-2 text-sm">
+							<span>{rotulo(p.forma)}</span>
+							<span className="tabular-nums">{brl(p.valorCent)}</span>
 						</li>
 					))}
 				</ul>
 			)}
-			<p className="mt-3 text-xs text-slate-500">D Dinheiro · P Pix · B Débito · C Crédito · Enter confirma · Esc volta</p>
+			<p className="mt-4 text-xs text-slate-500">D Dinheiro · P Pix · B Débito · C Crédito · Enter confirma · Esc volta</p>
 		</Modal>
 	);
 }
 
-function Modal({ children }: { children: React.ReactNode }) {
+function Modal({ titulo, atalho, largo, children }: { titulo: string; atalho?: string; largo?: boolean; children: React.ReactNode }) {
 	return (
-		<div className="fixed inset-0 z-20 grid place-items-center bg-black/40 p-4">
-			<div className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl">{children}</div>
+		<div className="fixed inset-0 z-20 grid place-items-center bg-slate-900/50 p-4 backdrop-blur-sm">
+			<div className={`w-full ${largo ? "max-w-lg" : "max-w-md"} rounded-3xl bg-white p-6 shadow-2xl`}>
+				<div className="mb-4 flex items-center justify-between">
+					<h2 className="text-xl font-semibold">{titulo}</h2>
+					{atalho && <Tecla>{atalho}</Tecla>}
+				</div>
+				{children}
+			</div>
 		</div>
+	);
+}
+
+/* Ícones (traço simples, sem dependências) */
+const svg = { fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
+function IconeScanner() {
+	return (
+		<svg viewBox="0 0 24 24" className="size-7 shrink-0 text-emerald-600" {...svg}>
+			<path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 8v8M10.5 8v8M14 8v8M17 8v8" />
+		</svg>
+	);
+}
+function IconeCesta() {
+	return (
+		<svg viewBox="0 0 24 24" className="mx-auto size-12 text-slate-300" {...svg}>
+			<path d="M5 9h14l-1.5 9.5a2 2 0 0 1-2 1.5h-7a2 2 0 0 1-2-1.5L5 9ZM9 9l3-5 3 5M3 9h18" />
+		</svg>
+	);
+}
+function IconeImpressora() {
+	return (
+		<svg viewBox="0 0 24 24" className="size-5" {...svg}>
+			<path d="M7 9V3h10v6M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2M7 14h10v7H7z" />
+		</svg>
+	);
+}
+function IconeForma({ forma }: { forma: Forma }) {
+	const d: Record<string, string> = {
+		DINHEIRO: "M3 7h18v10H3zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM6 10v4M18 10v4",
+		PIX: "M12 3l9 9-9 9-9-9 9-9ZM8 12l4 4 4-4-4-4-4 4Z",
+		DEBITO: "M3 6h18v12H3zM3 10h18M7 15h4",
+		CREDITO: "M3 6h18v12H3zM3 10h18M7 15h2M12 15h2",
+	};
+	return (
+		<svg viewBox="0 0 24 24" className="size-6" {...svg}>
+			<path d={d[forma] ?? d.DEBITO} />
+		</svg>
 	);
 }

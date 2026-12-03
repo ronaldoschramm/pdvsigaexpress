@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 html, body, #root { height: 100%; }
-body { @apply bg-slate-100 text-slate-900 antialiased; }
+body { @apply bg-slate-100 text-slate-900 antialiased; font-family: "Inter", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; font-feature-settings: "cv11", "ss01"; }
 
 /* Cupom térmico: só o #cupom é impresso, na largura do papel */
 #cupom { display: none; }
