@@ -1,0 +1,47 @@
+{
+  "name": "pdvexpress",
+  "dependencies": {
+    "hono": "4.11.1",
+    "react": "19.2.1",
+    "react-dom": "19.2.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "1.52.1",
+    "@eslint/js": "9.39.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "24.10.1",
+    "@types/react": "19.2.7",
+    "@types/react-dom": "19.2.3",
+    "@vitejs/plugin-react": "5.1.1",
+    "eslint": "9.39.2",
+    "eslint-plugin-react-hooks": "7.0.1",
+    "eslint-plugin-react-refresh": "0.4.24",
+    "globals": "16.5.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.48.0",
+    "vite": "^7.0.0",
+    "wrangler": "4.136.1"
+  },
+  "private": true,
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "lint": "eslint .",
+    "preview": "npm run build && vite preview",
+    "deploy": "npm run build && wrangler deploy",
+    "cf-typegen": "wrangler types",
+    "db:migrate:local": "wrangler d1 migrations apply pdvsigaexpress-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply pdvsigaexpress-db --remote",
+    "check": "tsc -b && vite build && wrangler deploy --dry-run",
+    "test:e2e": "node tests/e2e.mjs"
+  },
+  "type": "module",
+  "allowScripts": {
+    "esbuild@0.28.1": true,
+    "esbuild@0.28.2": true,
+    "workerd@1.20260811.1": true,
+    "workerd@1.20260921.1": true
+  }
+}

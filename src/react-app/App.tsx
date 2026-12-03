@@ -1,0 +1,54 @@
+import { useCallback, useEffect, useState } from "react";
+import { api, type Me } from "./lib/api";
+import Login from "./pages/Login";
+import Pdv from "./pages/Pdv";
+import Produtos from "./pages/Produtos";
+
+type Tela = "pdv" | "produtos";
+
+export default function App() {
+	const [me, setMe] = useState<Me | null | undefined>(undefined);
+	const [tela, setTela] = useState<Tela>("pdv");
+
+	const carregar = useCallback(() => {
+		api<Me>("/auth/me").then(setMe).catch(() => setMe(null));
+	}, []);
+	useEffect(carregar, [carregar]);
+
+	if (me === undefined) return <div className="grid h-full place-items-center text-slate-500">Carregando…</div>;
+	if (me === null) return <Login onEntrou={carregar} />;
+
+	const sair = async () => {
+		await api("/auth/logout", { method: "POST" });
+		setMe(null);
+	};
+
+	return (
+		<div className="flex h-full flex-col">
+			<header className="flex items-center gap-4 bg-slate-900 px-4 py-2 text-sm text-slate-200">
+				<strong className="text-white">PDV Express</strong>
+				<span>{me.tenant.nome_fantasia || me.tenant.razao_social}</span>
+				{me.tenant.ambiente === "HOMOLOGACAO" && (
+					<span className="rounded bg-amber-400 px-2 py-0.5 text-xs font-semibold text-amber-950">MODO TREINO (homologação)</span>
+				)}
+				<nav className="ml-auto flex gap-1">
+					<button className={`rounded px-3 py-1 ${tela === "pdv" ? "bg-slate-700" : "hover:bg-slate-800"}`} onClick={() => setTela("pdv")}>
+						Caixa
+					</button>
+					{me.user.papel === "GERENTE" && (
+						<button className={`rounded px-3 py-1 ${tela === "produtos" ? "bg-slate-700" : "hover:bg-slate-800"}`} onClick={() => setTela("produtos")}>
+							Produtos
+						</button>
+					)}
+				</nav>
+				<span>
+					{me.user.nome} · {me.user.papel.toLowerCase()}
+				</span>
+				<button className="rounded px-2 py-1 hover:bg-slate-800" onClick={sair}>
+					Sair
+				</button>
+			</header>
+			<main className="min-h-0 flex-1">{tela === "pdv" ? <Pdv me={me} /> : <Produtos />}</main>
+		</div>
+	);
+}

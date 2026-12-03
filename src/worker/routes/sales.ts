@@ -1,0 +1,144 @@
+import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
+import { z } from "zod";
+import type { AppEnv } from "../types";
+
+const saleSchema = z.object({
+	id: z.string().uuid(), // gerado no aparelho
+	tipo: z.enum(["GERENCIAL", "FISCAL"]),
+	criadoEm: z.string().datetime(),
+	customerDoc: z
+		.string()
+		.transform((s) => s.replace(/\D/g, ""))
+		.pipe(z.string().regex(/^(\d{11}|\d{14})$/, "CPF/CNPJ inválido"))
+		.optional()
+		.nullable(),
+	descontoCent: z.number().int().nonnegative().default(0),
+	pediuNota: z.boolean().default(false),
+	itens: z
+		.array(
+			z.object({
+				productId: z.string().uuid(),
+				qtdMilesimos: z.number().int().positive(),
+				precoCent: z.number().int().nonnegative(),
+				descontoCent: z.number().int().nonnegative().default(0),
+			}),
+		)
+		.min(1),
+	pagamentos: z
+		.array(
+			z.object({
+				forma: z.enum(["DINHEIRO", "PIX", "CREDITO", "DEBITO"]),
+				valorCent: z.number().int().positive(),
+				trocoCent: z.number().int().nonnegative().default(0),
+			}),
+		)
+		.min(1),
+});
+type Sale = z.infer<typeof saleSchema>;
+
+const itemTotal = (i: Sale["itens"][number]) => Math.round((i.precoCent * i.qtdMilesimos) / 1000) - i.descontoCent;
+
+export const salesRoutes = new Hono<AppEnv>()
+	/**
+	 * Recebe vendas do aparelho (uma ou várias, fila offline). Idempotente pelo id da venda.
+	 * Os dados fiscais do item (NCM/CFOP/CSOSN) vêm do cadastro no servidor, nunca do navegador.
+	 */
+	.post("/sync", async (c) => {
+		const body = z.object({ sales: z.array(saleSchema).min(1).max(50) }).parse(await c.req.json());
+		const tdb = c.get("tdb");
+		const { userId } = c.get("auth");
+
+		const ids = [...new Set(body.sales.flatMap((s) => s.itens.map((i) => i.productId)))];
+		const prods = await tdb.all<{ id: string; descricao: string; unidade: string; ncm: string; cfop: string | null; csosn_cst: string | null }>(
+			`SELECT p.id, p.descricao, p.unidade, p.ncm, f.cfop, f.csosn_cst
+			   FROM products p
+			   LEFT JOIN fiscal_profiles f ON f.tenant_id = p.tenant_id AND f.id = COALESCE(
+			        p.fiscal_profile_id,
+			        (SELECT id FROM fiscal_profiles WHERE tenant_id = p.tenant_id AND padrao = 1 LIMIT 1))
+			  WHERE p.tenant_id = ?1 AND p.id IN (SELECT value FROM json_each(?2))`,
+			JSON.stringify(ids),
+		);
+		const byId = new Map(prods.map((p) => [p.id, p]));
+
+		const stmts: D1PreparedStatement[] = [];
+		const result: { id: string; ok: boolean; erro?: string }[] = [];
+
+		for (const s of body.sales) {
+			const faltando = s.itens.find((i) => !byId.has(i.productId));
+			if (faltando) {
+				result.push({ id: s.id, ok: false, erro: `Produto ${faltando.productId} não pertence a esta loja` });
+				continue;
+			}
+			const total = s.itens.reduce((acc, i) => acc + itemTotal(i), 0) - s.descontoCent;
+			const pago = s.pagamentos.reduce((acc, p) => acc + p.valorCent - p.trocoCent, 0);
+			if (pago !== total) {
+				result.push({ id: s.id, ok: false, erro: `Pagamentos (${pago}) diferem do total (${total})` });
+				continue;
+			}
+			const status = s.tipo === "GERENCIAL" ? "GERENCIAL_CONCLUIDA" : "FISCAL_PENDENTE";
+			stmts.push(
+				tdb.prepare(
+					`INSERT OR IGNORE INTO sales (tenant_id, id, user_id, tipo, status, total_cent, desconto_cent, customer_doc, pediu_nota, criado_em)
+					 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`,
+					s.id, userId, s.tipo, status, total, s.descontoCent, s.customerDoc ?? null, s.pediuNota ? 1 : 0, s.criadoEm,
+				),
+				...s.itens.map((i, n) => {
+					const p = byId.get(i.productId)!;
+					return tdb.prepare(
+						`INSERT OR IGNORE INTO sale_items (tenant_id, sale_id, seq, product_id, descricao, qtd_milesimos, preco_cent, desconto_cent, unidade, ncm, cfop, csosn_cst)
+						 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`,
+						s.id, n + 1, p.id, p.descricao, i.qtdMilesimos, i.precoCent, i.descontoCent, p.unidade, p.ncm, p.cfop ?? "5102", p.csosn_cst ?? "102",
+					);
+				}),
+				...s.pagamentos.map((p, n) =>
+					tdb.prepare(
+						"INSERT OR IGNORE INTO sale_payments (tenant_id, sale_id, seq, forma, valor_cent, troco_cent) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+						s.id, n + 1, p.forma, p.valorCent, p.trocoCent,
+					),
+				),
+			);
+			result.push({ id: s.id, ok: true });
+		}
+
+		if (stmts.length) await tdb.batch(stmts);
+		return c.json({ result });
+	})
+
+	/** Emite (ou reemite após correção) a NFC-e de uma venda. Também converte gerencial → NFC-e. */
+	.post("/:id/nfce", async (c) => {
+		const { tenantId } = c.get("auth");
+		const saleId = c.req.param("id");
+		const stub = c.env.TENANT.get(c.env.TENANT.idFromName(tenantId));
+		const r = await stub.emitir(tenantId, saleId);
+		return c.json(r, r.ok ? 200 : r.status === "REJEITADA" ? 422 : 202);
+	})
+
+	/** Últimas vendas do dia (tela F10). */
+	.get("/", async (c) => {
+		const desde = c.req.query("desde") ?? new Date(Date.now() - 864e5).toISOString();
+		const rows = await c.get("tdb").all(
+			`SELECT s.id, s.tipo, s.status, s.total_cent, s.customer_doc, s.criado_em, s.pediu_nota,
+			        f.numero, f.chave, f.motivo_rejeicao
+			   FROM sales s
+			   LEFT JOIN fiscal_docs f ON f.tenant_id = s.tenant_id AND f.sale_id = s.id
+			        AND f.criado_em = (SELECT MAX(criado_em) FROM fiscal_docs WHERE tenant_id = s.tenant_id AND sale_id = s.id)
+			  WHERE s.tenant_id = ?1 AND s.criado_em >= ?2
+			  ORDER BY s.criado_em DESC LIMIT 200`,
+			desde,
+		);
+		return c.json({ sales: rows });
+	})
+
+	.get("/:id", async (c) => {
+		const tdb = c.get("tdb");
+		const id = c.req.param("id");
+		const sale = await tdb.first("SELECT * FROM sales WHERE tenant_id = ?1 AND id = ?2", id);
+		if (!sale) throw new HTTPException(404, { message: "Venda não encontrada" });
+		const [itens, pagamentos, docs] = await Promise.all([
+			tdb.all("SELECT * FROM sale_items WHERE tenant_id = ?1 AND sale_id = ?2 ORDER BY seq", id),
+			tdb.all("SELECT * FROM sale_payments WHERE tenant_id = ?1 AND sale_id = ?2 ORDER BY seq", id),
+			tdb.all("SELECT numero, serie, chave, protocolo, status, motivo_rejeicao, qrcode_url, autorizado_em FROM fiscal_docs WHERE tenant_id = ?1 AND sale_id = ?2 ORDER BY criado_em", id),
+		]);
+		return c.json({ sale, itens, pagamentos, docs });
+	});

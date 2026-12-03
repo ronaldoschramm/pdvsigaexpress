@@ -1,0 +1,134 @@
+import { Hono, type Context } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { HTTPException } from "hono/http-exception";
+import { z } from "zod";
+import { hashSecret, randomToken, sha256, uuid, verifySecret } from "../lib/crypto";
+import { PERFIS_NORMAL, PERFIS_SIMPLES } from "../lib/fiscal-templates";
+import { requireAuth, SESSION_COOKIE } from "../middleware/auth";
+import type { AppEnv } from "../types";
+
+const SESSION_DAYS = 14;
+
+const signupSchema = z.object({
+	cnpj: z.string().transform((s) => s.replace(/\D/g, "")).pipe(z.string().length(14, "CNPJ deve ter 14 dígitos")),
+	razaoSocial: z.string().min(2),
+	nomeFantasia: z.string().optional(),
+	uf: z.string().length(2).toUpperCase(),
+	regime: z.enum(["SIMPLES", "NORMAL"]).default("SIMPLES"),
+	nome: z.string().min(2),
+	email: z.email().toLowerCase(),
+	senha: z.string().min(8, "Senha com no mínimo 8 caracteres"),
+	pin: z.string().regex(/^\d{4}$/, "PIN de 4 dígitos"),
+});
+
+const loginSchema = z.object({ email: z.email().toLowerCase(), senha: z.string().min(1) });
+const pinSchema = z.object({ userId: z.string().uuid(), pin: z.string().regex(/^\d{4}$/) });
+
+async function openSession(c: Context<AppEnv>, tenantId: string, userId: string) {
+	const token = randomToken();
+	const expira = new Date(Date.now() + SESSION_DAYS * 864e5).toISOString();
+	await c.env.DB.prepare("INSERT INTO sessions (id, tenant_id, user_id, expira_em) VALUES (?1, ?2, ?3, ?4)")
+		.bind(await sha256(token), tenantId, userId, expira)
+		.run();
+	setCookie(c, SESSION_COOKIE, token, {
+		httpOnly: true,
+		secure: new URL(c.req.url).protocol === "https:",
+		sameSite: "Lax",
+		path: "/",
+		maxAge: SESSION_DAYS * 86400,
+	});
+}
+
+const slugify = (s: string) =>
+	s
+		.normalize("NFD")
+		.replace(/[̀-ͯ]/g, "")
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, "-")
+		.replace(/^-|-$/g, "")
+		.slice(0, 40);
+
+export const authRoutes = new Hono<AppEnv>()
+	/** Cria uma loja (tenant) + o gerente + perfis fiscais padrão, numa transação. */
+	.post("/signup", async (c) => {
+		const d = signupSchema.parse(await c.req.json());
+		const db = c.env.DB;
+
+		const dup = await db
+			.prepare("SELECT (SELECT 1 FROM tenants WHERE cnpj = ?1) AS cnpj, (SELECT 1 FROM users WHERE email = ?2) AS email")
+			.bind(d.cnpj, d.email)
+			.first<{ cnpj: number | null; email: number | null }>();
+		if (dup?.cnpj) throw new HTTPException(409, { message: "CNPJ já cadastrado" });
+		if (dup?.email) throw new HTTPException(409, { message: "E-mail já cadastrado" });
+
+		const tenantId = uuid();
+		const userId = uuid();
+		const slug = `${slugify(d.nomeFantasia || d.razaoSocial)}-${d.cnpj.slice(8, 12)}`;
+		const perfis = d.regime === "SIMPLES" ? PERFIS_SIMPLES : PERFIS_NORMAL;
+
+		await db.batch([
+			db
+				.prepare("INSERT INTO tenants (id, slug, cnpj, razao_social, nome_fantasia, uf, regime) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")
+				.bind(tenantId, slug, d.cnpj, d.razaoSocial, d.nomeFantasia ?? null, d.uf, d.regime),
+			db
+				.prepare("INSERT INTO users (id, tenant_id, nome, email, senha_hash, pin_hash, papel, limite_desconto_pct) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'GERENTE', 100)")
+				.bind(userId, tenantId, d.nome, d.email, await hashSecret(d.senha), await hashSecret(d.pin)),
+			...perfis.map((p) =>
+				db
+					.prepare("INSERT INTO fiscal_profiles (id, tenant_id, nome, cfop, csosn_cst, pis_cofins_cst, padrao) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")
+					.bind(uuid(), tenantId, p.nome, p.cfop, p.csosn_cst, p.pis_cofins_cst, p.padrao),
+			),
+		]);
+
+		await openSession(c, tenantId, userId);
+		return c.json({ tenantId, slug }, 201);
+	})
+
+	.post("/login", async (c) => {
+		const d = loginSchema.parse(await c.req.json());
+		const u = await c.env.DB.prepare(
+			`SELECT u.id, u.tenant_id, u.senha_hash FROM users u JOIN tenants t ON t.id = u.tenant_id
+			  WHERE u.email = ?1 AND u.ativo = 1 AND t.ativo = 1`,
+		)
+			.bind(d.email)
+			.first<{ id: string; tenant_id: string; senha_hash: string }>();
+		if (!u || !(await verifySecret(d.senha, u.senha_hash))) {
+			throw new HTTPException(401, { message: "E-mail ou senha inválidos" });
+		}
+		await openSession(c, u.tenant_id, u.id);
+		return c.json({ ok: true });
+	})
+
+	.post("/logout", async (c) => {
+		const token = getCookie(c, SESSION_COOKIE);
+		if (token) await c.env.DB.prepare("DELETE FROM sessions WHERE id = ?1").bind(await sha256(token)).run();
+		deleteCookie(c, SESSION_COOKIE, { path: "/" });
+		return c.json({ ok: true });
+	})
+
+	.use("/me", requireAuth)
+	.get("/me", async (c) => {
+		const a = c.get("auth");
+		const tenant = await c
+			.get("tdb")
+			.tenant(
+				"id, slug, cnpj, razao_social, nome_fantasia, uf, regime, ambiente, serie_nfce, chave_pix, (devnota_token_enc IS NOT NULL) AS devnota_configurado",
+			);
+		return c.json({ user: { id: a.userId, nome: a.nome, papel: a.papel }, tenant });
+	})
+
+	/** Troca de operador no caixa: sessão continua na mesma loja, só muda o usuário. */
+	.use("/pin", requireAuth)
+	.post("/pin", async (c) => {
+		const { userId, pin } = pinSchema.parse(await c.req.json());
+		const tdb = c.get("tdb");
+		// Só usuários da MESMA loja da sessão atual podem assumir o caixa.
+		const u = await tdb.first<{ id: string; pin_hash: string }>(
+			"SELECT id, pin_hash FROM users WHERE tenant_id = ?1 AND id = ?2 AND ativo = 1",
+			userId,
+		);
+		if (!u || !(await verifySecret(pin, u.pin_hash))) throw new HTTPException(401, { message: "PIN inválido" });
+		await c.env.DB.prepare("DELETE FROM sessions WHERE id = ?1").bind(c.get("auth").sessionId).run();
+		await openSession(c, tdb.tenantId, u.id);
+		return c.json({ ok: true });
+	});

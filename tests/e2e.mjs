@@ -1,0 +1,96 @@
+// Teste ponta a ponta contra o dev server: duas lojas, isolamento multi-tenant e emissão (mock).
+const BASE = process.env.BASE ?? "http://localhost:5173/api";
+const ok = (c, m) => { if (!c) { console.error("FALHOU:", m); process.exitCode = 1; } else console.log("ok -", m); };
+
+function client() {
+	let cookie = "";
+	return async (path, { method, body } = {}) => {
+		const r = await fetch(BASE + path, {
+			method: method ?? (body ? "POST" : "GET"),
+			headers: { ...(body ? { "content-type": "application/json" } : {}), ...(cookie ? { cookie } : {}) },
+			body: body ? JSON.stringify(body) : undefined,
+		});
+		const sc = r.headers.get("set-cookie");
+		if (sc) cookie = sc.split(";")[0];
+		return { status: r.status, json: await r.json().catch(() => null) };
+	};
+}
+
+for (let i = 0; i < 60; i++) {
+	try { if ((await fetch(BASE + "/health")).ok) break; } catch {}
+	await new Promise((r) => setTimeout(r, 500));
+}
+
+const sfx = Date.now().toString().slice(-6);
+const A = client(), B = client();
+
+let r = await A("/auth/signup", { body: { cnpj: `11222333${sfx}`, razaoSocial: "Mercadinho A Ltda", nomeFantasia: "Mercadinho A", uf: "SP", nome: "Ana", email: `ana${sfx}@a.test`, senha: "senha1234", pin: "1234" } });
+ok(r.status === 201, `signup loja A (${r.status} ${JSON.stringify(r.json)})`);
+r = await B("/auth/signup", { body: { cnpj: `99888777${sfx}`, razaoSocial: "Padaria B Ltda", uf: "PR", nome: "Bia", email: `bia${sfx}@b.test`, senha: "senha1234", pin: "4321" } });
+ok(r.status === 201, "signup loja B");
+
+r = await A("/auth/signup", { body: { cnpj: `11222333${sfx}`, razaoSocial: "Loja X", uf: "SP", nome: "Xavier", email: `x${sfx}@a.test`, senha: "senha1234", pin: "1111" } });
+ok(r.status === 409, "CNPJ duplicado recusado");
+
+r = await A("/auth/me");
+ok(r.json?.tenant?.razao_social === "Mercadinho A Ltda" && r.json.user.papel === "GERENTE", "me da loja A");
+
+const perfis = (await A("/fiscal-profiles")).json.profiles;
+ok(perfis.length === 4, `loja A tem 4 perfis Simples (${perfis.length})`);
+
+r = await A("/products", { body: { descricao: "Coca-Cola 2L", ean: "7894900011517", precoCent: 1099, unidade: "UN", ncm: "22021000", favorito: true } });
+ok(r.status === 201, "produto criado na loja A");
+const coca = r.json.id;
+r = await A("/products", { body: { descricao: "Produto NCM ruim", codigo: "99", precoCent: 500, ncm: "00000000" } });
+const ruim = r.json.id;
+r = await A("/products", { body: { descricao: "x", precoCent: 1, ncm: "123" } });
+ok(r.status === 400, "NCM inválido recusado pelo Zod");
+
+// Isolamento
+ok((await B("/products")).json.products.length === 0, "loja B NÃO vê produtos da loja A");
+r = await B(`/products/${coca}`, { method: "PUT", body: { descricao: "hack", precoCent: 1, ncm: "22021000" } });
+ok(r.status === 404, "loja B NÃO edita produto da loja A");
+const saleB = crypto.randomUUID();
+r = await B("/sales/sync", { body: { sales: [{ id: saleB, tipo: "GERENCIAL", criadoEm: new Date().toISOString(), itens: [{ productId: coca, qtdMilesimos: 1000, precoCent: 1099 }], pagamentos: [{ forma: "PIX", valorCent: 1099 }] }] } });
+ok(r.json.result[0].ok === false, "loja B NÃO vende produto da loja A");
+
+// Venda gerencial + idempotência
+const s1 = crypto.randomUUID();
+const venda = { id: s1, tipo: "GERENCIAL", criadoEm: new Date().toISOString(), itens: [{ productId: coca, qtdMilesimos: 2000, precoCent: 1099 }], pagamentos: [{ forma: "DINHEIRO", valorCent: 2500, trocoCent: 302 }] };
+r = await A("/sales/sync", { body: { sales: [venda] } });
+ok(r.json.result[0].ok, "venda gerencial sincronizada");
+await A("/sales/sync", { body: { sales: [venda] } });
+r = await A("/sales");
+ok(r.json.sales.filter((s) => s.id === s1).length === 1, "reenvio não duplica (idempotente)");
+r = await A("/sales/sync", { body: { sales: [{ ...venda, id: crypto.randomUUID(), pagamentos: [{ forma: "PIX", valorCent: 100 }] }] } });
+ok(r.json.result[0].ok === false, "pagamento menor que o total recusado");
+
+// NFC-e (mock): conversão da gerencial
+r = await A(`/sales/${s1}/nfce`, { method: "POST" });
+ok(r.status === 200 && r.json.status === "AUTORIZADA" && r.json.doc.numero === 1, `NFC-e nº1 autorizada (${JSON.stringify(r.json)})`);
+r = await A(`/sales/${s1}/nfce`, { method: "POST" });
+ok(r.json.doc?.numero === 1, "reemitir venda autorizada não gasta número");
+ok((await B(`/sales/${s1}/nfce`, { method: "POST" })).json.ok === false, "loja B NÃO emite nota de venda da loja A");
+
+// Rejeição traduzida
+const s2 = crypto.randomUUID();
+await A("/sales/sync", { body: { sales: [{ id: s2, tipo: "FISCAL", criadoEm: new Date().toISOString(), itens: [{ productId: ruim, qtdMilesimos: 1000, precoCent: 500 }], pagamentos: [{ forma: "DEBITO", valorCent: 500 }] }] } });
+r = await A(`/sales/${s2}/nfce`, { method: "POST" });
+ok(r.status === 422 && /NCM do item 1/.test(r.json.mensagem), `rejeição traduzida: "${r.json.mensagem}"`);
+
+// Numeração independente por loja
+const pB = (await B("/products", { body: { descricao: "Pão francês", codigo: "1", precoCent: 1590, unidade: "KG", ncm: "19059090" } })).json.id;
+const sb = crypto.randomUUID();
+await B("/sales/sync", { body: { sales: [{ id: sb, tipo: "FISCAL", criadoEm: new Date().toISOString(), itens: [{ productId: pB, qtdMilesimos: 350, precoCent: 1590 }], pagamentos: [{ forma: "PIX", valorCent: 557 }] }] } });
+r = await B(`/sales/${sb}/nfce`, { method: "POST" });
+ok(r.json.doc?.numero === 1, `loja B tem numeração própria (nº ${r.json.doc?.numero})`);
+
+// Operador por PIN
+const op = (await A("/users", { body: { nome: "Caio", pin: "5555" } })).json.id;
+const bUsers = (await B("/users")).json.users;
+ok(!bUsers.some((u) => u.id === op), "loja B não lista operadores da loja A");
+r = await B("/auth/pin", { body: { userId: op, pin: "5555" } });
+ok(r.status === 401, "loja B NÃO assume operador da loja A");
+r = await A("/auth/pin", { body: { userId: op, pin: "5555" } });
+ok(r.status === 200 && (await A("/auth/me")).json.user.nome === "Caio", "troca para operador por PIN");
+ok((await A("/products", { body: { descricao: "y", precoCent: 1, ncm: "22021000" } })).status === 403, "operador não cadastra produto");

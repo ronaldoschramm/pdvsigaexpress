@@ -1,0 +1,45 @@
+export class ApiError extends Error {
+	constructor(
+		readonly status: number,
+		message: string,
+		readonly body: unknown,
+	) {
+		super(message);
+	}
+}
+
+export async function api<T = unknown>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+	const res = await fetch(`/api${path}`, {
+		method: init.method ?? (init.body ? "POST" : "GET"),
+		headers: init.body ? { "Content-Type": "application/json" } : undefined,
+		body: init.body ? JSON.stringify(init.body) : undefined,
+		credentials: "same-origin",
+	});
+	const json = await res.json().catch(() => ({}));
+	if (!res.ok && res.status !== 202 && res.status !== 422) {
+		const msg = (json as { erro?: string; detalhes?: string[] }).detalhes?.join("\n") || (json as { erro?: string }).erro || res.statusText;
+		throw new ApiError(res.status, msg, json);
+	}
+	return json as T;
+}
+
+export interface Me {
+	user: { id: string; nome: string; papel: "GERENTE" | "OPERADOR" };
+	tenant: {
+		id: string; slug: string; cnpj: string; razao_social: string; nome_fantasia: string | null; uf: string;
+		regime: string; ambiente: "HOMOLOGACAO" | "PRODUCAO"; serie_nfce: number; chave_pix: string | null; devnota_configurado: number;
+	};
+}
+
+export interface Product {
+	id: string; codigo: string | null; ean: string | null; descricao: string; preco_cent: number; unidade: string;
+	ncm: string; cest: string | null; fiscal_profile_id: string | null; favorito: number; ativo: number; updated_at: string;
+}
+
+export const brl = (cent: number) => (cent / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+
+/** "12,50" | "12.50" | "1250" → centavos */
+export const parseCent = (s: string) => {
+	const n = Number(s.replace(/\./g, "").replace(",", "."));
+	return Number.isFinite(n) ? Math.round(n * 100) : NaN;
+};

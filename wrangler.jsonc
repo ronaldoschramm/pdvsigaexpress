@@ -1,0 +1,36 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "pdvsigaexpress",
+	"main": "./src/worker/index.ts",
+	"compatibility_date": "2026-08-18",
+	"compatibility_flags": ["nodejs_compat"],
+	"observability": { "enabled": true },
+	"upload_source_maps": true,
+	"assets": {
+		"directory": "./dist/client",
+		"not_found_handling": "single-page-application",
+		"run_worker_first": ["/api/*"]
+	},
+	// Banco multi-tenant: todas as tabelas levam tenant_id
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "pdvsigaexpress-db",
+			"database_id": "1a6d9a8a-29c7-4097-8b73-9a05800b0bcd",
+			"migrations_dir": "migrations"
+		}
+	],
+	// XML e DANFE, chaves prefixadas por tenant: {tenantId}/nfce/...
+	"r2_buckets": [{ "binding": "FILES", "bucket_name": "pdvsigaexpress-files" }],
+	// Um Durable Object por loja (idFromName(tenantId)): numeração NFC-e e fila fiscal
+	"durable_objects": {
+		"bindings": [{ "name": "TENANT", "class_name": "TenantDO" }]
+	},
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["TenantDO"] }],
+	"triggers": { "crons": ["*/5 * * * *"] },
+	"vars": {
+		"FISCAL_PROVIDER": "mock",
+		"DEVNOTA_BASE_URL": "https://api.devnota.com.br"
+	}
+	// Secrets (wrangler secret put / .dev.vars): SECRETS_KEY (base64 de 32 bytes para AES-GCM)
+}
