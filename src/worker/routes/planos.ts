@@ -3,7 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import type { AppEnv } from "../types";
 import { requireGerente } from "../middleware/auth";
-import { CODIGOS_PLANO, codigoPlano, contaDoMes, mesBrasilia, NOTA_EXTRA_CENT, PLANOS, SQL_NFCE_MES, type CodigoPlano } from "../lib/planos";
+import { carregarPlanos, CODIGOS_PLANO, codigoPlano, contaDoMes, definirTabela, mesBrasilia, mesclarTabela, planoDe, SQL_NFCE_MES, tabelaPlanos, type CodigoPlano, type TabelaPlanos } from "../lib/planos";
 import { hojeBrasilia, primeiroVencimento, proximoDia, situacao, somaDias, SQL_ATRASO, TESTE_DIAS, CARENCIA_DIAS } from "../lib/cobranca";
 import { asaas, asaasConfigurado, gravarPagamento, sincronizarAssinatura, type AsaasPagamento } from "../lib/asaas";
 
@@ -25,7 +25,7 @@ type LojaCobranca = {
 	asaas_customer_id: string | null; asaas_subscription_id: string | null; dia_vencimento: number | null;
 };
 
-const descricaoPlano = (p: CodigoPlano) => `PDV SigaExpress - plano ${PLANOS[p].nome}`;
+const descricaoPlano = (p: CodigoPlano) => `PDV SigaExpress - plano ${planoDe(p).nome}`;
 
 /**
  * Administradores da plataforma (quem muda o plano das lojas): e-mails no secret ADMIN_EMAILS,
@@ -41,7 +41,7 @@ export async function ehAdmin(c: Context<AppEnv>) {
 	return !!u?.email && lista.includes(u.email.toLowerCase());
 }
 
-const catalogo = () => ({ planos: CODIGOS_PLANO.map((codigo) => ({ codigo, ...PLANOS[codigo] })), notaExtraCent: NOTA_EXTRA_CENT });
+const catalogo = () => ({ planos: CODIGOS_PLANO.map((codigo) => ({ codigo, ...planoDe(codigo) })), notaExtraCent: tabelaPlanos().notaExtraCent });
 
 /**
  * Assina (ou troca) o plano da loja no Asaas. Usado pelo gerente (tela Plano) e pelo administrador (aba Lojas).
@@ -49,6 +49,22 @@ const catalogo = () => ({ planos: CODIGOS_PLANO.map((codigo) => ({ codigo, ...PL
  * Já assinante: muda o valor da assinatura, inclusive da mensalidade em aberto.
  * Todo SQL aqui filtra pela loja `tenantId` (o administrador age em outra loja que não a da sessão).
  */
+/** Assinantes cuja assinatura no Asaas tem valor diferente do preço atual do plano (ou ainda não conferido). */
+async function listarDesatualizadas(db: D1Database, t: TabelaPlanos) {
+	const { results } = await db
+		.prepare(
+			`SELECT id, COALESCE(nome_fantasia, razao_social) AS nome, plano, asaas_subscription_id, assinatura_valor_cent FROM tenants
+			  WHERE ativo = 1 AND cobranca = 'ASSINANTE' AND asaas_subscription_id IS NOT NULL ORDER BY criado_em DESC`,
+		)
+		.all<{ id: string; nome: string; plano: string; asaas_subscription_id: string; assinatura_valor_cent: number | null }>();
+	return results.filter((l) => l.assinatura_valor_cent !== t.planos[codigoPlano(l.plano)].precoCent);
+}
+
+async function assinaturasDesatualizadas(db: D1Database, t: TabelaPlanos) {
+	const l = await listarDesatualizadas(db, t);
+	return { desatualizadas: l.length, naoConferidas: l.filter((x) => x.assinatura_valor_cent === null).length };
+}
+
 export async function assinarLoja(env: Env, tenantId: string, plano: CodigoPlano, quem: { userId: string; nome: string; emailUserId?: string; admin?: boolean }) {
 	const db = env.DB;
 	const t = await db
@@ -59,10 +75,11 @@ export async function assinarLoja(env: Env, tenantId: string, plano: CodigoPlano
 	if (t.cobranca === "ISENTA") throw new HTTPException(409, { message: quem.admin ? "Loja isenta: dê um período de teste antes de assinar." : "O plano desta loja é definido pela administração da plataforma." });
 	if (t.cobranca === "ASSINANTE" && codigoPlano(t.plano) === plano) throw new HTTPException(409, { message: "A loja já está neste plano." });
 	const ativos = await db.prepare("SELECT COUNT(*) AS n FROM users WHERE tenant_id = ?1 AND ativo = 1").bind(tenantId).first<{ n: number }>();
-	if ((ativos?.n ?? 0) > PLANOS[plano].usuarios) {
-		throw new HTTPException(409, { message: `O plano ${PLANOS[plano].nome} permite ${PLANOS[plano].usuarios} usuários e a loja tem ${ativos?.n} ativos. Desative usuários em Operadores antes de trocar.` });
+	if ((ativos?.n ?? 0) > planoDe(plano).usuarios) {
+		throw new HTTPException(409, { message: `O plano ${planoDe(plano).nome} permite ${planoDe(plano).usuarios} usuários e a loja tem ${ativos?.n} ativos. Desative usuários em Operadores antes de trocar.` });
 	}
-	const valor = PLANOS[plano].precoCent / 100;
+	const valorCent = planoDe(plano).precoCent;
+	const valor = valorCent / 100;
 
 	let cliente = t.asaas_customer_id;
 	if (!cliente) {
@@ -92,7 +109,7 @@ export async function assinarLoja(env: Env, tenantId: string, plano: CodigoPlano
 		await asaas(env, "PUT", `/subscriptions/${encodeURIComponent(assinatura)}`, { value: valor, description: descricaoPlano(plano), updatePendingPayments: true });
 	}
 	await db.batch([
-		db.prepare("UPDATE tenants SET plano = ?2, cobranca = 'ASSINANTE', asaas_subscription_id = ?3 WHERE id = ?1").bind(tenantId, plano, assinatura),
+		db.prepare("UPDATE tenants SET plano = ?2, cobranca = 'ASSINANTE', asaas_subscription_id = ?3, assinatura_valor_cent = ?4 WHERE id = ?1").bind(tenantId, plano, assinatura, valorCent),
 		db.prepare("INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, 'PLANO_ALTERADO', ?1, ?4)").bind(
 			tenantId, crypto.randomUUID(), quem.userId, JSON.stringify({ plano, de: t.plano, por: quem.nome, admin: !!quem.admin, assinatura }),
 		),
@@ -212,6 +229,79 @@ export const adminRoutes = new Hono<AppEnv>()
 			),
 		]);
 		return c.json({ ok: true });
+	})
+	/** Tabela de planos (Administração › Planos) e quantas assinaturas no Asaas estão com valor diferente do plano. */
+	.get("/planos", async (c) => {
+		const t = await carregarPlanos(c.env.DB, true);
+		const cfg = await c.env.DB.prepare("SELECT atualizado_em, atualizado_por FROM plataforma_config WHERE chave = 'planos'").first<{ atualizado_em: string; atualizado_por: string | null }>();
+		return c.json({
+			planos: CODIGOS_PLANO.map((codigo) => ({ codigo, ...t.planos[codigo] })),
+			notaExtraCent: t.notaExtraCent,
+			atualizadoEm: cfg?.atualizado_em ?? null,
+			atualizadoPor: cfg?.atualizado_por ?? null,
+			...(await assinaturasDesatualizadas(c.env.DB, t)),
+		});
+	})
+	/** Salva preços, franquias, usuários e textos dos planos. Vale para todo o sistema em até 30 segundos. */
+	.put("/planos", async (c) => {
+		const plano = z.object({
+			nome: z.string().trim().min(2, "Nome do plano muito curto").max(30),
+			precoCent: z.number().int().min(0).max(10_000_00),
+			usuarios: z.number().int().min(1, "Pelo menos 1 usuário").max(100),
+			nfceMes: z.number().int().min(0).max(100_000),
+			descricao: z.string().trim().max(200),
+		});
+		const d = z
+			.object({
+				planos: z.object({ BASICO: plano, ESSENCIAL: plano, PRATA: plano }),
+				notaExtraCent: z.number().int().min(0).max(10_000),
+			})
+			.parse(await c.req.json());
+		const antes = await carregarPlanos(c.env.DB, true);
+		const nova = mesclarTabela(d);
+		const { userId, nome } = c.get("auth");
+		await c.env.DB.batch([
+			c.env.DB.prepare(
+				`INSERT INTO plataforma_config (chave, valor, atualizado_por) VALUES ('planos', ?1, ?2)
+				 ON CONFLICT(chave) DO UPDATE SET valor = ?1, atualizado_por = ?2, atualizado_em = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
+			).bind(JSON.stringify(nova), nome),
+			c.env.DB.prepare("INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, 'PLANOS_ALTERADOS', 'planos', ?4)").bind(
+				c.get("auth").tenantId, crypto.randomUUID(), userId, JSON.stringify({ antes, depois: nova, por: nome }),
+			),
+		]);
+		definirTabela(nova);
+		return c.json({ ok: true, ...(await assinaturasDesatualizadas(c.env.DB, nova)) });
+	})
+	/**
+	 * Leva o preço atual de cada plano às assinaturas do Asaas que estão com outro valor.
+	 * Só as próximas mensalidades mudam (a que já foi gerada fica como está). Até 40 por vez
+	 * (limite de chamadas por requisição): a tela repete enquanto faltar.
+	 */
+	.post("/planos/aplicar-assinaturas", async (c) => {
+		if (!asaasConfigurado(c.env)) throw new HTTPException(409, { message: "O Asaas não está configurado na plataforma" });
+		const t = await carregarPlanos(c.env.DB, true);
+		const lista = await listarDesatualizadas(c.env.DB, t);
+		let atualizadas = 0;
+		const falhas: string[] = [];
+		for (const l of lista.slice(0, 40)) {
+			const p = codigoPlano(l.plano);
+			const valorCent = t.planos[p].precoCent;
+			try {
+				await asaas(c.env, "PUT", `/subscriptions/${encodeURIComponent(l.asaas_subscription_id)}`, {
+					value: valorCent / 100, description: descricaoPlano(p), updatePendingPayments: false,
+				});
+				await c.env.DB.batch([
+					c.env.DB.prepare("UPDATE tenants SET assinatura_valor_cent = ?2 WHERE id = ?1").bind(l.id, valorCent),
+					c.env.DB.prepare("INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, 'ASSINATURA_REAJUSTADA', ?1, ?4)").bind(
+						l.id, crypto.randomUUID(), c.get("auth").userId, JSON.stringify({ plano: p, de: l.assinatura_valor_cent, para: valorCent, por: c.get("auth").nome }),
+					),
+				]);
+				atualizadas++;
+			} catch (e) {
+				falhas.push(`${l.nome}: ${(e as Error).message}`);
+			}
+		}
+		return c.json({ atualizadas, falhas, ...(await assinaturasDesatualizadas(c.env.DB, t)) });
 	})
 	/** Isentar a loja ou dar/estender o teste grátis (lojas sem assinatura no Asaas). */
 	.put("/lojas/:id/cobranca", async (c) => {

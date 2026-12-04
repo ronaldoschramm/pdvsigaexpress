@@ -14,10 +14,11 @@ import Estoque from "./pages/Estoque";
 import Clientes from "./pages/Clientes";
 import Painel from "./pages/Painel";
 import AdminLojas from "./pages/AdminLojas";
+import AdminPlanos from "./pages/AdminPlanos";
 import PlanoLoja, { AvisoCobranca } from "./pages/PlanoLoja";
 import TrocarOperador from "./components/TrocarOperador";
 
-type Tela = "painel" | "pdv" | "produtos" | "estoque" | "clientes" | "operadores" | "relatorios" | "config" | "lojas";
+type Tela = "painel" | "pdv" | "produtos" | "estoque" | "clientes" | "operadores" | "relatorios" | "config" | "lojas" | "planos";
 
 /** Páginas públicas (abrem sem login) e o link de nova senha do e-mail. */
 export default function App() {
@@ -130,6 +131,7 @@ function AppLogado() {
 							["relatorios", "Relatórios", me.user.papel === "GERENTE"],
 							["config", "Configurações", me.user.papel === "GERENTE"],
 							["lojas", "Lojas", me.user.papel === "GERENTE" && !!me.user.admin],
+							["planos", "Planos", me.user.papel === "GERENTE" && !!me.user.admin],
 						] as const
 					)
 						.filter(([, , ver]) => ver)
@@ -201,7 +203,7 @@ function AppLogado() {
 				</button>
 			)}
 			<main className="min-h-0 flex-1">
-				{me.cobranca?.bloqueado && !(tela === "lojas" && me.user.admin) ? (
+				{me.cobranca?.bloqueado && !((tela === "lojas" || tela === "planos") && me.user.admin) ? (
 					me.user.papel === "GERENTE" ? (
 						<div className="h-full overflow-auto p-2 sm:p-4">
 							<div className="mx-auto max-w-3xl space-y-3">
@@ -234,6 +236,8 @@ function AppLogado() {
 					<Relatorios me={me} />
 				) : tela === "lojas" && me.user.admin ? (
 					<AdminLojas />
+				) : tela === "planos" && me.user.admin ? (
+					<AdminPlanos />
 				) : (
 					<Configuracoes onSalvo={carregar} />
 				)}

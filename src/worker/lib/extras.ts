@@ -1,6 +1,6 @@
 import { asaas, asaasConfigurado, gravarPagamento, type AsaasPagamento } from "./asaas";
 import { hojeBrasilia, somaDias } from "./cobranca";
-import { contaDoMes, mesBrasilia, SQL_NFCE_MES } from "./planos";
+import { carregarPlanos, contaDoMes, mesBrasilia, SQL_NFCE_MES } from "./planos";
 
 /**
  * NFC-e acima da franquia no mês anterior viram uma cobrança avulsa no Asaas (vence em 5 dias).
@@ -9,6 +9,7 @@ import { contaDoMes, mesBrasilia, SQL_NFCE_MES } from "./planos";
  */
 export async function cobrarNotasExtras(env: Env, agora = new Date()) {
 	if (!asaasConfigurado(env)) return;
+	await carregarPlanos(env.DB, true);
 	const anterior = mesBrasilia(new Date(Date.parse(mesBrasilia(agora).de) - 86400e3)); // mês anterior
 	const { results: lojas } = await env.DB.prepare(
 		"SELECT id, plano FROM tenants WHERE ativo = 1 AND cobranca = 'ASSINANTE' AND asaas_customer_id IS NOT NULL",

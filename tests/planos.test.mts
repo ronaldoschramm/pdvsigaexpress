@@ -1,4 +1,4 @@
-import { contaDoMes, emiteNfce, mesBrasilia, planoDe } from "../src/worker/lib/planos.ts";
+import { contaDoMes, definirTabela, emiteNfce, mesBrasilia, mesclarTabela, planoDe, PLANOS_PADRAO } from "../src/worker/lib/planos.ts";
 let falhas = 0;
 const ok = (c: boolean, m: string) => { console.log(c ? "ok -" : "FALHOU:", m); if (!c) falhas++; };
 ok(planoDe("BASICO").precoCent === 900 && planoDe("BASICO").usuarios === 2 && planoDe("BASICO").nfceMes === 0, "Básico: R$ 9, 2 usuários, sem NFC-e");
@@ -12,4 +12,12 @@ ok(!emiteNfce("BASICO", "PRODUCAO") && !emiteNfce("BASICO", "HOMOLOGACAO") && em
 const m = mesBrasilia(new Date("2026-12-01T02:59:00Z"));
 ok(m.mes === "2026-11" && m.de === "2026-11-01T03:00:00.000Z" && m.ate === "2026-12-01T03:00:00.000Z", "mês pelo horário de Brasília (23:59 de 30/11 ainda é novembro)");
 ok(mesBrasilia(new Date("2026-12-31T12:00:00Z")).ate === "2027-01-01T03:00:00.000Z", "virada de ano");
+// Tabela editada pela administração
+const t = mesclarTabela({ planos: { PRATA: { precoCent: 8900, nfceMes: 150 } } as never, notaExtraCent: 59 });
+ok(t.planos.PRATA.precoCent === 8900 && t.planos.PRATA.usuarios === 6 && t.planos.ESSENCIAL.precoCent === 2900, "configuração parcial completa com o padrão");
+definirTabela(t);
+ok(contaDoMes("PRATA", 160).extrasCent === 10 * 59 && planoDe("PRATA").nfceMes === 150, "conta do mês usa a franquia e a nota extra editadas");
+definirTabela(mesclarTabela({ planos: { BASICO: { nfceMes: 5 } } as never }));
+ok(emiteNfce("BASICO", "PRODUCAO"), "Básico com franquia > 0 passa a emitir NFC-e");
+definirTabela(PLANOS_PADRAO);
 process.exitCode = falhas ? 1 : 0;

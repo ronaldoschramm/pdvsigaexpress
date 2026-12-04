@@ -588,13 +588,13 @@ export default function Pdv({ me }: { me: Me }) {
 					</button>
 					<button
 						disabled={vazio || semNota}
-						title={semNota ? "O plano Básico não emite NFC-e" : undefined}
+						title={semNota ? "O plano da loja não emite NFC-e" : undefined}
 						onClick={() => setModal({ pagar: "FISCAL" })}
 						className="flex w-full items-center justify-center rounded-2xl bg-emerald-600 px-3 py-4 text-base font-bold text-white sm:text-lg lg:justify-between lg:px-5 lg:py-5 lg:baixa:py-3 shadow-lg shadow-emerald-600/25 transition hover:bg-emerald-500 disabled:opacity-40 disabled:shadow-none"
 					>
 						<span>
-							<span className="lg:hidden">{semNota ? "NFC-e (plano Básico)" : "NFC-e"}</span>
-							<span className="hidden lg:inline">{semNota ? "NFC-e indisponível no plano Básico" : "Finalizar com NFC-e"}</span>
+							<span className="lg:hidden">{semNota ? "NFC-e (fora do plano)" : "NFC-e"}</span>
+							<span className="hidden lg:inline">{semNota ? "NFC-e indisponível no seu plano" : "Finalizar com NFC-e"}</span>
 						</span>
 						<kbd className="hidden rounded-md bg-white/20 px-2 py-0.5 font-mono text-sm lg:inline">F9</kbd>
 					</button>

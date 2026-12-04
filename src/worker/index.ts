@@ -3,6 +3,7 @@ import { estoqueRoutes } from "./routes/estoque";
 import { clienteRoutes } from "./routes/clientes";
 import { webhookAsaas } from "./routes/webhook-asaas";
 import { cobrarNotasExtras } from "./lib/extras";
+import { carregarPlanos } from "./lib/planos";
 import { adminRoutes, planoRoutes } from "./routes/planos";
 import { HTTPException } from "hono/http-exception";
 import { ZodError } from "zod";
@@ -32,6 +33,12 @@ app.onError((err, c) => {
 });
 
 app.get("/health", (c) => c.json({ ok: true }));
+
+// Planos (preço, usuários, franquia) vêm do D1, editados em Administração › Planos; cache de 30 s por isolate
+app.use("*", async (c, next) => {
+	await carregarPlanos(c.env.DB);
+	await next();
+});
 app.route("/auth", authRoutes);
 app.route("/webhooks/asaas", webhookAsaas);
 

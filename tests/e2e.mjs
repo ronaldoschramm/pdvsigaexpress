@@ -419,7 +419,7 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 	ok((await Q("/sales/sync", { body: { sales: [venda("FISCAL")] } })).json.result[0].ok === true, "Básico no Treino: NFC-e fictícia liberada");
 	ok((await Q("/tenant", { method: "PUT", body: { ie: "123456789", devnotaCompanyUuid: crypto.randomUUID(), ambiente: "PRODUCAO" } })).status === 200, "Básico em produção");
 	r = await Q("/sales/sync", { body: { sales: [venda("FISCAL"), venda("GERENCIAL")] } });
-	ok(r.json.result[0].ok === false && /Básico não emite/.test(r.json.result[0].erro) && r.json.result[1].ok === true, "Básico em produção: NFC-e recusada, gerencial aceita");
+	ok(r.json.result[0].ok === false && /não emite NFC-e/.test(r.json.result[0].erro) && r.json.result[1].ok === true, "Básico em produção: NFC-e recusada, gerencial aceita");
 	const g = venda("GERENCIAL");
 	await Q("/sales/sync", { body: { sales: [g] } });
 	ok((await Q(`/sales/${g.id}/nfce`, { body: {} })).status === 409, "Básico: não converte gerencial em NFC-e");
@@ -705,7 +705,9 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 				return env(200, x);
 			}
 			if ((x = u.pathname.match(/^\/v3\/subscriptions\/([^/]+)$/)) && req.method === "PUT") {
-				const s = m.subs.find((s) => s.id === x[1]); const { updatePendingPayments, ...campos } = b; Object.assign(s, campos);
+				const s = m.subs.find((s) => s.id === x[1]);
+				if (!s) return env(404, { errors: [{ description: "assinatura inexistente" }] }); // de rodadas anteriores do teste
+				const { updatePendingPayments, ...campos } = b; Object.assign(s, campos);
 				if (updatePendingPayments) m.pays.filter((p) => p.subscription === s.id && p.status === "PENDING").forEach((p) => Object.assign(p, { value: b.value, description: b.description }));
 				return env(200, s);
 			}
@@ -813,6 +815,31 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 			pl = (await I("/tenant/plano")).json;
 			ok(pl.plano === "ESSENCIAL" && pl.cobranca.estado === "EM_DIA" && pl.cobranca.pagamentos[0]?.link, "gerente vê a assinatura e o link de pagamento na tela dele");
 			ok((await ADM(`/admin/lojas/${gid}/plano`, { method: "PUT", body: { plano: "PRATA", assinar: true } })).status === 409, "loja isenta não é assinada sem antes dar um teste");
+
+			// Administração › Planos: preço, franquia e usuários editáveis; assinaturas só mudam quando o admin manda
+			r = await ADM("/admin/planos");
+			const orig = r.json;
+			ok(r.status === 200 && orig.planos.length === 3 && orig.notaExtraCent === 69 && orig.planos[2].precoCent === 7900, "admin vê a tabela de planos (padrão)");
+			ok((await F("/admin/planos")).status === 403, "gerente comum não vê nem altera os planos");
+			const cfg = (mod = {}) => ({
+				planos: Object.fromEntries(orig.planos.map((p) => [p.codigo, { nome: p.nome, precoCent: p.precoCent, usuarios: p.usuarios, nfceMes: p.nfceMes, descricao: p.descricao, ...(mod[p.codigo] ?? {}) }])),
+				notaExtraCent: mod.extra ?? orig.notaExtraCent,
+			});
+			try {
+				ok((await ADM("/admin/planos", { method: "PUT", body: cfg({ PRATA: { usuarios: 0 } }) })).status === 400, "plano com 0 usuários recusado");
+				r = await ADM("/admin/planos", { method: "PUT", body: cfg({ PRATA: { nome: "Prata Plus", precoCent: 8900, nfceMes: 150 }, BASICO: { nfceMes: 5 }, extra: 59 }) });
+				ok(r.status === 200 && r.json.desatualizadas >= 1, `planos salvos; aponta assinaturas com preço antigo (${r.json.desatualizadas})`);
+				pl = (await F("/tenant/plano")).json;
+				const prata = pl.planos.find((p) => p.codigo === "PRATA");
+				ok(prata.nome === "Prata Plus" && prata.precoCent === 8900 && prata.nfceMes === 150 && pl.notaExtraCent === 59, "tela do cliente já mostra os valores novos");
+				ok(sub.value === 79, "assinatura existente não muda sozinha");
+				r = await ADM("/admin/planos/aplicar-assinaturas", { body: {} });
+				ok(r.status === 200 && r.json.atualizadas >= 1 && sub.value === 89 && /Prata Plus/.test(sub.description), `admin leva o preço novo à assinatura no Asaas (${r.json.atualizadas} atualizadas)`);
+				ok(m.pays.filter((p) => p.subscription === sub.id && p.status === "PENDING").every((p) => p.value !== 89), "mensalidade já gerada fica com o valor antigo");
+				ok((await ADM("/admin/planos")).json.desatualizadas === r.json.desatualizadas, "assinatura atualizada sai da lista de pendentes");
+			} finally {
+				ok((await ADM("/admin/planos", { method: "PUT", body: cfg() })).status === 200, "planos voltam ao padrão");
+			}
 		} finally {
 			srv.close();
 		}
