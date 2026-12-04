@@ -362,6 +362,9 @@ export default function AdminLojas() {
 													<option value="ISENTA">Isentar (não cobrar)</option>
 													<option value="14">Teste de 14 dias a partir de hoje</option>
 													<option value="30">Teste de 30 dias a partir de hoje</option>
+													<option value="40">40 dias grátis (venda pelo marketplace: 1ª mensalidade bonificada)</option>
+													<option value="60">Teste de 60 dias a partir de hoje</option>
+													<option value="90">Teste de 90 dias a partir de hoje</option>
 												</select>
 											)}
 										</td>
