@@ -16,8 +16,12 @@ export const CODIGOS_PLANO: CodigoPlano[] = ["BASICO", "ESSENCIAL", "PRATA"];
 
 export interface TabelaPlanos {
 	planos: Record<CodigoPlano, Plano>;
-	/** Cada NFC-e acima da franquia do mês. */
+	/** Preço de cada nota avulsa (pacotes comprados por Pix depois que a franquia do mês acaba). */
 	notaExtraCent: number;
+	/** Tamanhos de pacote de notas avulsas oferecidos à loja. */
+	pacotesNfce: number[];
+	/** Dias de validade das notas avulsas (compradas ou cortesia), contados da liberação. */
+	validadeCreditosDias: number;
 }
 
 export const PLANOS_PADRAO: TabelaPlanos = {
@@ -27,6 +31,8 @@ export const PLANOS_PADRAO: TabelaPlanos = {
 		PRATA: { nome: "Prata", precoCent: 7900, usuarios: 6, nfceMes: 100, descricao: "100 NFC-e por mês e cupom gerencial ilimitado." },
 	},
 	notaExtraCent: 69,
+	pacotesNfce: [5, 10, 25, 50, 100],
+	validadeCreditosDias: 90,
 };
 
 /** Tabela em uso neste isolate. Relida do D1 a cada 30 s (carregarPlanos), então uma mudança vale em até meio minuto. */
@@ -40,7 +46,12 @@ export const tabelaPlanos = () => tabela;
 export function mesclarTabela(salva: Partial<TabelaPlanos> | null | undefined): TabelaPlanos {
 	const planos = { ...PLANOS_PADRAO.planos };
 	for (const c of CODIGOS_PLANO) planos[c] = { ...PLANOS_PADRAO.planos[c], ...(salva?.planos?.[c] ?? {}) };
-	return { planos, notaExtraCent: salva?.notaExtraCent ?? PLANOS_PADRAO.notaExtraCent };
+	return {
+		planos,
+		notaExtraCent: salva?.notaExtraCent ?? PLANOS_PADRAO.notaExtraCent,
+		pacotesNfce: salva?.pacotesNfce?.length ? [...salva.pacotesNfce].sort((a, b) => a - b) : PLANOS_PADRAO.pacotesNfce,
+		validadeCreditosDias: salva?.validadeCreditosDias ?? PLANOS_PADRAO.validadeCreditosDias,
+	};
 }
 
 export async function carregarPlanos(db: D1Database, forcar = false): Promise<TabelaPlanos> {
@@ -76,7 +87,10 @@ export function mesBrasilia(agora = new Date()) {
 	return { mes: `${ano}-${String(mes + 1).padStart(2, "0")}`, de: iso(ano, mes), ate: iso(ano, mes + 1) };
 }
 
-/** Conta do mês: franquia, notas extras e valor. */
+/**
+ * Conta do mês: mensalidade e, só para notas antigas, o que passou da franquia sem nota avulsa
+ * (antes dos pacotes por Pix; hoje a nota é bloqueada quando a franquia e as avulsas acabam).
+ */
 export function contaDoMes(plano: string | null | undefined, nfce: number) {
 	const p = planoDe(plano);
 	const extras = Math.max(nfce - p.nfceMes, 0);
@@ -84,7 +98,10 @@ export function contaDoMes(plano: string | null | undefined, nfce: number) {
 	return { extras, extrasCent, totalCent: p.precoCent + extrasCent };
 }
 
-/** SQL das NFC-e de produção autorizadas no intervalo (cancelada depois também conta: foi emitida). */
+/**
+ * NFC-e de produção autorizadas no intervalo que saíram da FRANQUIA do plano (cancelada depois também conta:
+ * foi emitida). As pagas com nota avulsa (credito_id) não entram.
+ */
 export const SQL_NFCE_MES = `SELECT COUNT(*) AS n FROM fiscal_docs
-  WHERE tenant_id = ?1 AND ambiente = 'PRODUCAO' AND status IN ('AUTORIZADA','CANCELANDO','CANCELADA')
+  WHERE tenant_id = ?1 AND ambiente = 'PRODUCAO' AND status IN ('AUTORIZADA','CANCELANDO','CANCELADA') AND credito_id IS NULL
     AND autorizado_em >= ?2 AND autorizado_em < ?3`;

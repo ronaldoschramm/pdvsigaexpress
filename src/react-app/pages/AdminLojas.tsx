@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { api, brl, type SituacaoCobranca } from "../lib/api";
 import { nomeMes, type Plano } from "./PlanoLoja";
 
 interface Loja {
 	id: string; cnpj: string; razao_social: string; nome_fantasia: string | null; uf: string; plano: string;
-	ambiente: string; emissor: string; criado_em: string; usuarios: number; nfce: number; ultima_venda: string | null;
+	ambiente: string; emissor: string; criado_em: string; usuarios: number; nfce: number; avulsas: number; ultima_venda: string | null;
 	conta: { extras: number; extrasCent: number; totalCent: number };
 	cobranca: string; situacao: SituacaoCobranca; dia_vencimento: number | null;
 }
@@ -45,10 +45,35 @@ export default function AdminLojas() {
 	/** Assinatura pelo administrador esperando confirmação (mexe na cobrança do cliente no Asaas). */
 	const [confirmar, setConfirmar] = useState<{ l: Loja; plano: string } | null>(null);
 	const [ocupado, setOcupado] = useState(false);
+	/** Cortesia de notas avulsas sendo lançada para esta loja. */
+	const [cortesia, setCortesia] = useState<Loja | null>(null);
 	const carregar = () => api<Resposta>("/admin/lojas").then(setD).catch((e) => setMsg({ ok: false, texto: (e as Error).message }));
 	useEffect(() => {
 		carregar();
 	}, []);
+
+	async function darCortesia(e: FormEvent<HTMLFormElement>) {
+		e.preventDefault();
+		if (!cortesia) return;
+		const f = new FormData(e.currentTarget);
+		setMsg(null);
+		setOcupado(true);
+		try {
+			const quantidade = Number(f.get("quantidade"));
+			const dias = Number(f.get("validade"));
+			await api(`/admin/lojas/${cortesia.id}/nfce-cortesia`, {
+				method: "POST",
+				body: { quantidade, validadeDias: dias || undefined, observacao: String(f.get("observacao") ?? "") || undefined },
+			});
+			setMsg({ ok: true, texto: `${cortesia.nome_fantasia || cortesia.razao_social}: ${quantidade} NFC-e de cortesia liberadas.` });
+			setCortesia(null);
+			await carregar();
+		} catch (err) {
+			setMsg({ ok: false, texto: (err as Error).message });
+		} finally {
+			setOcupado(false);
+		}
+	}
 
 	async function mudar(l: Loja, plano: string, assinar = false) {
 		setMsg(null);
@@ -141,6 +166,31 @@ export default function AdminLojas() {
 					))}
 				</div>
 
+				{cortesia && (
+					<form onSubmit={darCortesia} className="flex flex-wrap items-end gap-3 rounded-2xl bg-sky-50 p-4 ring-1 ring-sky-300">
+						<p className="w-full text-sm text-sky-950">
+							NFC-e de cortesia para <strong>{cortesia.nome_fantasia || cortesia.razao_social}</strong>: liberadas na hora, sem cobrança. Usadas depois que a franquia do mês acaba.
+						</p>
+						<label className="text-sm">
+							Quantidade
+							<input name="quantidade" type="number" min={1} max={10000} required defaultValue={10} className="block w-28 rounded-lg bg-white px-2 py-1.5 ring-1 ring-slate-200" />
+						</label>
+						<label className="text-sm">
+							Validade (dias)
+							<input name="validade" type="number" min={1} max={3650} placeholder="padrão" className="block w-28 rounded-lg bg-white px-2 py-1.5 ring-1 ring-slate-200" />
+						</label>
+						<label className="min-w-48 flex-1 text-sm">
+							Observação
+							<input name="observacao" maxLength={200} placeholder="ex.: compensação pela instabilidade" className="block w-full rounded-lg bg-white px-2 py-1.5 ring-1 ring-slate-200" />
+						</label>
+						<button disabled={ocupado} className="rounded-xl bg-sky-700 px-4 py-2 font-semibold text-white hover:bg-sky-600 disabled:opacity-50">
+							Liberar cortesia
+						</button>
+						<button type="button" onClick={() => setCortesia(null)} className="rounded-xl px-3 py-2 text-slate-600 hover:bg-white">
+							Voltar
+						</button>
+					</form>
+				)}
 				{confirmar && (() => {
 					const p = d.planos.find((x) => x.codigo === confirmar.plano)!;
 					const assinante = confirmar.l.cobranca === "ASSINANTE";
@@ -210,6 +260,10 @@ export default function AdminLojas() {
 											{l.nfce}
 											{p.nfceMes ? `/${p.nfceMes}` : ""}
 											{l.conta.extras > 0 && <div className="text-xs font-normal">+{l.conta.extras} extra(s)</div>}
+											<div className="text-xs font-normal text-slate-500">{l.avulsas} avulsa(s)</div>
+											<button onClick={() => setCortesia(l)} className="text-xs font-semibold text-sky-700 underline hover:text-sky-900">
+												+ cortesia
+											</button>
 										</td>
 										<td className="px-3 py-3 text-right font-semibold tabular-nums">{brl(l.conta.totalCent)}</td>
 										<td className="px-3 py-3 text-slate-600">{data(l.ultima_venda)}</td>

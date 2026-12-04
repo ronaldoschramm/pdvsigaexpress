@@ -1,5 +1,18 @@
 // Teste ponta a ponta contra o dev server: duas lojas, isolamento multi-tenant e emissão (mock).
 const BASE = process.env.BASE ?? "http://localhost:5173/api";
+/** SQL direto no D1 local do dev server (só para preparar cenários que exigiriam notas reais). */
+const d1Local = (sql) => {
+	const fs = require("node:fs"), os = require("node:os"), path = require("node:path"), { execSync } = require("node:child_process");
+	const arq = path.join(os.tmpdir(), `e2e-${Date.now()}.sql`);
+	fs.writeFileSync(arq, sql);
+	try {
+		execSync(`npx wrangler d1 execute pdvsigaexpress-db --local --file="${arq}"`, { stdio: "pipe" });
+	} finally {
+		fs.unlinkSync(arq);
+	}
+};
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
 const ok = (c, m) => { if (!c) { console.error("FALHOU:", m); process.exitCode = 1; } else console.log("ok -", m); };
 
 function client() { // eslint-disable-line
@@ -714,6 +727,11 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 			if ((x = u.pathname.match(/^\/v3\/subscriptions\/([^/]+)\/payments$/))) return env(200, { data: m.pays.filter((p) => p.subscription === x[1]) });
 			if (u.pathname === "/v3/payments" && req.method === "GET") return env(200, { data: m.pays.filter((p) => p.customer === u.searchParams.get("customer")) });
 			if (u.pathname === "/v3/payments" && req.method === "POST") return env(200, novoPay({ ...b }));
+			if ((x = u.pathname.match(/^\/v3\/payments\/([^/]+)\/pixQrCode$/))) return env(200, { encodedImage: "iVBORw0KGgo=", payload: `00020126pix${x[1]}`, expirationDate: "2099-01-01 23:59:59" });
+			if ((x = u.pathname.match(/^\/v3\/payments\/([^/]+)$/)) && req.method === "GET") {
+				const p = m.pays.find((p) => p.id === x[1]);
+				return p ? env(200, p) : env(404, { errors: [{ description: "cobrança inexistente" }] });
+			}
 			env(404, { errors: [{ description: "rota simulada inexistente" }] });
 		});
 		await new Promise((r) => srv.listen(5199, "127.0.0.1", r));
@@ -824,6 +842,8 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 			const cfg = (mod = {}) => ({
 				planos: Object.fromEntries(orig.planos.map((p) => [p.codigo, { nome: p.nome, precoCent: p.precoCent, usuarios: p.usuarios, nfceMes: p.nfceMes, descricao: p.descricao, ...(mod[p.codigo] ?? {}) }])),
 				notaExtraCent: mod.extra ?? orig.notaExtraCent,
+				pacotesNfce: mod.pacotes ?? orig.pacotesNfce,
+				validadeCreditosDias: mod.validade ?? orig.validadeCreditosDias,
 			});
 			try {
 				ok((await ADM("/admin/planos", { method: "PUT", body: cfg({ PRATA: { usuarios: 0 } }) })).status === 400, "plano com 0 usuários recusado");
@@ -840,6 +860,67 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 			} finally {
 				ok((await ADM("/admin/planos", { method: "PUT", body: cfg() })).status === 200, "planos voltam ao padrão");
 			}
+
+			// Notas avulsas: franquia acabou → NFC-e bloqueada; pacote por Pix libera na hora; cortesia do administrador
+			ok(orig.pacotesNfce.join() === "5,10,25,50,100" && orig.validadeCreditosDias === 90, "pacotes padrão 5/10/25/50/100 e validade de 90 dias");
+			ok((await ADM("/admin/planos", { method: "PUT", body: cfg({ pacotes: [] }) })).status === 400, "sem nenhum pacote recusado");
+			const J = client(true);
+			const cnpjJ = `66554429${sfx}`;
+			await J("/auth/signup", { body: { cnpj: cnpjJ, razaoSocial: "Loja Notas Avulsas Ltda", uf: "SP", nome: "Júlia", email: `julia${sfx}@j.test`, senha: "senha1234", pin: "1234" } });
+			const jid = (await J("/auth/me")).json.tenant.id;
+			await ADM(`/admin/lojas/${jid}/plano`, { method: "PUT", body: { plano: "ESSENCIAL" } });
+			ok((await J("/tenant", { method: "PUT", body: { ie: "123456789", devnotaCompanyUuid: crypto.randomUUID(), ambiente: "PRODUCAO" } })).status === 200, "loja de notas avulsas em produção");
+			const pj = (await J("/products", { body: { descricao: "Pão", codigo: "1", precoCent: 100, ncm: "19059090" } })).json.id;
+			const vendaJ = () => ({ id: crypto.randomUUID(), tipo: "FISCAL", criadoEm: new Date().toISOString(), itens: [{ productId: pj, qtdMilesimos: 1000, precoCent: 100 }], pagamentos: [{ forma: "DINHEIRO", valorCent: 100 }] });
+			r = await J("/tenant/nfce-creditos");
+			ok(r.status === 200 && r.json.cota.franquia === 20 && r.json.cota.disponivel === 20 && r.json.pacotes.length === 5 && r.json.pacotes[0].valorCent === 345 && r.json.producao, "loja vê franquia 20, pacotes e preços (5 = R$ 3,45)");
+			// 20 NFC-e de produção autorizadas neste mês (franquia esgotada)
+			const sqlJ = [`INSERT INTO sales (tenant_id, id, user_id, tipo, status, total_cent, criado_em) SELECT '${jid}', 'sv-${sfx}', id, 'FISCAL', 'AUTORIZADA', 100, strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM users WHERE tenant_id = '${jid}' LIMIT 1;`];
+			for (let n = 1; n <= 20; n++)
+				sqlJ.push(`INSERT INTO fiscal_docs (id, tenant_id, sale_id, serie, numero, status, ambiente, autorizado_em) VALUES ('fd-${sfx}-${n}', '${jid}', 'sv-${sfx}', 77, ${n}, 'AUTORIZADA', 'PRODUCAO', strftime('%Y-%m-%dT%H:%M:%fZ','now'));`);
+			d1Local(sqlJ.join("\n"));
+			r = await J("/tenant/nfce-creditos");
+			ok(r.json.cota.usadas === 20 && r.json.cota.disponivel === 0, `franquia esgotada: 0 disponível (${JSON.stringify(r.json.cota)})`);
+			const vb = vendaJ();
+			ok((await J("/sales/sync", { body: { sales: [vb] } })).json.result[0].ok, "venda fiscal registrada no aparelho");
+			r = await J(`/sales/${vb.id}/nfce`, { method: "POST" });
+			ok(r.json.ok === false && r.json.status === "SEM_NOTAS" && /Configurações › Plano/.test(r.json.mensagem), `sem notas: NFC-e bloqueada (${r.json.status})`);
+			let det = (await J(`/sales/${vb.id}`)).json.sale;
+			ok(det.status === "GERENCIAL_CONCLUIDA" && det.pediu_nota === 1, "venda bloqueada vira gerencial com nota pedida (Pendências)");
+
+			ok((await J("/tenant/nfce-creditos/comprar", { body: { quantidade: 7 } })).status === 400, "pacote fora da lista recusado");
+			r = await J("/tenant/nfce-creditos/comprar", { body: { quantidade: 5 } });
+			const payJ = m.pays.find((p) => p.externalReference === `${jid}:nfce:${r.json.id}`);
+			ok(r.status === 201 && r.json.pix?.imagem && r.json.pix.copiaECola && payJ?.billingType === "PIX" && payJ.value === 3.45, `compra de 5 notas gera Pix de R$ 3,45 (${r.status})`);
+			const lote5 = r.json.id;
+			ok((await J(`/tenant/nfce-creditos/${lote5}`)).json.status === "AGUARDANDO_PAGAMENTO" && (await J("/tenant/nfce-creditos")).json.cota.disponivel === 0, "antes do Pix: nada liberado");
+			ok((await webhook("PAYMENT_OVERDUE", { ...payJ, status: "OVERDUE", dueDate: dia(-3) })).status === 200 && !(await J("/auth/me")).json.cobranca.bloqueado, "Pix de pacote vencido não bloqueia a loja");
+			ok(!(await J("/tenant/plano")).json.cobranca.pagamentos.some((p) => p.id === payJ.id), "pacote não aparece nas mensalidades");
+			r = await webhook("PAYMENT_RECEIVED", { ...payJ, status: "RECEIVED" });
+			ok(r.status === 200 && r.json.pacote === true, "webhook do Pix do pacote");
+			r = await J("/tenant/nfce-creditos");
+			ok(r.json.cota.saldo === 5 && r.json.cota.disponivel === 5 && r.json.cota.venceEm > new Date(Date.now() + 89 * 864e5).toISOString(), "pago: 5 notas liberadas na hora, valem 90 dias");
+			await webhook("PAYMENT_RECEIVED", { ...payJ, status: "RECEIVED" });
+			ok((await J("/tenant/nfce-creditos")).json.cota.saldo === 5, "webhook repetido não libera em dobro");
+			r = await J(`/sales/${vb.id}/nfce`, { body: {} });
+			ok(r.json.status !== "SEM_NOTAS" && /não configurado/.test(r.json.mensagem ?? ""), `com notas avulsas a NFC-e volta a seguir para o emissor (${r.json.mensagem})`);
+
+			// compra liberada pela consulta da tela (sem webhook)
+			r = await J("/tenant/nfce-creditos/comprar", { body: { quantidade: 10 } });
+			m.pays.find((p) => p.externalReference === `${jid}:nfce:${r.json.id}`).status = "RECEIVED";
+			ok((await J(`/tenant/nfce-creditos/${r.json.id}`)).json.status === "ATIVO" && (await J("/tenant/nfce-creditos")).json.cota.saldo === 15, "Pix confirmado na consulta da tela: +10 notas");
+
+			// cortesia
+			ok((await J(`/admin/lojas/${jid}/nfce-cortesia`, { body: { quantidade: 3 } })).status === 403, "gerente comum não dá cortesia");
+			ok((await ADM(`/admin/lojas/${jid}/nfce-cortesia`, { body: { quantidade: 0 } })).status === 400, "cortesia de 0 notas recusada");
+			r = await ADM(`/admin/lojas/${jid}/nfce-cortesia`, { body: { quantidade: 3, validadeDias: 30, observacao: "boas-vindas" } });
+			ok(r.status === 201 && r.json.cota.saldo === 18, "admin libera 3 notas de cortesia");
+			const lj = (await ADM("/admin/lojas")).json.lojas.find((l) => l.id === jid);
+			ok(lj?.avulsas === 18, "tela Lojas mostra o saldo de avulsas");
+			r = await ADM(`/admin/lojas/${jid}/nfce-creditos`);
+			ok(r.json.lotes.some((l) => l.origem === "CORTESIA" && l.validade_dias === 30 && l.observacao === "boas-vindas"), "lote de cortesia com validade e observação");
+			ok((await ADM(`/admin/lojas/${jid}/nfce-creditos/${r.json.lotes.find((l) => l.origem === "CORTESIA").id}`, { method: "DELETE" })).status === 200 && (await J("/tenant/nfce-creditos")).json.cota.saldo === 15, "cortesia retirada");
+			ok((await ADM(`/admin/lojas/${jid}/nfce-creditos/${lote5}`, { method: "DELETE" })).status === 404, "pacote pago não pode ser retirado"); 
 		} finally {
 			srv.close();
 		}

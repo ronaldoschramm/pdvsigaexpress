@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, brl, type SituacaoCobranca } from "../lib/api";
+import NotasAvulsas from "../components/NotasAvulsas";
 
 export interface Plano { codigo: string; nome: string; precoCent: number; usuarios: number; nfceMes: number; descricao: string }
 interface Resposta {
@@ -157,14 +158,9 @@ export default function PlanoLoja({ onMudou }: { onMudou?: () => void }) {
 						Este plano não emite NFC-e (no modo Treino as notas fictícias continuam liberadas).
 					</p>
 				)}
-				{d.conta.extras > 0 && (
-					<p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
-						{d.conta.extras} NFC-e além da franquia × {brl(d.notaExtraCent)} = <strong>{brl(d.conta.extrasCent)}</strong>. Previsão do mês:{" "}
-						<strong>{brl(d.conta.totalCent)}</strong>. As vendas e as notas continuam normalmente.
-					</p>
-				)}
 				<p className="text-xs text-slate-500">Só contam as NFC-e de produção. Notas do Treino e de homologação não entram na franquia.</p>
 			</div>
+			{atual.nfceMes > 0 && <NotasAvulsas />}
 
 			<div className="grid gap-2 sm:grid-cols-3">
 				{d.planos.map((p) => (
@@ -219,7 +215,7 @@ export default function PlanoLoja({ onMudou }: { onMudou?: () => void }) {
 				</div>
 			)}
 			<p className="text-sm text-slate-600">
-				NFC-e além da franquia: {brl(d.notaExtraCent)} cada, cobradas no início do mês seguinte.
+				Acabou a franquia do mês: notas avulsas por {brl(d.notaExtraCent)} cada, compradas por Pix (liberação na hora).
 				{cob.estado !== "ISENTA" && !cob.configurada && " A assinatura online ainda não está disponível: fale com o suporte do PDV SigaExpress."}
 			</p>
 

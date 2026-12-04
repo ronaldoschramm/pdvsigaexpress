@@ -68,6 +68,20 @@ export default function Pdv({ me }: { me: Me }) {
 	const logo = useLogoLoja(tenantId, me.tenant.logo_versao);
 	const logoTela = useLogoLoja(tenantId, me.tenant.logo_versao, "tela");
 	const semNota = semNfce(me.tenant);
+	/** Produção: confere a cota de NFC-e (franquia do mês + avulsas) antes de abrir o pagamento fiscal. Sem internet, deixa seguir (a fila decide). */
+	const abrirFiscal = async () => {
+		if (me.tenant.ambiente === "PRODUCAO") {
+			const c = await api<{ cota: { disponivel: number } }>("/tenant/nfce-creditos").catch(() => null);
+			if (c && c.cota.disponivel <= 0) {
+				setAviso({
+					tipo: "erro",
+					texto: "As NFC-e do plano deste mês acabaram e não há notas avulsas. O gerente compra mais em Configurações › Plano (Pix, liberação na hora). Enquanto isso, finalize como venda gerencial (F8).",
+				});
+				return;
+			}
+		}
+		setModal({ pagar: "FISCAL" });
+	};
 	const [lendo, setLendo] = useState(false);
 	const [busca, setBusca] = useState("");
 	const [carrinho, setCarrinho] = useState<ItemCarrinho[]>([]);
@@ -222,7 +236,7 @@ export default function Pdv({ me }: { me: Me }) {
 						setAviso({ tipo: "ok", texto: `NFC-e ${r.doc.numero} autorizada${simulado}` });
 						// O DANFCE (com QR Code) sai direto na impressora; o PDF da DevNota fica num botão
 						if (r.doc.danfe_url) setDanfe(r.doc.danfe_url);
-					} else setAviso({ tipo: r.status === "REJEITADA" ? "erro" : "info", texto: r.mensagem ?? r.status });
+					} else setAviso({ tipo: r.status === "REJEITADA" || r.status === "SEM_NOTAS" ? "erro" : "info", texto: r.mensagem ?? r.status });
 				} catch (e) {
 					setAviso({ tipo: "erro", texto: (e as Error).message });
 				}
@@ -259,7 +273,7 @@ export default function Pdv({ me }: { me: Me }) {
 				F4: () => !vazio && setModal("desconto"),
 				F6: () => !vazio && setModal("qtd"),
 				F8: () => !vazio && setModal({ pagar: "GERENCIAL" }),
-				F9: () => !vazio && !semNota && setModal({ pagar: "FISCAL" }),
+				F9: () => !vazio && !semNota && void abrirFiscal(),
 				F10: () => setModal("vendas"),
 				F7: () => {
 					atualizarClientes();
@@ -589,7 +603,7 @@ export default function Pdv({ me }: { me: Me }) {
 					<button
 						disabled={vazio || semNota}
 						title={semNota ? "O plano da loja não emite NFC-e" : undefined}
-						onClick={() => setModal({ pagar: "FISCAL" })}
+						onClick={() => void abrirFiscal()}
 						className="flex w-full items-center justify-center rounded-2xl bg-emerald-600 px-3 py-4 text-base font-bold text-white sm:text-lg lg:justify-between lg:px-5 lg:py-5 lg:baixa:py-3 shadow-lg shadow-emerald-600/25 transition hover:bg-emerald-500 disabled:opacity-40 disabled:shadow-none"
 					>
 						<span>

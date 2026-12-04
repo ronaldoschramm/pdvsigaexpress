@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { AppEnv } from "../types";
 import { asaasEnv, gravarPagamento, type AsaasPagamento } from "../lib/asaas";
 import { tokenConfere } from "../lib/cobranca";
+import { ativarLote, lerRefPacote } from "../lib/cota-nfce";
 
 /**
  * Webhook do Asaas (Integrações › Webhooks): URL https://<app>/api/webhooks/asaas,
@@ -18,6 +19,22 @@ export const webhookAsaas = new Hono<AppEnv>().post("/", async (c) => {
 	const p = ev.payment;
 
 	const db = c.env.DB;
+
+	// Pacote de notas avulsas (Pix): pago → libera na hora. Não entra nas mensalidades (Pix vencido não bloqueia a loja).
+	const pacote = lerRefPacote(p.externalReference);
+	if (pacote) {
+		const lote = await db
+			.prepare("SELECT tenant_id, id FROM nfce_creditos WHERE tenant_id = ?1 AND id = ?2 AND asaas_payment_id = ?3")
+			.bind(pacote.tenantId, pacote.loteId, p.id)
+			.first<{ tenant_id: string; id: string }>();
+		if (!lote) return c.json({ ok: true, ignorado: "pacote desconhecido" });
+		if (["PAYMENT_RECEIVED", "PAYMENT_CONFIRMED"].includes(ev.event)) await ativarLote(db, lote.tenant_id, lote.id);
+		else if (["PAYMENT_DELETED", "PAYMENT_REFUNDED"].includes(ev.event))
+			await db.prepare("UPDATE nfce_creditos SET status = 'CANCELADO' WHERE tenant_id = ?1 AND id = ?2 AND status = 'AGUARDANDO_PAGAMENTO'").bind(lote.tenant_id, lote.id).run();
+		await db.prepare("INSERT OR IGNORE INTO billing_events (id, evento) VALUES (?1, ?2)").bind(ev.id ?? `${ev.event}:${p.id}:${Date.now()}`, ev.event).run();
+		return c.json({ ok: true, pacote: true });
+	}
+
 	const loja = await db
 		.prepare("SELECT id FROM tenants WHERE (?1 IS NOT NULL AND asaas_subscription_id = ?1) OR asaas_customer_id = ?2 LIMIT 1")
 		.bind(p.subscription ?? null, p.customer)

@@ -9,6 +9,8 @@ import { traduzirRejeicao } from "../fiscal/mensagens";
 import { CRT, type Regime } from "../lib/fiscal-templates";
 import { grupoIbsCbs, hojeBrasilia, type GrupoIbsCbs } from "../fiscal/ibscbs";
 import { mensagemVigente } from "../lib/cupom";
+import { consumirNota, cotaNfce, MSG_SEM_NOTAS } from "../lib/cota-nfce";
+import { carregarPlanos } from "../lib/planos";
 
 interface TenantFiscal {
 	cnpj: string;
@@ -17,6 +19,7 @@ interface TenantFiscal {
 	uf: string;
 	regime: string;
 	ambiente: Ambiente;
+	plano: string;
 	serie_nfce: number;
 	endereco_json: string | null;
 	devnota_token_enc: string | null;
@@ -211,6 +214,20 @@ export class TenantDO extends DurableObject<Env> {
 		);
 		const consultando = anterior?.status === "PROCESSANDO";
 
+		// Cota de NFC-e (só produção): franquia do mês + notas avulsas. Sem nenhuma, não emite: a venda
+		// vira gerencial "pediu nota" (Pendências) e é convertida em NFC-e depois que o gerente comprar notas.
+		if (tenant.ambiente === "PRODUCAO") await carregarPlanos(this.env.DB);
+		if (tenant.ambiente === "PRODUCAO" && !consultando) {
+			const cota = await cotaNfce(this.env.DB, tenantId, tenant.plano);
+			if (cota.disponivel <= 0) {
+				await tdb.run(
+					"UPDATE sales SET status = 'GERENCIAL_CONCLUIDA', tipo = 'GERENCIAL', pediu_nota = 1 WHERE tenant_id = ?1 AND id = ?2 AND status = 'FISCAL_PENDENTE'",
+					saleId,
+				);
+				return { ok: false as const, status: "SEM_NOTAS", mensagem: MSG_SEM_NOTAS };
+			}
+		}
+
 		let prov: FiscalProvider;
 		try {
 			prov = await this.provider(tenant, consultando ? (anterior.emissor ?? "DEVNOTA") : tenant.emissor);
@@ -280,13 +297,15 @@ export class TenantDO extends DurableObject<Env> {
 			const sup = dadosQrDoXml(r.status === "AUTORIZADA" ? r.xml : undefined);
 			const qrcodeUrl = r.qrcodeUrl ?? sup.qrCode ?? null;
 			const autorizadoEm = new Date().toISOString();
+			// Produção: passou da franquia do mês → gasta 1 nota avulsa
+			const creditoId = tenant.ambiente === "PRODUCAO" ? await consumirNota(this.env.DB, tenantId, tenant.plano, docId) : null;
 			await tdb.batch([
 				tdb.prepare(
 					`UPDATE fiscal_docs SET status = ?3, chave = ?4, protocolo = ?5, qrcode_url = ?6, xml_r2_key = ?7, provider_ref = ?8,
-					        provider_nota_id = ?9, danfe_url = ?10, autorizado_em = ?11, url_consulta = ?12
+					        provider_nota_id = ?9, danfe_url = ?10, autorizado_em = ?11, url_consulta = ?12, credito_id = ?13
 					  WHERE tenant_id = ?1 AND id = ?2`,
 					docId, r.status, r.chave, r.status === "AUTORIZADA" ? (r.protocolo ?? null) : null, qrcodeUrl, xmlKey,
-					r.providerRef ?? null, r.notaId ?? null, r.danfeUrl ?? null, autorizadoEm, sup.urlChave,
+					r.providerRef ?? null, r.notaId ?? null, r.danfeUrl ?? null, autorizadoEm, sup.urlChave, creditoId,
 				),
 				tdb.prepare("UPDATE sales SET status = ?3 WHERE tenant_id = ?1 AND id = ?2", saleId, r.status),
 			]);

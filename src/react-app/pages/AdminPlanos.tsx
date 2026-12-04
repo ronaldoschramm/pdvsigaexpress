@@ -3,14 +3,14 @@ import { api, brl, parseCent } from "../lib/api";
 
 interface PlanoCfg { codigo: string; nome: string; precoCent: number; usuarios: number; nfceMes: number; descricao: string }
 interface Resposta {
-	planos: PlanoCfg[]; notaExtraCent: number; atualizadoEm: string | null; atualizadoPor: string | null;
+	planos: PlanoCfg[]; notaExtraCent: number; pacotesNfce: number[]; validadeCreditosDias: number; atualizadoEm: string | null; atualizadoPor: string | null;
 	desatualizadas: number; naoConferidas: number;
 }
 
 const input = "w-full rounded-lg bg-white px-3 py-2 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900";
 const reais = (cent: number) => (cent / 100).toFixed(2).replace(".", ",");
 
-/** Administração › Planos: preço, usuários, franquia de NFC-e e textos de cada plano, e o preço da nota extra. */
+/** Administração › Planos: preço, usuários, franquia de NFC-e e textos de cada plano, e as notas avulsas (preço, pacotes e validade). */
 export default function AdminPlanos() {
 	const [d, setD] = useState<Resposta | null>(null);
 	const [msg, setMsg] = useState<{ ok: boolean; texto: string } | null>(null);
@@ -28,7 +28,7 @@ export default function AdminPlanos() {
 		const num = (k: string) => Number(String(f.get(k) ?? "").replace(/\D/g, "") || "0");
 		const dinheiro = (k: string) => {
 			const v = parseCent(String(f.get(k) ?? ""));
-			if (!Number.isFinite(v) || v < 0) throw new Error(`Valor inválido em "${k.split(".")[1] === "preco" ? "preço" : "nota extra"}"`);
+			if (!Number.isFinite(v) || v < 0) throw new Error(`Valor inválido em "${k.split(".")[1] === "preco" ? "preço" : "nota avulsa"}"`);
 			return v;
 		};
 		let corpo;
@@ -47,6 +47,11 @@ export default function AdminPlanos() {
 					]),
 				),
 				notaExtraCent: dinheiro("extra.preco"),
+				pacotesNfce: String(f.get("extra.pacotes") ?? "")
+					.split(/[^\d]+/)
+					.filter(Boolean)
+					.map(Number),
+				validadeCreditosDias: num("extra.validade"),
 			};
 		} catch (err) {
 			setMsg({ ok: false, texto: (err as Error).message });
@@ -135,13 +140,28 @@ export default function AdminPlanos() {
 					))}
 				</div>
 
-				<div className="flex flex-wrap items-end gap-3 rounded-2xl bg-white p-4 ring-1 ring-slate-200">
-					<label className="block text-sm">
-						Preço de cada NFC-e além da franquia (R$)
-						<input name="extra.preco" required inputMode="decimal" defaultValue={reais(d.notaExtraCent)} className={`${input} w-40 tabular-nums`} />
-					</label>
-					<p className="flex-1 text-xs text-slate-500">Cobrada no começo do mês seguinte, numa fatura separada no Asaas. Hoje: {brl(d.notaExtraCent)} por nota.</p>
-				</div>
+				<fieldset className="space-y-2 rounded-2xl bg-white p-4 ring-1 ring-slate-200">
+					<legend className="px-1 text-xs font-semibold uppercase tracking-[0.15em] text-slate-500">Notas avulsas</legend>
+					<div className="grid gap-3 sm:grid-cols-3">
+						<label className="block text-sm">
+							Preço de cada nota (R$)
+							<input name="extra.preco" required inputMode="decimal" defaultValue={reais(d.notaExtraCent)} className={`${input} tabular-nums`} />
+						</label>
+						<label className="block text-sm">
+							Pacotes à venda (quantidades)
+							<input name="extra.pacotes" required defaultValue={d.pacotesNfce.join(", ")} className={`${input} tabular-nums`} />
+						</label>
+						<label className="block text-sm">
+							Validade (dias)
+							<input name="extra.validade" type="number" required min={1} max={3650} defaultValue={d.validadeCreditosDias} className={`${input} tabular-nums`} />
+						</label>
+					</div>
+					<p className="text-xs text-slate-500">
+						Acabou a franquia do mês, a próxima NFC-e fica bloqueada até a loja comprar um pacote por Pix (liberado na hora) ou receber cortesia (Lojas).
+						As notas avulsas não zeram no fim do mês: valem a validade acima, contada da liberação. Hoje: {d.pacotesNfce.map((q) => `${q} = ${brl(q * d.notaExtraCent)}`).join(" · ")}.
+						Mudar a validade só vale para pacotes novos.
+					</p>
+				</fieldset>
 
 				{msg && <p className={`whitespace-pre-line rounded-lg p-3 text-sm ${msg.ok ? "bg-emerald-50 text-emerald-800" : "bg-red-50 text-red-800"}`}>{msg.texto}</p>}
 

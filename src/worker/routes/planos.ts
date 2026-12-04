@@ -6,6 +6,7 @@ import { requireGerente } from "../middleware/auth";
 import { carregarPlanos, CODIGOS_PLANO, codigoPlano, contaDoMes, definirTabela, mesBrasilia, mesclarTabela, planoDe, SQL_NFCE_MES, tabelaPlanos, type CodigoPlano, type TabelaPlanos } from "../lib/planos";
 import { hojeBrasilia, primeiroVencimento, proximoDia, situacao, somaDias, SQL_ATRASO, TESTE_DIAS, CARENCIA_DIAS } from "../lib/cobranca";
 import { asaas, asaasConfigurado, gravarPagamento, sincronizarAssinatura, type AsaasPagamento } from "../lib/asaas";
+import { cotaNfce, lerRefPacote } from "../lib/cota-nfce";
 
 /** Situação da cobrança da loja da sessão (teste, em dia, atrasada, bloqueada). */
 export async function situacaoDaLoja(c: Context<AppEnv>) {
@@ -65,6 +66,30 @@ async function assinaturasDesatualizadas(db: D1Database, t: TabelaPlanos) {
 	return { desatualizadas: l.length, naoConferidas: l.filter((x) => x.assinatura_valor_cent === null).length };
 }
 
+/** Cliente da loja no Asaas (cria na 1ª cobrança: assinatura ou pacote de notas). */
+export async function garantirClienteAsaas(
+	env: Env,
+	tenantId: string,
+	t: { cnpj: string; razao_social: string; telefone: string | null; asaas_customer_id: string | null },
+	emailUserId?: string,
+) {
+	if (t.asaas_customer_id) return t.asaas_customer_id;
+	const db = env.DB;
+	// e-mail de cobrança: quem pediu, ou (pelo administrador) o gerente mais antigo da loja
+	const g = emailUserId
+		? await db.prepare("SELECT email FROM users WHERE tenant_id = ?1 AND id = ?2").bind(tenantId, emailUserId).first<{ email: string | null }>()
+		: await db
+				.prepare("SELECT email FROM users WHERE tenant_id = ?1 AND papel = 'GERENTE' AND ativo = 1 AND email IS NOT NULL ORDER BY criado_em LIMIT 1")
+				.bind(tenantId)
+				.first<{ email: string | null }>();
+	const novo = await asaas<{ id: string }>(env, "POST", "/customers", {
+		name: t.razao_social, cpfCnpj: t.cnpj, email: g?.email ?? undefined, mobilePhone: t.telefone || undefined, externalReference: tenantId,
+	});
+	// grava já: se a cobrança falhar, a próxima tentativa reaproveita o cliente (o Asaas aceita duplicados)
+	await db.prepare("UPDATE tenants SET asaas_customer_id = ?2 WHERE id = ?1").bind(tenantId, novo.id).run();
+	return novo.id;
+}
+
 export async function assinarLoja(env: Env, tenantId: string, plano: CodigoPlano, quem: { userId: string; nome: string; emailUserId?: string; admin?: boolean }) {
 	const db = env.DB;
 	const t = await db
@@ -81,22 +106,7 @@ export async function assinarLoja(env: Env, tenantId: string, plano: CodigoPlano
 	const valorCent = planoDe(plano).precoCent;
 	const valor = valorCent / 100;
 
-	let cliente = t.asaas_customer_id;
-	if (!cliente) {
-		// e-mail de cobrança: o gerente que assinou, ou (pelo administrador) o gerente mais antigo da loja
-		const g = quem.emailUserId
-			? await db.prepare("SELECT email FROM users WHERE tenant_id = ?1 AND id = ?2").bind(tenantId, quem.emailUserId).first<{ email: string | null }>()
-			: await db
-					.prepare("SELECT email FROM users WHERE tenant_id = ?1 AND papel = 'GERENTE' AND ativo = 1 AND email IS NOT NULL ORDER BY criado_em LIMIT 1")
-					.bind(tenantId)
-					.first<{ email: string | null }>();
-		const novo = await asaas<{ id: string }>(env, "POST", "/customers", {
-			name: t.razao_social, cpfCnpj: t.cnpj, email: g?.email ?? undefined, mobilePhone: t.telefone || undefined, externalReference: tenantId,
-		});
-		cliente = novo.id;
-		// grava já: se a assinatura falhar, a próxima tentativa reaproveita o cliente (o Asaas aceita duplicados)
-		await db.prepare("UPDATE tenants SET asaas_customer_id = ?2 WHERE id = ?1").bind(tenantId, cliente).run();
-	}
+	const cliente = await garantirClienteAsaas(env, tenantId, t, quem.emailUserId);
 
 	let assinatura = t.asaas_subscription_id;
 	if (!assinatura) {
@@ -154,7 +164,7 @@ export const planoRoutes = new Hono<AppEnv>().get("/", requireGerente, async (c)
 		if (t?.asaas_customer_id) {
 			// cobranças avulsas (notas extras) desta loja
 			const r = await asaas<{ data: AsaasPagamento[] }>(c.env, "GET", `/payments?customer=${encodeURIComponent(t.asaas_customer_id)}&limit=20`);
-			const avulsas = (r.data ?? []).filter((p) => !p.subscription);
+			const avulsas = (r.data ?? []).filter((p) => !p.subscription && !lerRefPacote(p.externalReference));
 			if (avulsas.length) await c.env.DB.batch(avulsas.map((p) => gravarPagamento(c.env.DB, c.get("auth").tenantId, p)));
 		}
 		return c.json({ ok: true, cobranca: await situacaoDaLoja(c) });
@@ -177,7 +187,9 @@ export const adminRoutes = new Hono<AppEnv>()
 			            AND (b.status = 'OVERDUE' OR (b.status = 'PENDING' AND b.vencimento < ?3))) AS atraso,
 			        (SELECT COUNT(*) FROM users u WHERE u.tenant_id = t.id AND u.ativo = 1) AS usuarios,
 			        (SELECT COUNT(*) FROM fiscal_docs f WHERE f.tenant_id = t.id AND f.ambiente = 'PRODUCAO'
-			            AND f.status IN ('AUTORIZADA','CANCELANDO','CANCELADA') AND f.autorizado_em >= ?1 AND f.autorizado_em < ?2) AS nfce,
+			            AND f.status IN ('AUTORIZADA','CANCELANDO','CANCELADA') AND f.credito_id IS NULL AND f.autorizado_em >= ?1 AND f.autorizado_em < ?2) AS nfce,
+			        (SELECT COALESCE(SUM(k.quantidade - k.usados), 0) FROM nfce_creditos k WHERE k.tenant_id = t.id AND k.status = 'ATIVO'
+			            AND k.usados < k.quantidade AND k.expira_em > strftime('%Y-%m-%dT%H:%M:%fZ','now')) AS avulsas,
 			        (SELECT MAX(s.criado_em) FROM sales s WHERE s.tenant_id = t.id) AS ultima_venda
 			   FROM tenants t WHERE t.ativo = 1 ORDER BY t.criado_em DESC`,
 		)
@@ -230,6 +242,57 @@ export const adminRoutes = new Hono<AppEnv>()
 		]);
 		return c.json({ ok: true });
 	})
+	/** Notas avulsas da loja (saldo e lotes), para a tela Lojas. */
+	.get("/lojas/:id/nfce-creditos", async (c) => {
+		const id = c.req.param("id");
+		const t = await c.env.DB.prepare("SELECT plano FROM tenants WHERE id = ?1").bind(id).first<{ plano: string }>();
+		if (!t) throw new HTTPException(404, { message: "Loja não encontrada" });
+		await carregarPlanos(c.env.DB);
+		const { results } = await c.env.DB.prepare(
+			`SELECT id, origem, quantidade, usados, valor_cent, status, validade_dias, expira_em, criado_em, criado_por, observacao
+			   FROM nfce_creditos WHERE tenant_id = ?1 AND status <> 'AGUARDANDO_PAGAMENTO' ORDER BY criado_em DESC LIMIT 30`,
+		).bind(id).all();
+		return c.json({ cota: await cotaNfce(c.env.DB, id, t.plano), lotes: results, validadeDias: tabelaPlanos().validadeCreditosDias });
+	})
+	/** Cortesia: notas avulsas liberadas na hora, sem cobrança. */
+	.post("/lojas/:id/nfce-cortesia", async (c) => {
+		const d = z
+			.object({
+				quantidade: z.number().int().min(1, "Quantidade mínima: 1 nota").max(10_000),
+				validadeDias: z.number().int().min(1).max(3650).optional(),
+				observacao: z.string().trim().max(200).optional(),
+			})
+			.parse(await c.req.json());
+		const id = c.req.param("id");
+		const t = await c.env.DB.prepare("SELECT plano FROM tenants WHERE id = ?1").bind(id).first<{ plano: string }>();
+		if (!t) throw new HTTPException(404, { message: "Loja não encontrada" });
+		await carregarPlanos(c.env.DB);
+		const dias = d.validadeDias ?? tabelaPlanos().validadeCreditosDias;
+		const loteId = crypto.randomUUID();
+		const { userId, nome } = c.get("auth");
+		await c.env.DB.batch([
+			c.env.DB.prepare(
+				`INSERT INTO nfce_creditos (tenant_id, id, origem, quantidade, valor_cent, status, validade_dias, expira_em, ativado_em, criado_por, observacao)
+				 VALUES (?1, ?2, 'CORTESIA', ?3, 0, 'ATIVO', ?4, strftime('%Y-%m-%dT%H:%M:%fZ','now', '+' || ?4 || ' days'), strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?5, ?6)`,
+			).bind(id, loteId, d.quantidade, dias, nome, d.observacao || null),
+			c.env.DB.prepare("INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, 'NFCE_CORTESIA', ?4, ?5)").bind(
+				id, crypto.randomUUID(), userId, loteId, JSON.stringify({ quantidade: d.quantidade, validadeDias: dias, observacao: d.observacao ?? null, por: nome }),
+			),
+		]);
+		return c.json({ ok: true, id: loteId, cota: await cotaNfce(c.env.DB, id, t.plano) }, 201);
+	})
+	/** Tira o saldo restante de uma cortesia dada por engano. */
+	.delete("/lojas/:id/nfce-creditos/:lote", async (c) => {
+		const id = c.req.param("id");
+		const r = await c.env.DB.prepare(
+			"UPDATE nfce_creditos SET status = 'CANCELADO' WHERE tenant_id = ?1 AND id = ?2 AND origem = 'CORTESIA' AND status = 'ATIVO'",
+		).bind(id, c.req.param("lote")).run();
+		if (!r.meta.changes) throw new HTTPException(404, { message: "Cortesia não encontrada ou já encerrada" });
+		await c.env.DB.prepare("INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, 'NFCE_CORTESIA_CANCELADA', ?4, ?5)")
+			.bind(id, crypto.randomUUID(), c.get("auth").userId, c.req.param("lote"), JSON.stringify({ por: c.get("auth").nome }))
+			.run();
+		return c.json({ ok: true });
+	})
 	/** Tabela de planos (Administração › Planos) e quantas assinaturas no Asaas estão com valor diferente do plano. */
 	.get("/planos", async (c) => {
 		const t = await carregarPlanos(c.env.DB, true);
@@ -237,6 +300,8 @@ export const adminRoutes = new Hono<AppEnv>()
 		return c.json({
 			planos: CODIGOS_PLANO.map((codigo) => ({ codigo, ...t.planos[codigo] })),
 			notaExtraCent: t.notaExtraCent,
+			pacotesNfce: t.pacotesNfce,
+			validadeCreditosDias: t.validadeCreditosDias,
 			atualizadoEm: cfg?.atualizado_em ?? null,
 			atualizadoPor: cfg?.atualizado_por ?? null,
 			...(await assinaturasDesatualizadas(c.env.DB, t)),
@@ -254,7 +319,13 @@ export const adminRoutes = new Hono<AppEnv>()
 		const d = z
 			.object({
 				planos: z.object({ BASICO: plano, ESSENCIAL: plano, PRATA: plano }),
-				notaExtraCent: z.number().int().min(0).max(10_000),
+				notaExtraCent: z.number().int().min(1, "Preço da nota avulsa deve ser maior que zero").max(10_000),
+				pacotesNfce: z
+					.array(z.number().int().min(1).max(10_000))
+					.min(1, "Informe ao menos um pacote de notas")
+					.max(8, "No máximo 8 pacotes")
+					.transform((a) => [...new Set(a)].sort((x, y) => x - y)),
+				validadeCreditosDias: z.number().int().min(1, "Validade mínima de 1 dia").max(3650),
 			})
 			.parse(await c.req.json());
 		const antes = await carregarPlanos(c.env.DB, true);

@@ -61,7 +61,7 @@ export function TermosDeUso() {
 				<p>O Lojista é responsável pelos dados informados no cadastro, por manter em sigilo as senhas e PINs de seus usuários e por tudo o que for feito com eles. Avise-nos imediatamente em caso de uso não autorizado.</p>
 			</Secao>
 			<Secao t="3. Teste grátis, planos e pagamento">
-				<p>A loja começa com 14 dias de teste grátis. Depois disso o uso depende da assinatura de um plano, cobrado mensalmente por Pix, boleto ou cartão através do nosso intermediador de pagamentos. NFC-e emitidas além da franquia do plano são cobradas na mensalidade seguinte, pelo valor informado na tela do plano.</p>
+				<p>A loja começa com 14 dias de teste grátis. Depois disso o uso depende da assinatura de um plano, cobrado mensalmente por Pix, boleto ou cartão através do nosso intermediador de pagamentos. Quando a franquia mensal de NFC-e do plano acaba, novas notas dependem de notas avulsas, compradas em pacotes por Pix pelo valor informado na tela do plano; elas valem pelo prazo informado nessa tela, contado da liberação, não são reembolsáveis e a mensalidade não muda.</p>
 				<p>Sem pagamento após 5 dias de carência, o acesso fica bloqueado (as vendas já feitas sem internet continuam sendo enviadas) até a regularização. Preços podem ser reajustados com aviso prévio de 30 dias.</p>
 			</Secao>
 			<Secao t="4. Responsabilidade fiscal do Lojista">
