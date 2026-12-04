@@ -169,6 +169,14 @@ r = await A("/sales/sync", { body: { sales: [{ id: crypto.randomUUID(), tipo: "G
 ok(r.json.result[0].ok, "operador: desconto dentro do limite aceito");
 ok((await A("/auth/me")).json.user.limiteDescontoPct === 5, "me informa o limite de desconto do operador");
 
+// Planos públicos para o site (sem login, CORS só para sigacerto.com.br)
+{
+	const rp = await fetch(BASE + "/publico/planos", { headers: { Origin: "https://sigacerto.com.br" } });
+	const jp = await rp.json();
+	ok(rp.status === 200 && jp.planos.length === 3 && jp.testeDias === 14 && jp.pacotesNfce.length > 0 && rp.headers.get("access-control-allow-origin") === "https://sigacerto.com.br", "planos públicos para o site, com CORS do sigacerto.com.br");
+	ok(!(await fetch(BASE + "/publico/planos", { headers: { Origin: "https://outro.site" } })).headers.get("access-control-allow-origin"), "outro site não recebe CORS");
+}
+
 // Configurações da loja + proteção de produção
 r = await M("/tenant");
 ok(r.json.tenant.ambiente === "SANDBOX", "loja nova começa em modo treino (SANDBOX)");

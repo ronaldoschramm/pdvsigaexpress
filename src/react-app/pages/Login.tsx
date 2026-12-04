@@ -28,7 +28,8 @@ function CampoSenha(props: { name: string; placeholder: string; minLength?: numb
 }
 
 export default function Login({ onEntrou }: { onEntrou: () => void }) {
-	const [modo, setModo] = useState<"login" | "criar" | "esqueci">("login");
+	// Link do site (…/?cadastro) abre direto o cadastro da loja
+	const [modo, setModo] = useState<"login" | "criar" | "esqueci">(() => (new URLSearchParams(location.search).has("cadastro") ? "criar" : "login"));
 	const [aviso, setAviso] = useState("");
 	const [erro, setErro] = useState("");
 	const [enviando, setEnviando] = useState(false);

@@ -3,7 +3,9 @@ import { estoqueRoutes } from "./routes/estoque";
 import { clienteRoutes } from "./routes/clientes";
 import { webhookAsaas } from "./routes/webhook-asaas";
 import { cobrarNotasExtras } from "./lib/extras";
-import { carregarPlanos } from "./lib/planos";
+import { carregarPlanos, CODIGOS_PLANO, tabelaPlanos } from "./lib/planos";
+import { TESTE_DIAS } from "./lib/cobranca";
+import { cors } from "hono/cors";
 import { adminRoutes, planoRoutes } from "./routes/planos";
 import { creditosRoutes } from "./routes/creditos";
 import { HTTPException } from "hono/http-exception";
@@ -42,6 +44,26 @@ app.use("*", async (c, next) => {
 });
 app.route("/auth", authRoutes);
 app.route("/webhooks/asaas", webhookAsaas);
+
+/**
+ * Planos para o site (sigacerto.com.br/pdv): sem login, só dados públicos de preço.
+ * Sai da mesma tabela da Administração › Planos, então o site acompanha as mudanças.
+ */
+app.use(
+	"/publico/*",
+	cors({ origin: ["https://sigacerto.com.br", "https://www.sigacerto.com.br", "http://localhost:8080"], allowMethods: ["GET"], maxAge: 86400 }),
+);
+app.get("/publico/planos", (c) => {
+	const t = tabelaPlanos();
+	c.header("Cache-Control", "public, max-age=300");
+	return c.json({
+		planos: CODIGOS_PLANO.map((codigo) => ({ codigo, ...t.planos[codigo] })),
+		notaAvulsaCent: t.notaExtraCent,
+		pacotesNfce: t.pacotesNfce,
+		validadeAvulsasDias: t.validadeCreditosDias,
+		testeDias: TESTE_DIAS,
+	});
+});
 
 // Tudo abaixo exige sessão e roda preso ao tenant da sessão.
 app.use("/*", requireAuth);
