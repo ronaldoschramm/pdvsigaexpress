@@ -98,7 +98,7 @@ export function prontidaoIbsCbs(loja: LojaIbsCbs, perfis: (PerfilIbsCbs & { nome
 		if (e) pendencias.push(`Perfil "${p.nome}": ${e}`);
 	}
 	if (loja.regime === "SIMPLES" && (loja.ibs_simples_pct == null || loja.cbs_simples_pct == null)) {
-		pendencias.push("Informe as alíquotas efetivas do IBS e da CBS no DAS (a partir de 01/01/2027), ou configure o padrão no painel da DevNota");
+		pendencias.push("Informe as alíquotas efetivas do IBS e da CBS no DAS (a partir de 01/01/2027), ou configure o padrão no ambiente criptografado");
 	}
 	if (loja.regime === "NORMAL" && loja.cbs_pct == null) pendencias.push("Informe a alíquota da CBS (obrigatória a partir de 01/01/2027)");
 	return { aplicavel: true, pendencias };

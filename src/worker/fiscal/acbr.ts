@@ -529,12 +529,12 @@ export class AcbrProvider implements FiscalProvider {
 		const onde = this.ambiente === "prod" ? "produção" : "homologação";
 		try {
 			const emp = await this.api.call("GET", `/empresas/${this.cnpj}`);
-			if (emp.status === 404) return { ok: false, mensagem: `ACBr API (${onde}) conectada, mas a loja ainda não foi cadastrada lá: salve o Cadastro fiscal` };
+			if (emp.status === 404) return { ok: false, mensagem: `Ambiente criptografado (${onde}) conectado, mas a loja ainda não foi cadastrada: salve o Cadastro fiscal` };
 			if (emp.status !== 200) return { ok: false, mensagem: mensagemErro(emp) };
 			const cert = await this.api.call("GET", `/empresas/${this.cnpj}/certificado`);
-			if (cert.status !== 200) return { ok: false, mensagem: `ACBr API (${onde}): loja cadastrada, mas falta enviar o certificado digital` };
+			if (cert.status !== 200) return { ok: false, mensagem: `Ambiente criptografado (${onde}): loja cadastrada, mas falta enviar o certificado digital` };
 			const validade = String((cert.json as { not_valid_after?: string }).not_valid_after ?? "").slice(0, 10);
-			return { ok: true, mensagem: `Conectado à ACBr API (${onde})${validade ? ` · certificado válido até ${validade.split("-").reverse().join("/")}` : ""}` };
+			return { ok: true, mensagem: `Conectado ao ambiente criptografado (${onde})${validade ? ` · certificado válido até ${validade.split("-").reverse().join("/")}` : ""}` };
 		} catch (e) {
 			return { ok: false, mensagem: (e as Error).message };
 		}

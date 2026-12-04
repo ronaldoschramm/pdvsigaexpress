@@ -77,7 +77,7 @@ export default function CadastroFiscal({ onSalvo }: { onSalvo: () => void }) {
 					municipio: f.municipio, codigoIbge: f.codigoIbge, regimeNormal: f.regimeNormal || null, csc,
 				},
 			});
-			setMsg({ ok: true, texto: r.enviadoDevnota ? `Cadastro salvo e enviado para a ${sit?.emissor ?? "DevNota"}` : (r.aviso ?? "Cadastro salvo") });
+			setMsg({ ok: true, texto: r.enviadoDevnota ? "Cadastro salvo e enviado ao ambiente criptografado" : (r.aviso ?? "Cadastro salvo") });
 			await carregar();
 			onSalvo();
 		} catch (err) {
@@ -104,7 +104,7 @@ export default function CadastroFiscal({ onSalvo }: { onSalvo: () => void }) {
 		setOcupado(true);
 		try {
 			const r = await api<{ validade: string | null }>("/tenant/fiscal/certificado", { method: "POST", body: { arquivoBase64, senha: senhaEl.value } });
-			setMsgCert({ ok: true, texto: `Certificado enviado à ${sit?.emissor ?? "DevNota"}${r.validade ? ` · válido até ${r.validade.split("-").reverse().join("/")}` : ""}` });
+			setMsgCert({ ok: true, texto: `Certificado enviado ao ambiente criptografado${r.validade ? ` · válido até ${r.validade.split("-").reverse().join("/")}` : ""}` });
 			el.reset();
 			await carregar();
 			onSalvo();
@@ -119,7 +119,6 @@ export default function CadastroFiscal({ onSalvo }: { onSalvo: () => void }) {
 	if (!cad) return <section className="rounded-xl bg-white p-5 shadow"><Msg m={msg} />{!msg && <p className="text-slate-500">Carregando cadastro fiscal…</p>}</section>;
 
 	const dias = diasParaVencer(cad.certificado_validade);
-	const emissor = sit?.emissor ?? "DevNota";
 	const cadastrado = sit?.cadastrado ?? !!cad.devnota_company_uuid;
 	return (
 		<>
@@ -127,7 +126,7 @@ export default function CadastroFiscal({ onSalvo }: { onSalvo: () => void }) {
 				<div>
 					<h2 className="text-lg font-semibold">Cadastro fiscal</h2>
 					<p className="text-xs text-slate-500">
-						Estes dados vão para a {emissor}, que emite as NFC-e da loja. Não é preciso ter conta lá.
+						Estes dados vão para o ambiente criptografado que emite as NFC-e da loja.
 					</p>
 				</div>
 				{sit?.prontidao && (
@@ -135,8 +134,8 @@ export default function CadastroFiscal({ onSalvo }: { onSalvo: () => void }) {
 						<strong>NFC-e:</strong> Homologação: {pend(sit.prontidao.homologacao)} · Produção: {pend(sit.prontidao.producao)}
 					</div>
 				)}
-				{sit?.erro && <p className="rounded bg-amber-50 p-2 text-xs text-amber-900">Não foi possível consultar a {emissor}: {sit.erro}</p>}
-				{!sit?.configurada && <p className="rounded bg-amber-50 p-2 text-xs text-amber-900">A {emissor} ainda não está ligada na plataforma: os dados ficam salvos no PDV e são enviados depois.</p>}
+				{sit?.erro && <p className="rounded bg-amber-50 p-2 text-xs text-amber-900">Não foi possível consultar o ambiente criptografado: {sit.erro}</p>}
+				{!sit?.configurada && <p className="rounded bg-amber-50 p-2 text-xs text-amber-900">O ambiente criptografado ainda não está ligado na plataforma: os dados ficam salvos no PDV e são enviados depois.</p>}
 
 				<div className="grid grid-cols-2 gap-2">
 					<label className="col-span-2 block text-sm">Razão social<input name="razaoSocial" required defaultValue={cad.razao_social} className={input} /></label>
@@ -169,7 +168,7 @@ export default function CadastroFiscal({ onSalvo }: { onSalvo: () => void }) {
 
 				<h3 className="pt-2 text-sm font-semibold">CSC da NFC-e {cad.csc_configurado ? <span className="font-normal text-emerald-700">· já enviado ✓</span> : null}</h3>
 				<p className="text-xs text-slate-500">
-					Código de Segurança do Contribuinte, gerado no site da SEFAZ do seu estado. Fica guardado só na {emissor}.
+					Código de Segurança do Contribuinte, gerado no site da SEFAZ do seu estado. Fica guardado só no ambiente criptografado.
 					{cad.csc_configurado ? " Deixe em branco para manter o atual." : ""}
 				</p>
 				<div className="grid grid-cols-6 gap-2">
@@ -181,7 +180,7 @@ export default function CadastroFiscal({ onSalvo }: { onSalvo: () => void }) {
 
 				<Msg m={msg} />
 				<button disabled={ocupado} className="w-full rounded-xl bg-slate-900 py-3 font-semibold text-white disabled:opacity-50">
-					{ocupado ? "Enviando…" : cadastrado ? `Salvar e atualizar na ${emissor}` : `Salvar e cadastrar na ${emissor}`}
+					{ocupado ? "Enviando…" : cadastrado ? "Salvar e atualizar no ambiente criptografado" : "Salvar e cadastrar no ambiente criptografado"}
 				</button>
 			</form>
 
@@ -195,7 +194,7 @@ export default function CadastroFiscal({ onSalvo }: { onSalvo: () => void }) {
 							: `Válido até ${cad.certificado_validade!.split("-").reverse().join("/")} (${dias} dias).`}
 				</p>
 				<p className="text-xs text-slate-500">
-					O arquivo e a senha vão direto para a {emissor}, que guarda o certificado criptografado. O PDV não grava nenhum dos dois.
+					O arquivo e a senha vão direto para o ambiente criptografado, que guarda o certificado protegido. O PDV não grava nenhum dos dois.
 				</p>
 				{!cadastrado ? (
 					<p className="text-sm text-slate-500">Salve o cadastro fiscal acima antes de enviar o certificado.</p>

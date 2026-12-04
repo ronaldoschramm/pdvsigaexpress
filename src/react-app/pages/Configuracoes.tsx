@@ -135,22 +135,22 @@ export default function Configuracoes({ onSalvo }: { onSalvo: () => void }) {
 				</section>
 
 				<section className="space-y-2 rounded-xl bg-white p-5 shadow">
-					<h2 className="text-lg font-semibold">Integração DevNota</h2>
+					<h2 className="text-lg font-semibold">Ambiente criptografado</h2>
 					<div className="text-sm">
-						Empresa na DevNota
+						Empresa no ambiente criptografado
 						<p className="mt-1 rounded bg-slate-50 px-3 py-2 font-mono text-xs text-slate-700">
 							{t.devnota_company_uuid ?? <span className="font-sans text-slate-500">ainda não cadastrada: salve o Cadastro fiscal abaixo</span>}
 						</p>
 					</div>
 					<label className="block text-sm">
 						Token de API próprio da loja (opcional)
-						<input name="devnotaToken" type="password" autoComplete="off" placeholder={t.devnota_token_proprio ? "•••••• (configurado — deixe vazio para manter)" : tokenPlataforma ? "vazio = usa o token da plataforma" : "cole o token da DevNota"} className={`${input} font-mono`} />
+						<input name="devnotaToken" type="password" autoComplete="off" placeholder={t.devnota_token_proprio ? "•••••• (configurado — deixe vazio para manter)" : tokenPlataforma ? "vazio = usa o token da plataforma" : "cole o token"} className={`${input} font-mono`} />
 					</label>
 					<p className="text-xs text-slate-500">
 						Token da plataforma: {tokenPlataforma ? "configurado" : "não configurado"} · Token próprio: {t.devnota_token_proprio ? "configurado" : "não"}
 					</p>
 					<button type="button" onClick={testar} disabled={testando} className="rounded bg-slate-200 px-3 py-1.5 text-sm hover:bg-slate-300 disabled:opacity-50">
-						{testando ? "Testando…" : "Testar conexão com a DevNota"}
+						{testando ? "Testando…" : "Testar conexão com o ambiente criptografado"}
 					</button>
 					{diag && <p className={`rounded p-2 text-sm ${diag.ok ? "bg-emerald-50 text-emerald-800" : "bg-red-50 text-red-800"}`}>{diag.mensagem}</p>}
 				</section>

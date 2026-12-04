@@ -374,12 +374,12 @@ export class DevNotaProvider implements FiscalProvider {
 	/** Diagnóstico para a tela de configuração: token válido? empresa encontrada e pronta para NFC-e? */
 	async diagnostico(): Promise<{ ok: boolean; mensagem: string; empresa?: unknown }> {
 		const { status, json } = await this.call("GET", "/v2/empresas");
-		if (status === 401) return { ok: false, mensagem: "Token da DevNota inválido" };
+		if (status === 401) return { ok: false, mensagem: "Token do ambiente criptografado inválido" };
 		if (status === 403) return { ok: true, mensagem: "Token aceito (sem permissão 'administrar' para listar empresas; a emissão pode funcionar mesmo assim)" };
-		if (status !== 200 || !Array.isArray(json)) return { ok: false, mensagem: `Resposta inesperada da DevNota (HTTP ${status})` };
+		if (status !== 200 || !Array.isArray(json)) return { ok: false, mensagem: `Resposta inesperada do ambiente criptografado (HTTP ${status})` };
 		if (!this.companyUuid) return { ok: true, mensagem: `Token válido. ${json.length} empresa(s) na conta. Informe o UUID da empresa desta loja para sair do sandbox.` };
 		const emp = (json as { uuid: string }[]).find((e) => e.uuid === this.companyUuid);
-		if (!emp) return { ok: false, mensagem: "Token válido, mas a empresa (UUID) não foi encontrada nesta conta DevNota" };
-		return { ok: true, mensagem: "Conectado à DevNota", empresa: emp };
+		if (!emp) return { ok: false, mensagem: "Token válido, mas a empresa (UUID) não foi encontrada no ambiente criptografado" };
+		return { ok: true, mensagem: "Conectado ao ambiente criptografado", empresa: emp };
 	}
 }

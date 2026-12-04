@@ -97,7 +97,7 @@ export default function ReformaTributaria() {
 							</label>
 						</div>
 						<p className="text-xs text-slate-500">
-							No Simples o IBS e a CBS são pagos no DAS; a nota só informa a parcela de cada um (depende do anexo e da faixa de faturamento). O contador calcula. Se preferir, deixe em branco e configure o padrão no painel da DevNota (Editar empresa › IBS/CBS).
+							No Simples o IBS e a CBS são pagos no DAS; a nota só informa a parcela de cada um (depende do anexo e da faixa de faturamento). O contador calcula. Se preferir, deixe em branco e configure o padrão no ambiente criptografado.
 						</p>
 					</>
 				) : (

@@ -311,7 +311,7 @@ const tenantSettingsSchema = z.object({
 		.transform((s) => s.replace(/\D/g, ""))
 		.pipe(z.string().regex(/^(\d{10,11})?$/, "Telefone inválido: use DDD + número"))
 		.optional(),
-	devnotaCompanyUuid: z.union([z.string().uuid("UUID da empresa DevNota inválido"), z.literal("")]).optional(),
+	devnotaCompanyUuid: z.union([z.string().uuid("UUID da empresa no ambiente criptografado inválido"), z.literal("")]).optional(),
 	/** Token próprio da loja (opcional). Sem ele, vale o token da plataforma (secret DEVNOTA_TOKEN). "" remove. */
 	devnotaToken: z.union([z.string().min(10), z.literal("")]).optional(),
 });
@@ -331,7 +331,7 @@ export const tenantRoutes = new Hono<AppEnv>()
 			const t = await tdb.tenant<{ ie: string | null; devnota_company_uuid: string | null }>("ie, devnota_company_uuid");
 			const ie = s.ie ?? t?.ie;
 			const comp = s.devnotaCompanyUuid ?? t?.devnota_company_uuid;
-			if (!ie || !comp) throw new HTTPException(422, { message: "Para ativar PRODUÇÃO informe a Inscrição Estadual e o UUID da empresa na DevNota" });
+			if (!ie || !comp) throw new HTTPException(422, { message: "Para ativar PRODUÇÃO informe a Inscrição Estadual e o UUID da empresa no ambiente criptografado" });
 		}
 		const token = s.devnotaToken ? await encryptSecret(c.env, s.devnotaToken) : null;
 		await c.env.DB.prepare(

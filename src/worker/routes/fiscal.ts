@@ -54,13 +54,13 @@ const COLS =
 	"cnpj, razao_social, nome_fantasia, ie, uf, regime, regime_normal, email_fiscal, cnae, cep, logradouro, numero, complemento, bairro, municipio, codigo_ibge, devnota_company_uuid, devnota_token_enc, csc_configurado, certificado_validade, emissor, telefone";
 
 const devnotaFalhou = (e: unknown): never => {
-	if (e instanceof DevNotaErro) throw new HTTPException(e.status === 422 ? 422 : 502, { message: `DevNota: ${e.message}` });
-	throw new HTTPException(502, { message: `Não foi possível falar com a DevNota: ${(e as Error).message}` });
+	if (e instanceof DevNotaErro) throw new HTTPException(e.status === 422 ? 422 : 502, { message: `Ambiente criptografado: ${e.message}` });
+	throw new HTTPException(502, { message: `Não foi possível falar com o ambiente criptografado: ${(e as Error).message}` });
 };
 
 const acbrFalhou = (e: unknown): never => {
-	if (e instanceof AcbrErro) throw new HTTPException(e.status === 400 || e.status === 422 ? 422 : 502, { message: `ACBr API: ${e.message}` });
-	throw new HTTPException(502, { message: `Não foi possível falar com a ACBr API: ${(e as Error).message}` });
+	if (e instanceof AcbrErro) throw new HTTPException(e.status === 400 || e.status === 422 ? 422 : 502, { message: `Ambiente criptografado: ${e.message}` });
+	throw new HTTPException(502, { message: `Não foi possível falar com o ambiente criptografado: ${(e as Error).message}` });
 };
 
 /** Ambientes da ACBr com credencial na plataforma (a empresa é cadastrada em cada um). */
@@ -156,8 +156,8 @@ export const fiscalRoutes = new Hono<AppEnv>()
 
 		if (t.emissor === "ACBR") {
 			const clientes = clientesAcbr(c.env);
-			if (!clientes.length) return c.json({ ok: true, enviadoDevnota: false, aviso: "Dados salvos no PDV. A ACBr API ainda não está configurada na plataforma, então nada foi enviado." });
-			if (!d.email) throw new HTTPException(422, { message: "Informe o e-mail da empresa (a ACBr API exige)" });
+			if (!clientes.length) return c.json({ ok: true, enviadoDevnota: false, aviso: "Dados salvos no PDV. O ambiente criptografado ainda não está configurado na plataforma, então nada foi enviado." });
+			if (!d.email) throw new HTTPException(422, { message: "Informe o e-mail da empresa (o ambiente criptografado exige)" });
 			let csc = !!t.csc_configurado;
 			try {
 				for (const api of clientes) {
@@ -180,7 +180,7 @@ export const fiscalRoutes = new Hono<AppEnv>()
 
 		const cred = await credenciaisDevNota(c.env, t.devnota_token_enc);
 		if (!cred) {
-			return c.json({ ok: true, enviadoDevnota: false, aviso: "Dados salvos no PDV. A DevNota ainda não está configurada na plataforma, então nada foi enviado." });
+			return c.json({ ok: true, enviadoDevnota: false, aviso: "Dados salvos no PDV. O ambiente criptografado ainda não está configurado na plataforma, então nada foi enviado." });
 		}
 
 		const dados: DadosEmpresa = {
@@ -224,7 +224,7 @@ export const fiscalRoutes = new Hono<AppEnv>()
 		const t = (await c.get("tdb").tenant<TenantCad>(COLS))!;
 		if (t.emissor === "ACBR") {
 			const clientes = clientesAcbr(c.env);
-			if (!clientes.length) throw new HTTPException(409, { message: "A ACBr API ainda não está configurada na plataforma" });
+			if (!clientes.length) throw new HTTPException(409, { message: "O ambiente criptografado ainda não está configurado na plataforma" });
 			let validade: string | null = null;
 			try {
 				for (const api of clientes) {
@@ -242,7 +242,7 @@ export const fiscalRoutes = new Hono<AppEnv>()
 			return c.json({ ok: true, validade });
 		}
 		const cred = await credenciaisDevNota(c.env, t.devnota_token_enc);
-		if (!cred) throw new HTTPException(409, { message: "A DevNota ainda não está configurada na plataforma" });
+		if (!cred) throw new HTTPException(409, { message: "O ambiente criptografado ainda não está configurado na plataforma" });
 		if (!t.devnota_company_uuid) throw new HTTPException(409, { message: "Salve o cadastro fiscal antes de enviar o certificado" });
 
 		let r: { validade: string; ativo: boolean };

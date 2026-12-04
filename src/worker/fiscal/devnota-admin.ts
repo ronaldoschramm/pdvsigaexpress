@@ -50,8 +50,8 @@ async function chamar<T>(c: DevNotaCreds, method: string, path: string, body?: u
 	if (json.errors && typeof json.errors === "object") {
 		msg = Object.values(json.errors as Record<string, string[]>).flat().join(" | ");
 	}
-	if (res.status === 401) msg = "Token da DevNota inválido";
-	if (res.status === 403) msg = "O token da DevNota não tem a permissão 'administrar' (necessária para cadastrar empresa e certificado)";
+	if (res.status === 401) msg = "Token do ambiente criptografado inválido";
+	if (res.status === 403) msg = "O token do ambiente criptografado não tem a permissão 'administrar' (necessária para cadastrar empresa e certificado)";
 	throw new DevNotaErro(res.status, msg);
 }
 

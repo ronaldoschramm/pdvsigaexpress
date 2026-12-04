@@ -585,8 +585,8 @@ export class TenantDO extends DurableObject<Env> {
 		try {
 			const p = await this.provider(t);
 			if (p instanceof DevNotaProvider || p instanceof AcbrProvider) return await p.diagnostico();
-			if (t.emissor === "ACBR") return { ok: true, mensagem: "Emissor ACBr: no modo treino as notas são SIMULADAS. Mude para homologação ou produção para emitir de verdade." };
-			return { ok: true, mensagem: "Usando emissor SIMULADO (nenhum token DevNota configurado). As notas não são reais." };
+			if (t.emissor === "ACBR") return { ok: true, mensagem: "No modo treino as notas são SIMULADAS. Mude para homologação ou produção para emitir de verdade." };
+			return { ok: true, mensagem: "Usando emissor SIMULADO (ambiente criptografado não configurado). As notas não são reais." };
 		} catch (e) {
 			return { ok: false, mensagem: (e as Error).message };
 		}
