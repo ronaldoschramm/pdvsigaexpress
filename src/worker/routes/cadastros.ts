@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { TenantDb } from "../lib/tenant-db";
-import { planoDe } from "../lib/planos";
+import { limiteUsuarios, planoDe } from "../lib/planos";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { encryptSecret, hashSecret, uuid } from "../lib/crypto";
@@ -204,13 +204,17 @@ const userUpdateSchema = z.object({
 /** Usuários ativos não podem passar do limite do plano (criar ou reativar). */
 async function conferirLimiteUsuarios(tdb: TenantDb) {
 	const [t, n] = await Promise.all([
-		tdb.tenant<{ plano: string }>("plano"),
+		tdb.tenant<{ plano: string; usuarios_custom: number | null }>("plano, usuarios_custom"),
 		tdb.first<{ n: number }>("SELECT COUNT(*) AS n FROM users WHERE tenant_id = ?1 AND ativo = 1"),
 	]);
 	const p = planoDe(t?.plano);
-	if ((n?.n ?? 0) >= p.usuarios) {
+	const limite = limiteUsuarios(t?.plano, t?.usuarios_custom);
+	if ((n?.n ?? 0) >= limite) {
 		throw new HTTPException(409, {
-			message: `O plano ${p.nome} permite ${p.usuarios} usuários ativos. Desative um usuário ou mude de plano para cadastrar outro.`,
+			message:
+				t?.usuarios_custom != null
+					? `Sua loja permite ${limite} usuários ativos. Desative um usuário ou fale com o suporte para cadastrar outro.`
+					: `O plano ${p.nome} permite ${limite} usuários ativos. Desative um usuário ou mude de plano para cadastrar outro.`,
 		});
 	}
 }

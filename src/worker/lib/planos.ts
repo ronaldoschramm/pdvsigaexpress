@@ -78,6 +78,9 @@ export const planoDe = (p: string | null | undefined) => tabela.planos[codigoPla
 /** NFC-e por mês da loja: a personalizada pela administração (tenants.nfce_mes_custom) ou a do plano. */
 export const franquiaNfce = (plano: string | null | undefined, custom?: number | null) => custom ?? planoDe(plano).nfceMes;
 
+/** Usuários ativos permitidos na loja: o personalizado pela administração (tenants.usuarios_custom) ou o do plano. */
+export const limiteUsuarios = (plano: string | null | undefined, custom?: number | null) => custom ?? planoDe(plano).usuarios;
+
 /** Loja sem franquia de NFC-e: só bloqueia fora do modo Treino (no Treino as notas são fictícias). */
 export const emiteNfce = (plano: string | null | undefined, ambiente: string, custom?: number | null) => ambiente === "SANDBOX" || franquiaNfce(plano, custom) > 0;
 

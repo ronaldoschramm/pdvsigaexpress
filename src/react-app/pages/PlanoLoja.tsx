@@ -4,7 +4,7 @@ import NotasAvulsas from "../components/NotasAvulsas";
 
 export interface Plano { codigo: string; nome: string; precoCent: number; usuarios: number; nfceMes: number; descricao: string }
 interface Resposta {
-	plano: string; planos: Plano[]; notaExtraCent: number; nfceMes: number; nfcePersonalizada: boolean;
+	plano: string; planos: Plano[]; notaExtraCent: number; nfceMes: number; nfcePersonalizada: boolean; usuariosMax: number; usuariosPersonalizado: boolean;
 	uso: { mes: string; nfce: number; usuarios: number };
 	conta: { extras: number; extrasCent: number; totalCent: number };
 	cobranca: SituacaoCobranca & { diaVencimento: number | null; carenciaDias: number; testeDias: number; configurada: boolean; pagamentos: Pagamento[] };
@@ -150,7 +150,7 @@ export default function PlanoLoja({ onMudou }: { onMudou?: () => void }) {
 			</div>
 
 			<div className="space-y-3">
-				<Barra rotulo="Usuários ativos" usado={d.uso.usuarios} limite={atual.usuarios} />
+				<Barra rotulo={`Usuários ativos${d.usuariosPersonalizado ? " (limite especial da sua loja)" : ""}`} usado={d.uso.usuarios} limite={d.usuariosMax} />
 				{d.nfceMes > 0 ? (
 					<Barra rotulo={`NFC-e do plano usadas neste mês${d.nfcePersonalizada ? " (franquia especial da sua loja)" : ""}`} usado={d.uso.nfce} limite={d.nfceMes} />
 				) : (

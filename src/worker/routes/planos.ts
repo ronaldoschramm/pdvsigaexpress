@@ -3,7 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import type { AppEnv } from "../types";
 import { requireGerente } from "../middleware/auth";
-import { carregarPlanos, CODIGOS_PLANO, codigoPlano, contaDoMes, franquiaNfce, definirTabela, mesBrasilia, mesclarTabela, planoDe, SQL_NFCE_MES, tabelaPlanos, type CodigoPlano, type TabelaPlanos } from "../lib/planos";
+import { carregarPlanos, CODIGOS_PLANO, codigoPlano, contaDoMes, franquiaNfce, limiteUsuarios, definirTabela, mesBrasilia, mesclarTabela, planoDe, SQL_NFCE_MES, tabelaPlanos, type CodigoPlano, type TabelaPlanos } from "../lib/planos";
 import { hojeBrasilia, primeiroVencimento, proximoDia, situacao, somaDias, SQL_ATRASO, TESTE_DIAS, CARENCIA_DIAS } from "../lib/cobranca";
 import { asaas, asaasConfigurado, gravarPagamento, sincronizarAssinatura, type AsaasPagamento } from "../lib/asaas";
 import { cotaNfce, lerRefPacote } from "../lib/cota-nfce";
@@ -23,7 +23,7 @@ export async function situacaoDaLoja(c: Context<AppEnv>) {
 
 type LojaCobranca = {
 	cnpj: string; razao_social: string; telefone: string | null; plano: string; cobranca: string; teste_ate: string | null;
-	asaas_customer_id: string | null; asaas_subscription_id: string | null; dia_vencimento: number | null;
+	asaas_customer_id: string | null; asaas_subscription_id: string | null; dia_vencimento: number | null; usuarios_custom?: number | null;
 };
 
 const descricaoPlano = (p: CodigoPlano) => `PDV SigaExpress - plano ${planoDe(p).nome}`;
@@ -93,15 +93,15 @@ export async function garantirClienteAsaas(
 export async function assinarLoja(env: Env, tenantId: string, plano: CodigoPlano, quem: { userId: string; nome: string; emailUserId?: string; admin?: boolean }) {
 	const db = env.DB;
 	const t = await db
-		.prepare("SELECT cnpj, razao_social, telefone, plano, cobranca, teste_ate, asaas_customer_id, asaas_subscription_id, dia_vencimento FROM tenants WHERE id = ?1")
+		.prepare("SELECT cnpj, razao_social, telefone, plano, cobranca, teste_ate, asaas_customer_id, asaas_subscription_id, dia_vencimento, usuarios_custom FROM tenants WHERE id = ?1")
 		.bind(tenantId)
 		.first<LojaCobranca>();
 	if (!t) throw new HTTPException(404, { message: "Loja não encontrada" });
 	if (t.cobranca === "ISENTA") throw new HTTPException(409, { message: quem.admin ? "Loja isenta: dê um período de teste antes de assinar." : "O plano desta loja é definido pela administração da plataforma." });
 	if (t.cobranca === "ASSINANTE" && codigoPlano(t.plano) === plano) throw new HTTPException(409, { message: "A loja já está neste plano." });
 	const ativos = await db.prepare("SELECT COUNT(*) AS n FROM users WHERE tenant_id = ?1 AND ativo = 1").bind(tenantId).first<{ n: number }>();
-	if ((ativos?.n ?? 0) > planoDe(plano).usuarios) {
-		throw new HTTPException(409, { message: `O plano ${planoDe(plano).nome} permite ${planoDe(plano).usuarios} usuários e a loja tem ${ativos?.n} ativos. Desative usuários em Operadores antes de trocar.` });
+	if ((ativos?.n ?? 0) > limiteUsuarios(plano, t.usuarios_custom)) {
+		throw new HTTPException(409, { message: `O plano ${planoDe(plano).nome} permite ${limiteUsuarios(plano, t.usuarios_custom)} usuários e a loja tem ${ativos?.n} ativos. Desative usuários em Operadores antes de trocar.` });
 	}
 	const valorCent = planoDe(plano).precoCent;
 	const valor = valorCent / 100;
@@ -131,7 +131,9 @@ export async function assinarLoja(env: Env, tenantId: string, plano: CodigoPlano
 export const planoRoutes = new Hono<AppEnv>().get("/", requireGerente, async (c) => {
 	const tdb = c.get("tdb");
 	const { mes, de, ate } = mesBrasilia();
-	const t = await tdb.tenant<{ plano: string; dia_vencimento: number | null; nfce_mes_custom: number | null }>("plano, dia_vencimento, nfce_mes_custom");
+	const t = await tdb.tenant<{ plano: string; dia_vencimento: number | null; nfce_mes_custom: number | null; usuarios_custom: number | null }>(
+		"plano, dia_vencimento, nfce_mes_custom, usuarios_custom",
+	);
 	const [nfce, usuarios] = await Promise.all([
 		tdb.first<{ n: number }>(SQL_NFCE_MES, de, ate),
 		tdb.first<{ n: number }>("SELECT COUNT(*) AS n FROM users WHERE tenant_id = ?1 AND ativo = 1"),
@@ -143,6 +145,7 @@ export const planoRoutes = new Hono<AppEnv>().get("/", requireGerente, async (c)
 	]);
 	return c.json({
 		plano, ...catalogo(), nfceMes: franquiaNfce(plano, t?.nfce_mes_custom), nfcePersonalizada: t?.nfce_mes_custom != null,
+		usuariosMax: limiteUsuarios(plano, t?.usuarios_custom), usuariosPersonalizado: t?.usuarios_custom != null,
 		uso: { mes, nfce: nfce?.n ?? 0, usuarios: usuarios?.n ?? 0 }, conta: contaDoMes(plano, nfce?.n ?? 0, t?.nfce_mes_custom),
 		cobranca: { ...sit, diaVencimento: t?.dia_vencimento ?? null, carenciaDias: CARENCIA_DIAS, testeDias: TESTE_DIAS, configurada: asaasConfigurado(c.env), pagamentos },
 	});
@@ -183,7 +186,7 @@ export const adminRoutes = new Hono<AppEnv>()
 	.get("/lojas", async (c) => {
 		const { mes, de, ate } = mesBrasilia();
 		const { results } = await c.env.DB.prepare(
-			`SELECT t.id, t.cnpj, t.razao_social, t.nome_fantasia, t.uf, t.plano, t.nfce_mes_custom, t.ambiente, t.emissor, t.criado_em, t.cobranca, t.teste_ate, t.dia_vencimento,
+			`SELECT t.id, t.cnpj, t.razao_social, t.nome_fantasia, t.uf, t.plano, t.nfce_mes_custom, t.usuarios_custom, t.ambiente, t.emissor, t.criado_em, t.cobranca, t.teste_ate, t.dia_vencimento,
 			        (SELECT MIN(b.vencimento) FROM billing_payments b WHERE b.tenant_id = t.id
 			            AND (b.status = 'OVERDUE' OR (b.status = 'PENDING' AND b.vencimento < ?3))) AS atraso,
 			        (SELECT COUNT(*) FROM users u WHERE u.tenant_id = t.id AND u.ativo = 1) AS usuarios,
@@ -195,9 +198,9 @@ export const adminRoutes = new Hono<AppEnv>()
 			   FROM tenants t WHERE t.ativo = 1 ORDER BY t.criado_em DESC`,
 		)
 			.bind(de, ate, hojeBrasilia())
-			.all<{ id: string; plano: string; nfce_mes_custom: number | null; nfce: number; cobranca: string; teste_ate: string | null; atraso: string | null }>();
+			.all<{ id: string; plano: string; nfce_mes_custom: number | null; usuarios_custom: number | null; nfce: number; cobranca: string; teste_ate: string | null; atraso: string | null }>();
 		const lojas = results.map((l) => ({
-			...l, plano: codigoPlano(l.plano), nfceMes: franquiaNfce(l.plano, l.nfce_mes_custom), conta: contaDoMes(l.plano, l.nfce, l.nfce_mes_custom), situacao: situacao(l.cobranca, l.teste_ate, l.atraso),
+			...l, plano: codigoPlano(l.plano), nfceMes: franquiaNfce(l.plano, l.nfce_mes_custom), usuariosMax: limiteUsuarios(l.plano, l.usuarios_custom), conta: contaDoMes(l.plano, l.nfce, l.nfce_mes_custom), situacao: situacao(l.cobranca, l.teste_ate, l.atraso),
 		}));
 		return c.json({ mes, ...catalogo(), lojas, totalCent: lojas.reduce((a, l) => a + l.conta.totalCent, 0) });
 	})
@@ -299,6 +302,23 @@ export const adminRoutes = new Hono<AppEnv>()
 			),
 		]);
 		return c.json({ ok: true, cota: await cotaNfce(c.env.DB, id) });
+	})
+	/** Limite de usuários ativos só desta loja (null = volta ao do plano). Não muda o preço. */
+	.put("/lojas/:id/usuarios", async (c) => {
+		const { usuarios } = z.object({ usuarios: z.number().int().min(1, "Pelo menos 1 usuário").max(100).nullable() }).parse(await c.req.json());
+		const id = c.req.param("id");
+		const t = await c.env.DB.prepare("SELECT plano, usuarios_custom FROM tenants WHERE id = ?1").bind(id).first<{ plano: string; usuarios_custom: number | null }>();
+		if (!t) throw new HTTPException(404, { message: "Loja não encontrada" });
+		await carregarPlanos(c.env.DB);
+		const ativos = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE tenant_id = ?1 AND ativo = 1").bind(id).first<{ n: number }>();
+		await c.env.DB.batch([
+			c.env.DB.prepare("UPDATE tenants SET usuarios_custom = ?2 WHERE id = ?1").bind(id, usuarios),
+			c.env.DB.prepare("INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, 'USUARIOS_LIMITE_ALTERADO', ?1, ?4)").bind(
+				id, crypto.randomUUID(), c.get("auth").userId,
+				JSON.stringify({ de: t.usuarios_custom, para: usuarios, doPlano: planoDe(t.plano).usuarios, por: c.get("auth").nome }),
+			),
+		]);
+		return c.json({ ok: true, limite: limiteUsuarios(t.plano, usuarios), ativos: ativos?.n ?? 0 });
 	})
 	/**
 	 * Saldo de notas avulsas desta loja definido direto (para mais ou para menos).

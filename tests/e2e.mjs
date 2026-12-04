@@ -935,6 +935,23 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 			ok(r.status === 200 && r.json.cota.saldo === 4, "saldo de avulsas ajustado para menos (40 → 4)");
 			ok((await ADM(`/admin/lojas/${jid}/nfce-saldo`, { method: "PUT", body: { saldo: -1 } })).status === 400, "saldo negativo recusado");
 			ok((await ADM(`/admin/lojas/${jid}/nfce-saldo`, { method: "PUT", body: { saldo: 0 } })).json.cota.saldo === 0, "saldo zerado");
+
+			// limite de usuários só desta loja (sem mudar o preço)
+			ok((await J(`/admin/lojas/${jid}/usuarios`, { method: "PUT", body: { usuarios: 9 } })).status === 403, "gerente comum não muda o limite de usuários");
+			ok((await ADM(`/admin/lojas/${jid}/usuarios`, { method: "PUT", body: { usuarios: 0 } })).status === 400, "limite de 0 usuários recusado");
+			r = await ADM(`/admin/lojas/${jid}/usuarios`, { method: "PUT", body: { usuarios: 1 } });
+			ok(r.status === 200 && r.json.limite === 1 && r.json.ativos === 1, "loja limitada a 1 usuário");
+			r = await J("/users", { body: { nome: "Op J", papel: "OPERADOR", pin: "4321" } });
+			ok(r.status === 409 && /Sua loja permite 1 usuários/.test(r.json.erro ?? ""), `limite da loja barra o 2º usuário (${r.json.erro})`);
+			await ADM(`/admin/lojas/${jid}/usuarios`, { method: "PUT", body: { usuarios: 8 } });
+			pl = (await J("/tenant/plano")).json;
+			ok(pl.usuariosMax === 8 && pl.usuariosPersonalizado && pl.planos.find((p) => p.codigo === "ESSENCIAL").precoCent === 2900, "loja vê limite especial de 8, preço do plano igual");
+			for (let i = 0; i < 4; i++) await J("/users", { body: { nome: `Op J${i}`, papel: "OPERADOR", pin: `55${i}0` } });
+			ok((await J("/users")).json.filter?.((u) => u.ativo).length === 5 || (await ADM("/admin/lojas")).json.lojas.find((l) => l.id === jid)?.usuarios === 5, "acima do plano (3): 5 usuários aceitos com o limite especial");
+			const lu = (await ADM("/admin/lojas")).json.lojas.find((l) => l.id === jid);
+			ok(lu?.usuariosMax === 8 && lu.usuarios_custom === 8, "tela Lojas mostra o limite da loja");
+			r = await ADM(`/admin/lojas/${jid}/usuarios`, { method: "PUT", body: { usuarios: null } });
+			ok(r.json.limite === 3 && (await J("/users", { body: { nome: "Op J9", papel: "OPERADOR", pin: "9990" } })).status === 409, "vazio: volta ao limite do plano (3) e barra novos");
 		} finally {
 			srv.close();
 		}

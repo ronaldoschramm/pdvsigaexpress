@@ -5,7 +5,7 @@ import { nomeMes, type Plano } from "./PlanoLoja";
 interface Loja {
 	id: string; cnpj: string; razao_social: string; nome_fantasia: string | null; uf: string; plano: string;
 	ambiente: string; emissor: string; criado_em: string; usuarios: number; nfce: number; avulsas: number; ultima_venda: string | null;
-	nfceMes: number; nfce_mes_custom: number | null;
+	nfceMes: number; nfce_mes_custom: number | null; usuariosMax: number; usuarios_custom: number | null;
 	conta: { extras: number; extrasCent: number; totalCent: number };
 	cobranca: string; situacao: SituacaoCobranca; dia_vencimento: number | null;
 }
@@ -295,8 +295,19 @@ export default function AdminLojas() {
 												<option value="ACBR">Emissor: ACBr API</option>
 											</select>
 										</td>
-										<td className={`px-3 py-3 text-right tabular-nums ${l.usuarios > p.usuarios ? "font-semibold text-amber-700" : ""}`}>
-											{l.usuarios}/{p.usuarios}
+										<td className={`px-3 py-3 text-right tabular-nums ${l.usuarios > l.usuariosMax ? "font-semibold text-amber-700" : ""}`}>
+											<div title="Usuários ativos / limite da loja">
+												{l.usuarios}/{l.usuariosMax}
+											</div>
+											<label className="mt-1 flex items-center justify-end gap-1 text-xs font-normal text-slate-500" title={`Limite de usuários só desta loja, sem mudar o preço. Vazio = o do plano (${p.usuarios}).`}>
+												limite
+												<CampoNumero
+													valor={l.usuarios_custom}
+													placeholder={String(p.usuarios)}
+													destaque={l.usuarios_custom != null}
+													onSalvar={(v) => ajustar(l, "usuarios", { usuarios: v }, v == null ? `limite de usuários volta ao do plano (${p.usuarios})` : `limite de ${v} usuários${v < l.usuarios ? ` (a loja tem ${l.usuarios} ativos: os atuais continuam, só não entra nenhum novo)` : ""}`)}
+												/>
+											</label>
 										</td>
 										<td className={`px-3 py-3 text-right tabular-nums ${l.conta.extras ? "font-semibold text-amber-700" : ""}`}>
 											<div title="NFC-e do plano usadas no mês / franquia mensal">
