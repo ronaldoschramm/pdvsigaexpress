@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import LeitorCamera, { cameraDisponivel } from "../components/LeitorCamera";
+import ImportarProdutos from "../components/ImportarProdutos";
 import { api, brl, parseCent, parseQtd, type Product } from "../lib/api";
 
 interface Perfil {
@@ -17,6 +18,7 @@ export default function Produtos() {
 	const [erro, setErro] = useState("");
 	const [filtro, setFiltro] = useState("");
 	const [lendo, setLendo] = useState(false);
+	const [importando, setImportando] = useState(false);
 	const formRef = useRef<HTMLFormElement>(null);
 	const eanRef = useRef<HTMLInputElement>(null);
 
@@ -69,8 +71,11 @@ export default function Produtos() {
 	return (
 		<div className="flex h-full flex-col gap-3 overflow-auto p-2 sm:p-3 lg:grid lg:grid-cols-[1fr_400px] lg:overflow-hidden">
 			<section className="flex min-h-[60vh] flex-col rounded-xl bg-white shadow lg:min-h-0">
-				<div className="border-b p-3">
-					<input value={filtro} onChange={(e) => setFiltro(e.target.value)} placeholder="Filtrar produtos…" className={`${input} w-full`} />
+				<div className="flex gap-2 border-b p-3">
+					<input value={filtro} onChange={(e) => setFiltro(e.target.value)} placeholder="Filtrar produtos…" className={`${input} min-w-0 flex-1`} />
+					<button onClick={() => setImportando(true)} className="shrink-0 rounded bg-slate-100 px-3 text-sm font-medium hover:bg-slate-200">
+						Importar planilha
+					</button>
 				</div>
 				<div className="min-h-0 flex-1 overflow-auto">
 					<table className="w-full text-sm">
@@ -98,7 +103,7 @@ export default function Produtos() {
 							))}
 						</tbody>
 					</table>
-					{lista.length === 0 && <p className="p-10 text-center text-slate-400">Nenhum produto ainda. Cadastre ao lado.</p>}
+					{lista.length === 0 && <p className="p-10 text-center text-slate-400">Nenhum produto ainda. Cadastre ao lado ou use <b>Importar planilha</b>.</p>}
 				</div>
 			</section>
 
@@ -164,6 +169,7 @@ export default function Produtos() {
 					)}
 				</div>
 			</form>
+			{importando && <ImportarProdutos onFechar={() => setImportando(false)} onImportado={carregar} />}
 			{lendo && (
 				<LeitorCamera
 					onLido={(codigo) => {

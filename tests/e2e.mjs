@@ -5,6 +5,8 @@ const ok = (c, m) => { if (!c) { console.error("FALHOU:", m); process.exitCode =
 function client() { // eslint-disable-line
 	let cookie = "";
 	const f = async (path, { method, body } = {}) => {
+		// cadastro de loja exige o aceite dos termos (o teste "sem aceitar" manda aceiteTermos: false)
+		if (path === "/auth/signup" && body && !("aceiteTermos" in body)) body = { ...body, aceiteTermos: true };
 		const r = await fetch(BASE + path, {
 			method: method ?? (body ? "POST" : "GET"),
 			headers: { ...(body ? { "content-type": "application/json" } : {}), ...(cookie ? { cookie } : {}) },
@@ -615,6 +617,66 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 	ok(r.status === 200 && r.json.hoje.vendas >= 4 && r.json.porForma.some((f) => f.forma === "FIADO") && r.json.alertas.fiado.total === 6200 && r.json.alertas.fiado.clientes === 2 && r.json.caixas.length === 1 && r.json.ultimas.length > 0,
 		`painel: vendas de hoje, formas, fiado a receber e caixa aberto (${JSON.stringify({ hoje: r.json.hoje, fiado: r.json.alertas.fiado })})`);
 	ok((await O("/relatorios/painel")).json.alertas.fiado.total === 0, "painel da outra loja não mistura dados");
+}
+
+// Termos de uso, esqueci minha senha, bloqueio do login e importação de produtos por planilha
+{
+	const T = client();
+	const email = `tina${sfx}@t.test`;
+	const base = { cnpj: `13579246${sfx}`, razaoSocial: "Loja da Senha Ltda", uf: "SP", nome: "Tina", email, senha: "senha1234", pin: "1234" };
+	r = await T("/auth/signup", { body: { ...base, aceiteTermos: false } });
+	ok(r.status === 400, "sem aceitar os termos a loja não é criada");
+	ok((await T("/auth/signup", { body: base })).status === 201, "loja criada aceitando os termos");
+
+	// Importação da planilha
+	ok((await T("/products", { body: { descricao: "Arroz antigo", ean: "7891000100103", precoCent: 2000, ncm: "10063021" } })).status === 201, "produto já cadastrado antes da planilha");
+	r = await T("/products/importar", {
+		body: {
+			itens: [
+				{ ean: "7891000100103", codigo: "001", descricao: "Arroz Tipo 1 5kg", precoCent: 2790, unidade: "UN", ncm: "10063021", estoqueMilesimos: 99000 },
+				{ codigo: "002", descricao: "Pão francês", precoCent: 1599, unidade: "KG", ncm: "19059090", estoqueMilesimos: 2350, custoCent: 900 },
+			],
+		},
+	});
+	ok(r.status === 200 && r.json.criados === 1 && r.json.atualizados === 1, `planilha: 1 novo e 1 atualizado (${JSON.stringify(r.json)})`);
+	const prods = (await T("/products")).json.products;
+	const arroz = prods.find((p) => p.ean === "7891000100103"), pao = prods.find((p) => p.codigo === "002");
+	ok(prods.length === 2 && arroz.preco_cent === 2790 && arroz.descricao === "Arroz Tipo 1 5kg" && arroz.codigo === "001", "produto existente: preço, descrição e código atualizados");
+	const est = (await T("/estoque")).json;
+	const lista = est.produtos;
+	const paoEst = lista.find((p) => p.id === pao.id), arrozEst = lista.find((p) => p.id === arroz.id);
+	ok(paoEst?.estoque_milesimos === 2350 && arrozEst?.estoque_milesimos == null, "produto novo entra com o estoque da planilha; o existente não muda");
+	r = await T("/products/importar", { body: { itens: Array.from({ length: 21 }, (_, i) => ({ descricao: `P${i}`, precoCent: 100, unidade: "UN", ncm: "10063021" })) } });
+	ok(r.status === 400, "lote com mais de 20 linhas recusado");
+	r = await T("/products/importar", { body: { itens: [{ ean: "7891000100103", codigo: "002", descricao: "Conflito", precoCent: 1, unidade: "UN", ncm: "10063021" }] } });
+	const arroz2 = (await T("/products")).json.products.find((p) => p.id === arroz.id);
+	ok(r.status === 200 && r.json.criados === 0 && r.json.atualizados === 0 && r.json.erros?.[0]?.indice === 0 && arroz2.preco_cent === 2790,
+		`EAN de um produto com o código interno de outro: linha pulada e avisada, nada estragado (${JSON.stringify(r.json)})`);
+
+	// Bloqueio do login por senha errada
+	const L = client();
+	for (let i = 0; i < 10; i++) await L("/auth/login", { body: { email, senha: "errada" } });
+	r = await L("/auth/login", { body: { email, senha: "senha1234" } });
+	ok(r.status === 429, "10 senhas erradas: login bloqueado por 15 minutos (até com a senha certa)");
+
+	// Esqueci minha senha
+	const R = client();
+	r = await R("/auth/esqueci", { body: { email: `ninguem${sfx}@t.test` } });
+	ok(r.status === 200 && !r.json.devLink, "e-mail sem conta: mesma resposta, sem link");
+	r = await R("/auth/esqueci", { body: { email } });
+	const token = r.json?.devLink && new URL(r.json.devLink).searchParams.get("redefinir");
+	ok(r.status === 200 && !!token, "pedido de nova senha gera o link (no dev ele volta na resposta)");
+	ok((await R("/auth/redefinir", { body: { token, senha: "curta" } })).status === 400, "nova senha curta recusada");
+	ok((await R("/auth/redefinir", { body: { token: "x".repeat(43), senha: "nova-senha-123" } })).status === 400, "link inventado recusado");
+	r = await R("/auth/redefinir", { body: { token, senha: "nova-senha-123" } });
+	ok(r.status === 200 && (await R("/auth/me")).status === 200, "nova senha salva e já entra");
+	ok((await T("/auth/me")).status === 401, "sessões antigas derrubadas ao trocar a senha");
+	ok((await R("/auth/redefinir", { body: { token, senha: "outra-senha-123" } })).status === 400, "link só vale uma vez");
+	ok((await client()("/auth/login", { body: { email, senha: "senha1234" } })).status === 401, "senha antiga não entra mais");
+	ok((await client()("/auth/login", { body: { email, senha: "nova-senha-123" } })).status === 200, "senha nova entra (e o bloqueio por tentativas foi liberado)");
+	for (let i = 0; i < 2; i++) await R("/auth/esqueci", { body: { email } });
+	r = await R("/auth/esqueci", { body: { email } });
+	ok(r.status === 200 && !r.json.devLink, "mais de 3 pedidos na mesma hora: não manda outro e-mail");
 }
 
 // Cobrança dos planos (Asaas simulado na porta 5199; só roda contra o dev server local)

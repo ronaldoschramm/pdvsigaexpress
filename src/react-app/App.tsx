@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { LogoSiga, NomeProduto } from "./components/Marca";
 import { api, ApiError, type Me } from "./lib/api";
 import { kvGet, kvSet, pedirArmazenamentoPersistente } from "./lib/idb";
-import Login from "./pages/Login";
+import Login, { RedefinirSenha } from "./pages/Login";
+import { Privacidade, TermosDeUso } from "./pages/Termos";
 import Pdv from "./pages/Pdv";
 import Produtos from "./pages/Produtos";
 import Configuracoes from "./pages/Configuracoes";
@@ -18,7 +19,26 @@ import TrocarOperador from "./components/TrocarOperador";
 
 type Tela = "painel" | "pdv" | "produtos" | "estoque" | "clientes" | "operadores" | "relatorios" | "config" | "lojas";
 
+/** Páginas públicas (abrem sem login) e o link de nova senha do e-mail. */
 export default function App() {
+	const caminho = window.location.pathname;
+	const [tokenSenha, setTokenSenha] = useState(() => new URLSearchParams(window.location.search).get("redefinir"));
+	if (caminho === "/termos") return <TermosDeUso />;
+	if (caminho === "/privacidade") return <Privacidade />;
+	if (tokenSenha)
+		return (
+			<RedefinirSenha
+				token={tokenSenha}
+				onPronto={() => {
+					window.history.replaceState(null, "", "/");
+					setTokenSenha(null);
+				}}
+			/>
+		);
+	return <AppLogado />;
+}
+
+function AppLogado() {
 	const [me, setMe] = useState<Me | null | undefined>(undefined);
 	const [tela, setTela] = useState<Tela>("pdv");
 	const [trocando, setTrocando] = useState(false);

@@ -28,10 +28,13 @@
 	},
 	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["TenantDO"] }],
 	"triggers": { "crons": ["*/5 * * * *"] },
+	// E-mails do sistema (redefinir senha). No dev local o envio é só simulado (aparece no console).
+	"send_email": [{ "name": "EMAIL", "allowed_sender_addresses": ["naoresponda@sigacerto.com.br"] }],
 	"vars": {
 		"FISCAL_PROVIDER": "auto",
 		"DEVNOTA_BASE_URL": "https://api.devnota.com.br",
-		"ASAAS_URL": "https://api.asaas.com/v3"
+		"ASAAS_URL": "https://api.asaas.com/v3",
+		"EMAIL_FROM": "naoresponda@sigacerto.com.br"
 	}
 	// Secrets (wrangler secret put / .dev.vars):
 	//   SECRETS_KEY   base64 de 32 bytes (AES-GCM)

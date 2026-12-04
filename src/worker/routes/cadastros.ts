@@ -19,6 +19,9 @@ const productSchema = z.object({
 	favorito: z.boolean().default(false),
 });
 
+/** Linhas por requisição na importação: cada linha vira até 2 comandos no D1 (limite de consultas por requisição). */
+export const IMPORT_LOTE = 20;
+
 const PRODUCT_COLS =
 	"id, codigo, ean, descricao, preco_cent, unidade, ncm, cest, fiscal_profile_id, favorito, ativo, updated_at";
 
@@ -60,6 +63,92 @@ export const productRoutes = new Hono<AppEnv>()
 		}
 		await tdb.batch(stmts);
 		return c.json({ id }, 201);
+	})
+	/**
+	 * Importação da planilha (o navegador lê o CSV e manda em lotes de até IMPORT_LOTE linhas).
+	 * Produto que já existe (mesmo EAN, ou mesmo código interno) tem descrição, preço, unidade, NCM e CEST atualizados;
+	 * o estoque dele não muda. Produto novo entra já com o estoque e o custo da planilha, se vierem.
+	 */
+	.post("/importar", requireGerente, async (c) => {
+		const { itens } = z
+			.object({
+				itens: z
+					.array(
+						productSchema.omit({ fiscalProfileId: true, favorito: true }).extend({
+							estoqueMilesimos: z.number().int().min(0).max(1_000_000_000).optional().nullable(),
+							custoCent: z.number().int().min(0).optional().nullable(),
+						}),
+					)
+					.min(1)
+					.max(IMPORT_LOTE),
+			})
+			.parse(await c.req.json());
+		const tdb = c.get("tdb");
+		const eans = itens.map((i) => i.ean).filter((v): v is string => !!v);
+		const codigos = itens.map((i) => i.codigo).filter((v): v is string => !!v);
+		const existentes = await tdb.all<{ id: string; ean: string | null; codigo: string | null }>(
+			`SELECT id, ean, codigo FROM products WHERE tenant_id = ?1 AND (ean IN (SELECT value FROM json_each(?2)) OR codigo IN (SELECT value FROM json_each(?3)))`,
+			JSON.stringify(eans), JSON.stringify(codigos),
+		);
+		const porEan = new Map(existentes.filter((e) => e.ean).map((e) => [e.ean, e.id]));
+		const porCodigo = new Map(existentes.filter((e) => e.codigo).map((e) => [e.codigo, e.id]));
+		const { userId } = c.get("auth");
+		const stmts: D1PreparedStatement[] = [];
+		let criados = 0;
+		let atualizados = 0;
+		/** Linhas puladas (posição no lote enviado). */
+		const erros: { indice: number; erro: string }[] = [];
+		for (const [indice, p] of itens.entries()) {
+			const idEan = (p.ean && porEan.get(p.ean)) || null;
+			const idCodigo = (p.codigo && porCodigo.get(p.codigo)) || null;
+			if (idEan && idCodigo && idEan !== idCodigo) {
+				erros.push({ indice, erro: `o código de barras ${p.ean} e o código interno ${p.codigo} são de produtos diferentes já cadastrados` });
+				continue;
+			}
+			const id = idEan || idCodigo;
+			if (id) {
+				atualizados++;
+				// ativo = 1: reimportar traz de volta um produto excluído
+				stmts.push(
+					tdb.prepare(
+						`UPDATE products SET descricao = ?3, preco_cent = ?4, unidade = ?5, ncm = ?6, cest = COALESCE(?7, cest),
+						        ean = COALESCE(ean, ?8), codigo = COALESCE(codigo, ?9), custo_cent = COALESCE(?10, custo_cent), ativo = 1,
+						        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+						  WHERE tenant_id = ?1 AND id = ?2`,
+						id, p.descricao, p.precoCent, p.unidade, p.ncm, p.cest ?? null, p.ean ?? null, p.codigo ?? null, p.custoCent ?? null,
+					),
+				);
+				continue;
+			}
+			criados++;
+			const novo = uuid();
+			const temEstoque = p.estoqueMilesimos !== undefined && p.estoqueMilesimos !== null;
+			stmts.push(
+				tdb.prepare(
+					`INSERT INTO products (tenant_id, id, codigo, ean, descricao, preco_cent, unidade, ncm, cest, estoque_milesimos, custo_cent)
+					 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)`,
+					novo, p.codigo ?? null, p.ean ?? null, p.descricao, p.precoCent, p.unidade, p.ncm, p.cest ?? null, temEstoque ? p.estoqueMilesimos : null, p.custoCent ?? null,
+				),
+			);
+			if (temEstoque) {
+				stmts.push(
+					tdb.prepare(
+						"INSERT INTO stock_moves (tenant_id, id, product_id, tipo, qtd_milesimos, motivo, user_id) VALUES (?1, ?2, ?3, 'AJUSTE', ?4, 'Saldo inicial (planilha)', ?5)",
+						uuid(), novo, p.estoqueMilesimos, userId,
+					),
+				);
+			}
+		}
+		stmts.push(
+			tdb.prepare("INSERT INTO audit_log (tenant_id, id, user_id, acao, dados_json) VALUES (?1, ?2, ?3, 'PRODUTOS_IMPORTADOS', ?4)", uuid(), userId, JSON.stringify({ criados, atualizados })),
+		);
+		try {
+			await tdb.batch(stmts);
+		} catch (e) {
+			if (/UNIQUE/i.test(String(e))) throw new HTTPException(409, { message: "Há um código interno ou EAN repetido entre produtos diferentes. Confira a planilha." });
+			throw e;
+		}
+		return c.json({ criados, atualizados, erros });
 	})
 	.put("/:id", requireGerente, async (c) => {
 		const p = productSchema.parse(await c.req.json());

@@ -8,7 +8,7 @@ const call = async (path, { method, body } = {}) => {
 };
 const ok = (c, m) => { console.log(c ? "ok -" : "FALHOU:", m); if (!c) process.exitCode = 1; };
 const sfx = String(Date.now()).slice(-6);
-await call("/auth/signup", { body: { cnpj: `66111222${sfx}`, razaoSocial: "Mercadinho Teste", uf: "SC", regime: "SIMPLES", nome: "Gerente", email: `cf${sfx}@t.test`, senha: "teste-local-123", pin: "1234" } });
+await call("/auth/signup", { body: { cnpj: `66111222${sfx}`, razaoSocial: "Mercadinho Teste", uf: "SC", regime: "SIMPLES", nome: "Gerente", email: `cf${sfx}@t.test`, senha: "teste-local-123", pin: "1234", aceiteTermos: true } });
 const dados = { razaoSocial: "Mercadinho Teste LTDA", nomeFantasia: "Mercadinho", ie: "254.123.456", email: "", cnae: "4712-1/00", cep: "88010-000", logradouro: "Rua Felipe Schmidt", numero: "10", bairro: "Centro", municipio: "Florianópolis", codigoIbge: "4205407" };
 
 let r = await call("/tenant/fiscal", { method: "PUT", body: { ...dados, cep: "123" } });

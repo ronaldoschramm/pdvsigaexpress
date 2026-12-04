@@ -8,6 +8,10 @@ import { hashSecret, randomToken, sha256, uuid, verifySecret } from "../lib/cryp
 import { PERFIS_MEI, PERFIS_NORMAL, PERFIS_SIMPLES } from "../lib/fiscal-templates";
 import { requireAuth, SESSION_COOKIE } from "../middleware/auth";
 import type { AppEnv } from "../types";
+import { emailRedefinirSenha, enviarEmail } from "../lib/email";
+
+/** Versão dos Termos de Uso e da Política de Privacidade (mude junto com src/react-app/pages/Termos.tsx). */
+export const TERMOS_VERSAO = "2026-12-04";
 
 const SESSION_DAYS = 14;
 
@@ -21,6 +25,7 @@ const signupSchema = z.object({
 	email: z.email().toLowerCase(),
 	senha: z.string().min(8, "Senha com no mínimo 8 caracteres"),
 	pin: z.string().regex(/^\d{4,6}$/, "PIN de 4 a 6 números"),
+	aceiteTermos: z.literal(true, { error: "Para criar a loja, aceite os Termos de Uso e a Política de Privacidade" }),
 });
 
 const loginSchema = z.object({ email: z.email().toLowerCase(), senha: z.string().min(1) });
@@ -28,6 +33,12 @@ const pinSchema = z.object({ userId: z.string().uuid(), pin: z.string().regex(/^
 /** PIN curto: depois de 5 erros em 15 minutos o usuário fica bloqueado para PIN nesse período. */
 const PIN_MAX_ERROS = 5;
 const PIN_JANELA_MIN = 15;
+/** Login por e-mail: depois de 10 senhas erradas em 15 minutos, aquele e-mail espera o fim da janela. */
+const LOGIN_MAX_ERROS = 10;
+const LOGIN_JANELA_MIN = 15;
+/** Link de nova senha: vale 1 hora; no máximo 3 pedidos por hora para o mesmo usuário. */
+const RESET_VALIDADE_MIN = 60;
+const RESET_MAX_POR_HORA = 3;
 
 async function openSession(c: Context<AppEnv>, tenantId: string, userId: string) {
 	const token = randomToken();
@@ -74,9 +85,12 @@ export const authRoutes = new Hono<AppEnv>()
 
 		await db.batch([
 			db
-				.prepare("INSERT INTO tenants (id, slug, cnpj, razao_social, nome_fantasia, uf, regime, ambiente, plano, cobranca, teste_ate) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'SANDBOX', 'BASICO', 'TESTE', ?8)")
+				.prepare(
+					`INSERT INTO tenants (id, slug, cnpj, razao_social, nome_fantasia, uf, regime, ambiente, plano, cobranca, teste_ate, termos_versao, termos_aceito_em)
+					 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'SANDBOX', 'BASICO', 'TESTE', ?8, ?9, strftime('%Y-%m-%dT%H:%M:%fZ','now'))`,
+				)
 				// teste grátis: hoje + 13 = 14 dias contando hoje
-				.bind(tenantId, slug, d.cnpj, d.razaoSocial, d.nomeFantasia ?? null, d.uf, d.regime, somaDias(hojeBrasilia(), TESTE_DIAS - 1)),
+				.bind(tenantId, slug, d.cnpj, d.razaoSocial, d.nomeFantasia ?? null, d.uf, d.regime, somaDias(hojeBrasilia(), TESTE_DIAS - 1), TERMOS_VERSAO),
 			db
 				.prepare("INSERT INTO users (id, tenant_id, nome, email, senha_hash, pin_hash, papel, limite_desconto_pct) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'GERENTE', 100)")
 				.bind(userId, tenantId, d.nome, d.email, await hashSecret(d.senha), await hashSecret(d.pin)),
@@ -85,6 +99,9 @@ export const authRoutes = new Hono<AppEnv>()
 					.prepare("INSERT INTO fiscal_profiles (id, tenant_id, nome, cfop, csosn_cst, pis_cofins_cst, padrao, ibscbs_cst, ibscbs_cclasstrib) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '000', '000001')")
 					.bind(uuid(), tenantId, p.nome, p.cfop, p.csosn_cst, p.pis_cofins_cst, p.padrao),
 			),
+			db
+				.prepare("INSERT INTO audit_log (tenant_id, id, user_id, acao, dados_json) VALUES (?1, ?2, ?3, 'TERMOS_ACEITOS', ?4)")
+				.bind(tenantId, uuid(), userId, JSON.stringify({ versao: TERMOS_VERSAO, ip: c.req.header("CF-Connecting-IP") ?? null, email: d.email })),
 		]);
 
 		await openSession(c, tenantId, userId);
@@ -93,6 +110,13 @@ export const authRoutes = new Hono<AppEnv>()
 
 	.post("/login", async (c) => {
 		const d = loginSchema.parse(await c.req.json());
+		const janela = `-${LOGIN_JANELA_MIN} minutes`;
+		const falhas = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM login_falhas WHERE email = ?1 AND em > strftime('%Y-%m-%dT%H:%M:%fZ','now', ?2)")
+			.bind(d.email, janela)
+			.first<{ n: number }>();
+		if ((falhas?.n ?? 0) >= LOGIN_MAX_ERROS) {
+			throw new HTTPException(429, { message: `Muitas tentativas com senha errada. Espere ${LOGIN_JANELA_MIN} minutos ou use "Esqueci minha senha".` });
+		}
 		const u = await c.env.DB.prepare(
 			`SELECT u.id, u.tenant_id, u.senha_hash FROM users u JOIN tenants t ON t.id = u.tenant_id
 			  WHERE u.email = ?1 AND u.ativo = 1 AND t.ativo = 1`,
@@ -100,9 +124,74 @@ export const authRoutes = new Hono<AppEnv>()
 			.bind(d.email)
 			.first<{ id: string; tenant_id: string; senha_hash: string }>();
 		if (!u || !(await verifySecret(d.senha, u.senha_hash))) {
+			await c.env.DB.prepare("INSERT INTO login_falhas (email) VALUES (?1)").bind(d.email).run();
 			throw new HTTPException(401, { message: "E-mail ou senha inválidos" });
 		}
+		await c.env.DB.prepare("DELETE FROM login_falhas WHERE email = ?1").bind(d.email).run();
 		await openSession(c, u.tenant_id, u.id);
+		return c.json({ ok: true });
+	})
+
+	/**
+	 * Esqueci minha senha: manda por e-mail um link de uso único.
+	 * A resposta é sempre a mesma, exista ou não o e-mail (não revela quem tem conta).
+	 */
+	.post("/esqueci", async (c) => {
+		const { email } = z.object({ email: z.email("E-mail inválido").toLowerCase() }).parse(await c.req.json());
+		const db = c.env.DB;
+		const resposta: { ok: true; devLink?: string } = { ok: true };
+		const u = await db
+			.prepare(
+				`SELECT u.id, u.tenant_id, u.nome,
+				        (SELECT COUNT(*) FROM password_resets r WHERE r.user_id = u.id AND r.criado_em > strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 hour')) AS pedidos
+				   FROM users u JOIN tenants t ON t.id = u.tenant_id
+				  WHERE u.email = ?1 AND u.ativo = 1 AND t.ativo = 1 AND u.senha_hash IS NOT NULL`,
+			)
+			.bind(email)
+			.first<{ id: string; tenant_id: string; nome: string; pedidos: number }>();
+		if (!u || u.pedidos >= RESET_MAX_POR_HORA) return c.json(resposta);
+
+		const token = randomToken();
+		const expira = new Date(Date.now() + RESET_VALIDADE_MIN * 60_000).toISOString();
+		await db.batch([
+			db.prepare("INSERT INTO password_resets (id, user_id, expira_em) VALUES (?1, ?2, ?3)").bind(await sha256(token), u.id, expira),
+			db.prepare("INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo) VALUES (?1, ?2, ?3, 'SENHA_PEDIDO_REDEFINIR', ?3)").bind(u.tenant_id, uuid(), u.id),
+		]);
+		const url = new URL(c.req.url);
+		const link = `${url.origin}/?redefinir=${token}`;
+		const m = emailRedefinirSenha(u.nome, link);
+		c.executionCtx.waitUntil(enviarEmail(c.env, email, "Criar nova senha — PDV SigaExpress", m.texto, m.html));
+		// Só no computador do desenvolvedor (o e-mail é simulado): devolve o link para testar.
+		if (url.hostname === "localhost" || url.hostname === "127.0.0.1") resposta.devLink = link;
+		return c.json(resposta);
+	})
+
+	/** Cria a nova senha com o link do e-mail. Derruba as sessões abertas do usuário e libera o login. */
+	.post("/redefinir", async (c) => {
+		const d = z
+			.object({ token: z.string().min(20).max(200), senha: z.string().min(8, "Senha com no mínimo 8 caracteres") })
+			.parse(await c.req.json());
+		const db = c.env.DB;
+		const id = await sha256(d.token);
+		const r = await db
+			.prepare(
+				`SELECT r.user_id, u.tenant_id, u.email FROM password_resets r JOIN users u ON u.id = r.user_id
+				  WHERE r.id = ?1 AND r.usado_em IS NULL AND r.expira_em > ?2 AND u.ativo = 1`,
+			)
+			.bind(id, new Date().toISOString())
+			.first<{ user_id: string; tenant_id: string; email: string | null }>();
+		if (!r) throw new HTTPException(400, { message: "Link inválido ou vencido. Peça um novo em \"Esqueci minha senha\"." });
+		const res = await db.batch([
+			db.prepare("UPDATE password_resets SET usado_em = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1 AND usado_em IS NULL").bind(id),
+			db.prepare("UPDATE users SET senha_hash = ?2 WHERE id = ?1 AND changes() > 0").bind(r.user_id, await hashSecret(d.senha)),
+			// os outros links pendentes deste usuário deixam de valer
+			db.prepare("UPDATE password_resets SET usado_em = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE user_id = ?1 AND usado_em IS NULL").bind(r.user_id),
+			db.prepare("DELETE FROM sessions WHERE user_id = ?1").bind(r.user_id),
+			db.prepare("DELETE FROM login_falhas WHERE email = ?1").bind(r.email ?? ""),
+			db.prepare("INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo) VALUES (?1, ?2, ?3, 'SENHA_REDEFINIDA', ?3)").bind(r.tenant_id, uuid(), r.user_id),
+		]);
+		if (!res[1].meta.changes) throw new HTTPException(400, { message: "Este link já foi usado. Peça um novo em \"Esqueci minha senha\"." });
+		await openSession(c, r.tenant_id, r.user_id);
 		return c.json({ ok: true });
 	})
 

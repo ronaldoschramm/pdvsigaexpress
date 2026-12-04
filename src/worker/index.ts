@@ -101,6 +101,13 @@ export default {
 			ctx.waitUntil(atualizarCertificados(env));
 			// notas extras do mês anterior (idempotente: roda todo dia e só cria o que falta)
 			ctx.waitUntil(cobrarNotasExtras(env, agora).catch((e) => console.error("cron extras", e)));
+			// limpeza: tentativas de login e links de nova senha antigos
+			ctx.waitUntil(
+				env.DB.batch([
+					env.DB.prepare("DELETE FROM login_falhas WHERE em < strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 day')"),
+					env.DB.prepare("DELETE FROM password_resets WHERE criado_em < strftime('%Y-%m-%dT%H:%M:%fZ','now','-7 day')"),
+				]).catch((e) => console.error("cron limpeza", e)),
+			);
 		}
 	},
 } satisfies ExportedHandler<Env>;

@@ -8,7 +8,7 @@ const call = async (path, { method, body } = {}) => {
 };
 const ok = (c, m) => { console.log(c ? "ok -" : "FALHOU:", m); if (!c) process.exitCode = 1; };
 const sfx = String(Date.now()).slice(-6);
-await call("/auth/signup", { body: { cnpj: `77111222${sfx}`, razaoSocial: "Acai Teste MEI", uf: "SC", regime: "MEI", nome: "Teste", email: `dn${sfx}@t.test`, senha: "teste-local-123", pin: "1234" } });
+await call("/auth/signup", { body: { cnpj: `77111222${sfx}`, razaoSocial: "Acai Teste MEI", uf: "SC", regime: "MEI", nome: "Teste", email: `dn${sfx}@t.test`, senha: "teste-local-123", pin: "1234", aceiteTermos: true } });
 ok(/Token válido/.test((await call("/tenant/devnota")).json.mensagem), "diagnóstico usa a DevNota quando há token");
 const p1 = (await call("/products", { body: { descricao: "Acai 500ml", codigo: "A1", ean: "7891000100103", precoCent: 1800, ncm: "21069090" } })).json.id;
 const p2 = (await call("/products", { body: { descricao: "Granola", codigo: "G1", precoCent: 600, ncm: "00000000" } })).json.id;
