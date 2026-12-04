@@ -575,7 +575,8 @@ export default function Pdv({ me }: { me: Me }) {
 					<button
 						disabled={vazio}
 						onClick={() => setModal({ pagar: "GERENCIAL" })}
-						className="flex w-full items-center justify-center rounded-2xl bg-white px-3 py-4 font-semibold lg:justify-between lg:px-5 lg:baixa:py-2.5 shadow-sm ring-1 ring-slate-200 hover:ring-slate-300 disabled:opacity-40"
+						// Efeito 3D: borda inferior grossa + sombra; ao clicar o botão "afunda".
+						className="flex w-full items-center justify-center rounded-2xl border border-slate-300 bg-gradient-to-b from-white to-slate-100 px-3 py-4 text-[17px] font-extrabold text-slate-900 [text-shadow:0_1px_0_#fff,0_2px_3px_rgb(15_23_42/0.25)] shadow-[0_5px_0_#94a3b8,0_9px_16px_rgb(15_23_42/0.22)] transition-all duration-75 hover:-translate-y-px hover:shadow-[0_6px_0_#94a3b8,0_11px_18px_rgb(15_23_42/0.25)] active:translate-y-[5px] active:shadow-[0_0_0_#94a3b8,0_2px_4px_rgb(15_23_42/0.2)] disabled:translate-y-0 disabled:opacity-40 disabled:shadow-[0_5px_0_#94a3b8] lg:mb-3 lg:justify-between lg:px-5 lg:baixa:py-2.5"
 					>
 						<span>
 							<span className="lg:hidden">Gerencial</span>
