@@ -96,6 +96,76 @@ export const relatoriosRoutes = new Hono<AppEnv>()
 		return c.json({ de, ate, resumo, porDia, porForma, porOperador, porHora, produtos });
 	})
 
+	/**
+	 * Painel do dono (celular): hoje x ontem até a mesma hora, mês, por hora e forma, mais vendidos,
+	 * caixas abertos, últimas vendas e alertas (estoque baixo, notas com problema, fiado a receber).
+	 */
+	.get("/painel", async (c) => {
+		const tdb = c.get("tdb");
+		const agora = new Date();
+		const hojeLocal = new Date(agora.getTime() - 3 * 3600e3).toISOString().slice(0, 10);
+		const [ini] = limites(hojeLocal, hojeLocal);
+		const ontemIni = new Date(Date.parse(ini) - 864e5).toISOString();
+		const ontemAgora = new Date(agora.getTime() - 864e5).toISOString();
+		const [mesIni] = limitesMes(hojeLocal.slice(0, 7));
+		const fim = new Date(agora.getTime() + 60e3).toISOString();
+		const soma = (de: string, ate: string) =>
+			tdb.first<{ vendas: number; total: number; canceladas: number }>(
+				`SELECT COUNT(*) FILTER (WHERE ${ATIVA}) AS vendas, COALESCE(SUM(total_cent) FILTER (WHERE ${ATIVA}), 0) AS total,
+				        COUNT(*) FILTER (WHERE status IN ('CANCELADA','CANCELANDO')) AS canceladas
+				   FROM sales WHERE tenant_id = ?1 AND criado_em >= ?2 AND criado_em < ?3`,
+				de, ate,
+			);
+		const [hoje, ontem, mes, porHora, porForma, produtos, caixas, ultimas, estoque, notas, fiado] = await Promise.all([
+			soma(ini, fim),
+			soma(ontemIni, ontemAgora),
+			soma(mesIni, fim),
+			tdb.all<{ hora: number; total: number }>(
+				`SELECT CAST(strftime('%H', criado_em, '${FUSO}') AS INTEGER) AS hora, SUM(total_cent) AS total
+				   FROM sales WHERE tenant_id = ?1 AND criado_em >= ?2 AND ${ATIVA} GROUP BY hora ORDER BY hora`,
+				ini,
+			),
+			tdb.all<{ forma: string; total: number }>(
+				`SELECT p.forma, SUM(p.valor_cent - p.troco_cent) AS total
+				   FROM sale_payments p JOIN sales s ON s.tenant_id = p.tenant_id AND s.id = p.sale_id
+				  WHERE p.tenant_id = ?1 AND s.criado_em >= ?2 AND s.${ATIVA} GROUP BY p.forma ORDER BY total DESC`,
+				ini,
+			),
+			tdb.all<{ descricao: string; unidade: string; qtd_milesimos: number; total: number }>(
+				`SELECT i.descricao, i.unidade, SUM(i.qtd_milesimos) AS qtd_milesimos, SUM(ROUND(i.preco_cent * i.qtd_milesimos / 1000.0) - i.desconto_cent) AS total
+				   FROM sale_items i JOIN sales s ON s.tenant_id = i.tenant_id AND s.id = i.sale_id
+				  WHERE i.tenant_id = ?1 AND s.criado_em >= ?2 AND s.${ATIVA}
+				  GROUP BY COALESCE(i.product_id, i.descricao) ORDER BY total DESC LIMIT 5`,
+				ini,
+			),
+			tdb.all<{ operador: string; aberto_em: string; vendas: number; total: number }>(
+				`SELECT u.nome AS operador, cs.aberto_em,
+				        (SELECT COUNT(*) FROM sales s WHERE s.tenant_id = cs.tenant_id AND s.session_id = cs.id AND s.${ATIVA}) AS vendas,
+				        (SELECT COALESCE(SUM(total_cent), 0) FROM sales s WHERE s.tenant_id = cs.tenant_id AND s.session_id = cs.id AND s.${ATIVA}) AS total
+				   FROM cash_sessions cs LEFT JOIN users u ON u.tenant_id = cs.tenant_id AND u.id = cs.user_id
+				  WHERE cs.tenant_id = ?1 AND cs.fechado_em IS NULL ORDER BY cs.aberto_em`,
+			),
+			tdb.all<{ criado_em: string; total_cent: number; status: string; operador: string | null; cliente: string | null; formas: string | null }>(
+				`SELECT s.criado_em, s.total_cent, s.status, u.nome AS operador,
+				        (SELECT nome FROM customers c WHERE c.tenant_id = s.tenant_id AND c.id = s.customer_id) AS cliente,
+				        (SELECT GROUP_CONCAT(p.forma, '+') FROM sale_payments p WHERE p.tenant_id = s.tenant_id AND p.sale_id = s.id) AS formas
+				   FROM sales s LEFT JOIN users u ON u.tenant_id = s.tenant_id AND u.id = s.user_id
+				  WHERE s.tenant_id = ?1 ORDER BY s.criado_em DESC LIMIT 8`,
+			),
+			tdb.first<{ baixo: number }>(
+				"SELECT COUNT(*) AS baixo FROM products WHERE tenant_id = ?1 AND ativo = 1 AND estoque_milesimos IS NOT NULL AND estoque_milesimos <= COALESCE(estoque_minimo_milesimos, 0)",
+			),
+			tdb.first<{ rejeitadas: number; pendentes: number }>(
+				`SELECT COUNT(*) FILTER (WHERE status = 'REJEITADA') AS rejeitadas,
+				        COUNT(*) FILTER (WHERE status IN ('FISCAL_PENDENTE','FISCAL_PROCESSANDO','CONTINGENCIA')) AS pendentes
+				   FROM sales WHERE tenant_id = ?1 AND criado_em >= ?2`,
+				new Date(agora.getTime() - 7 * 864e5).toISOString(),
+			),
+			tdb.first<{ clientes: number; total: number }>("SELECT COUNT(*) AS clientes, COALESCE(SUM(saldo_cent), 0) AS total FROM customers WHERE tenant_id = ?1 AND saldo_cent > 0"),
+		]);
+		return c.json({ agora: agora.toISOString(), hoje, ontem, mes, porHora, porForma, produtos, caixas, ultimas, alertas: { estoqueBaixo: estoque?.baixo ?? 0, ...notas, fiado } });
+	})
+
 	/** Planilha de vendas do período (abre no Excel: separador ; e acentos em UTF-8 com BOM). */
 	.get("/vendas.csv", async (c) => {
 		const { de, ate } = periodoSchema.parse(c.req.query());

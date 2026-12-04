@@ -13,8 +13,10 @@ export interface VendaLocal {
 	customerDoc: string | null;
 	descontoCent: number;
 	pediuNota: boolean;
+	/** Cliente da venda (obrigatório no fiado). */
+	customerId?: string | null;
 	itens: { productId: string; qtdMilesimos: number; precoCent: number; descontoCent: number }[];
-	pagamentos: { forma: "DINHEIRO" | "PIX" | "CREDITO" | "DEBITO"; valorCent: number; trocoCent: number }[];
+	pagamentos: { forma: "DINHEIRO" | "PIX" | "CREDITO" | "DEBITO" | "FIADO"; valorCent: number; trocoCent: number }[];
 }
 
 /** Versões anteriores guardavam a fila no localStorage: move para o IndexedDB uma única vez. */

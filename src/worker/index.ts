@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { estoqueRoutes } from "./routes/estoque";
+import { clienteRoutes } from "./routes/clientes";
 import { webhookAsaas } from "./routes/webhook-asaas";
 import { cobrarNotasExtras } from "./lib/extras";
 import { adminRoutes, planoRoutes } from "./routes/planos";
@@ -53,6 +54,7 @@ app.route("/admin", adminRoutes);
 app.route("/tenant/fiscal", fiscalRoutes);
 app.route("/tenant", tenantRoutes);
 app.route("/estoque", estoqueRoutes);
+app.route("/clientes", clienteRoutes);
 app.route("/products", productRoutes);
 app.route("/fiscal-profiles", fiscalProfileRoutes);
 app.route("/users", userRoutes);
@@ -82,6 +84,15 @@ export default {
 		for (const s of canc.results) {
 			const stub = env.TENANT.get(env.TENANT.idFromName(s.tenant_id));
 			ctx.waitUntil(stub.cancelar(s.tenant_id, s.id, null, "").catch((e) => console.error("cron cancelar", s.id, e)));
+		}
+
+		// Inutilizações que ficaram aguardando a SEFAZ
+		const inut = await env.DB.prepare(
+			"SELECT DISTINCT tenant_id FROM nfce_inutilizacoes WHERE status = 'PROCESSANDO' AND criado_em > strftime('%Y-%m-%dT%H:%M:%fZ','now','-3 day') LIMIT 20",
+		).all<{ tenant_id: string }>();
+		for (const i of inut.results) {
+			const stub = env.TENANT.get(env.TENANT.idFromName(i.tenant_id));
+			ctx.waitUntil(stub.consultarInutilizacoes(i.tenant_id).catch((e) => console.error("cron inutilizacao", i.tenant_id, e)));
 		}
 
 		// 1x por dia (06:00 em Brasília): atualiza a validade dos certificados A1 das lojas que usam o token da plataforma.

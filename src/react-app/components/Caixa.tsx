@@ -16,13 +16,16 @@ export interface CaixaAberto {
 	// só para o gerente (fechamento cego para o operador)
 	totalVendas?: number;
 	vendasPorForma?: Totais;
+	recebimentosFiado?: Totais;
+	/** Vendido no fiado (não entra na gaveta). */
+	fiado?: number;
 	esperado?: Totais;
 }
 
 export interface Relatorio {
 	id: string; operador: string; abertoEm: string; fechadoEm: string; fundoCent: number;
 	vendas: { qtd: number; total: number; canceladas: number; fiscais: number; gerenciais: number };
-	vendasPorForma: Totais; sangrias: number; suprimentos: number;
+	vendasPorForma: Totais; recebimentosFiado?: Totais; fiado?: number; sangrias: number; suprimentos: number;
 	esperado: Totais; contado: Totais; diferenca: Totais;
 	pendencias: { id: string; status: string; total_cent: number; pediu_nota: number }[];
 	observacao: string | null;
@@ -169,7 +172,11 @@ export function JanelaCaixa({
 							<div className="rounded-2xl bg-slate-50 p-4 ring-1 ring-slate-200">
 								<div className="mb-2 flex items-center justify-between text-sm">
 									<span className="font-semibold">Esperado agora</span>
-									<span className="text-xs text-slate-500">visível só para o gerente · total vendido {brl(caixa.totalVendas ?? 0)}</span>
+									<span className="text-xs text-slate-500">
+										visível só para o gerente · total vendido {brl(caixa.totalVendas ?? 0)}
+										{caixa.fiado ? ` · no fiado ${brl(caixa.fiado)}` : ""}
+										{caixa.recebimentosFiado && FORMAS.some((f) => caixa.recebimentosFiado![f]) ? ` · fiado recebido ${brl(FORMAS.reduce((a, f) => a + caixa.recebimentosFiado![f], 0))}` : ""}
+									</span>
 								</div>
 								<div className="grid grid-cols-4 gap-2 text-sm">
 									{FORMAS.map((f) => (
@@ -398,6 +405,8 @@ function VerRelatorio({ r, onImprimir, onConcluir }: { r: Relatorio; onImprimir:
 			<p className="text-sm text-slate-500">
 				{r.vendas.qtd} vendas · {brl(r.vendas.total)} ({r.vendas.fiscais} NFC-e, {r.vendas.gerenciais} gerenciais
 				{r.vendas.canceladas ? `, ${r.vendas.canceladas} canceladas` : ""}) · fundo {brl(r.fundoCent)} · sangrias {brl(r.sangrias)} · suprimentos {brl(r.suprimentos)}
+				{r.fiado ? ` · vendido no fiado ${brl(r.fiado)}` : ""}
+				{r.recebimentosFiado && FORMAS.some((f) => r.recebimentosFiado![f]) ? ` · fiado recebido ${brl(FORMAS.reduce((a, f) => a + r.recebimentosFiado![f], 0))}` : ""}
 			</p>
 			{r.pendencias.length > 0 && (
 				<div className="rounded-2xl bg-amber-50 p-4 text-sm text-amber-900">
@@ -443,6 +452,8 @@ export function ImpressaoFechamento({ r, loja }: { r: Relatorio; loja: string })
 			{l("Fundo de troco", brl(r.fundoCent))}
 			{l("Suprimentos", brl(r.suprimentos))}
 			{l("Sangrias", brl(r.sangrias))}
+			{!!r.fiado && l("Vendido no fiado", brl(r.fiado))}
+			{r.recebimentosFiado && FORMAS.some((f) => r.recebimentosFiado![f]) && l("Fiado recebido", brl(FORMAS.reduce((a, f) => a + r.recebimentosFiado![f], 0)))}
 			{linha}
 			<div style={{ fontWeight: "bold" }}>FORMA      ESPERADO   CONTADO   DIFER.</div>
 			{FORMAS.map((f) => (

@@ -156,3 +156,27 @@ numeracaoRoutes.put("/", async (c) => {
 	await auditar(c, "NUMERACAO_ALTERADA", { serie, de: r.anterior, para: r.proximo });
 	return c.json({ ok: true, serie, proximo: r.proximo });
 });
+
+/** Números da série sem nota (para inutilizar) e o histórico de inutilizações. Consulta as pendentes antes. */
+numeracaoRoutes.get("/inutilizacoes", async (c) => {
+	const { tenantId } = c.get("auth");
+	const stub = c.env.TENANT.get(c.env.TENANT.idFromName(tenantId));
+	await stub.consultarInutilizacoes(tenantId).catch(() => null);
+	const serie = Number(c.req.query("serie")) || (await serieAtual(c));
+	return c.json(await stub.inutilizacaoInfo(tenantId, serie));
+});
+
+numeracaoRoutes.post("/inutilizar", async (c) => {
+	const d = z
+		.object({
+			serie: z.number().int().min(0).max(999),
+			numeroInicial: z.number().int().min(1).max(999_999_999),
+			numeroFinal: z.number().int().min(1).max(999_999_999),
+			justificativa: z.string().trim().min(15, "Justificativa com pelo menos 15 caracteres").max(255),
+		})
+		.parse(await c.req.json());
+	const { tenantId, userId } = c.get("auth");
+	const r = await c.env.TENANT.get(c.env.TENANT.idFromName(tenantId)).inutilizar(tenantId, userId, d);
+	if (!r.ok) throw new HTTPException(422, { message: r.mensagem });
+	return c.json(r);
+});

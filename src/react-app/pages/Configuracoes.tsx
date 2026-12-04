@@ -4,6 +4,7 @@ import CadastroFiscal from "./CadastroFiscal";
 import ReformaTributaria from "./ReformaTributaria";
 import PersonalizarCupom from "./PersonalizarCupom";
 import ProximaNfce from "./ProximaNfce";
+import Inutilizacao from "./Inutilizacao";
 import ImpressoraConfig from "./ImpressoraConfig";
 import PlanoLoja from "./PlanoLoja";
 import { normalizarChavePix } from "../lib/pix";
@@ -130,6 +131,7 @@ export default function Configuracoes({ onSalvo }: { onSalvo: () => void }) {
 						<input name="serieNfce" type="number" min={1} max={999} defaultValue={t.serie_nfce} className={input} />
 					</label>
 					<ProximaNfce key={t.serie_nfce} />
+					<Inutilizacao key={`inut-${t.serie_nfce}-${t.ambiente}`} />
 				</section>
 
 				<section className="space-y-2 rounded-xl bg-white p-5 shadow">

@@ -15,7 +15,7 @@ interface Dados {
 	produtos: { descricao: string; unidade: string; qtd_milesimos: number; total: number; vendas: number }[];
 }
 
-const FORMA: Record<string, string> = { DINHEIRO: "Dinheiro", PIX: "Pix", DEBITO: "Débito", CREDITO: "Crédito" };
+const FORMA: Record<string, string> = { DINHEIRO: "Dinheiro", PIX: "Pix", DEBITO: "Débito", CREDITO: "Crédito", FIADO: "Fiado" };
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const somaDias = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 const fmtDia = (s: string, opt: Intl.DateTimeFormatOptions = { day: "2-digit", month: "2-digit" }) => new Date(`${s}T12:00:00`).toLocaleDateString("pt-BR", opt);

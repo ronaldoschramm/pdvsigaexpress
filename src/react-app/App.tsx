@@ -10,11 +10,13 @@ import { diasParaVencer } from "./pages/CadastroFiscal";
 import Operadores from "./pages/Operadores";
 import Relatorios from "./pages/Relatorios";
 import Estoque from "./pages/Estoque";
+import Clientes from "./pages/Clientes";
+import Painel from "./pages/Painel";
 import AdminLojas from "./pages/AdminLojas";
 import PlanoLoja, { AvisoCobranca } from "./pages/PlanoLoja";
 import TrocarOperador from "./components/TrocarOperador";
 
-type Tela = "pdv" | "produtos" | "estoque" | "operadores" | "relatorios" | "config" | "lojas";
+type Tela = "painel" | "pdv" | "produtos" | "estoque" | "clientes" | "operadores" | "relatorios" | "config" | "lojas";
 
 export default function App() {
 	const [me, setMe] = useState<Me | null | undefined>(undefined);
@@ -33,7 +35,11 @@ export default function App() {
 		setSemCache(false);
 		api<Me>("/auth/me")
 			.then((m) => {
-				setMe(m);
+				setMe((antes) => {
+					// 1ª entrada: gerente no celular abre direto no painel do dia
+					if (antes === undefined && m.user.papel === "GERENTE" && window.innerWidth < 768) setTela("painel");
+					return m;
+				});
 				kvSet("me", m);
 			})
 			.catch(async (e) => {
@@ -95,9 +101,11 @@ export default function App() {
 				<nav className="order-last flex w-full overflow-x-auto rounded-xl [scrollbar-width:none] bg-white/5 p-1 ring-1 ring-white/10 lg:order-none lg:ml-auto lg:w-auto">
 					{(
 						[
+							["painel", "Painel", me.user.papel === "GERENTE"],
 							["pdv", "Caixa", true],
 							["produtos", "Produtos", me.user.papel === "GERENTE"],
 							["estoque", "Estoque", me.user.papel === "GERENTE"],
+							["clientes", "Clientes", me.user.papel === "GERENTE"],
 							["operadores", "Operadores", me.user.papel === "GERENTE"],
 							["relatorios", "Relatórios", me.user.papel === "GERENTE"],
 							["config", "Configurações", me.user.papel === "GERENTE"],
@@ -190,12 +198,16 @@ export default function App() {
 							</div>
 						</div>
 					)
+				) : tela === "painel" && me.user.papel === "GERENTE" ? (
+					<Painel me={me} onIr={setTela} />
 				) : tela === "pdv" || me.user.papel !== "GERENTE" ? (
 					<Pdv key={me.user.id} me={me} />
 				) : tela === "produtos" ? (
 					<Produtos />
 				) : tela === "estoque" ? (
 					<Estoque />
+				) : tela === "clientes" ? (
+					<Clientes me={me} />
 				) : tela === "operadores" ? (
 					<Operadores me={me} />
 				) : tela === "relatorios" ? (

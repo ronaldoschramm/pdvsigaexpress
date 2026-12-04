@@ -516,6 +516,104 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 	ok((await B2(`/estoque/${coca}`, { method: "PUT", body: { controlar: true, quantidade: 1 } })).status === 404, "outra loja não mexe no estoque desta");
 }
 
+// Estoque inicial no cadastro, inutilização de numeração, clientes/fiado e painel do dono
+{
+	const N = client(), O = client();
+	const cnpjN = `33221100${sfx}`;
+	const sN = await N("/auth/signup", { body: { cnpj: cnpjN, razaoSocial: "Mercearia do Fiado Ltda", uf: "SP", nome: "Nina", email: `fiado${sfx}@f.test`, senha: "senha1234", pin: "1234" } });
+	ok(sN.status === 201, `loja do fiado criada (${sN.status} ${JSON.stringify(sN.json)})`);
+	await O("/auth/signup", { body: { cnpj: `33221199${sfx}`, razaoSocial: "Outra Loja Ltda", uf: "SP", nome: "Otto", email: `otto${sfx}@o.test`, senha: "senha1234", pin: "1234" } });
+
+	// Estoque inicial direto no cadastro
+	let r = await N("/products", { body: { descricao: "Arroz 5kg", precoCent: 2500, ncm: "10063021", estoqueInicialMilesimos: 12000, custoCent: 1800 } });
+	const arroz = r.json.id;
+	const rEst = await N("/estoque");
+	let est = rEst.json?.produtos?.find((p) => p.id === arroz);
+	ok(r.status === 201 && rEst.status === 200 && est?.estoque_milesimos === 12000 && est.custo_cent === 1800, "produto cadastrado já com estoque inicial 12 e custo");
+	ok((await N(`/estoque/${arroz}/movimentos`)).json.movimentos.some((m) => m.tipo === "AJUSTE" && m.motivo === "Saldo inicial"), "estoque inicial fica no histórico como saldo inicial");
+	const semEst = (await N("/products", { body: { descricao: "Sacola", precoCent: 10, ncm: "39232190" } })).json.id;
+	ok((await N("/estoque")).json.produtos.find((p) => p.id === semEst)?.estoque_milesimos === null, "sem estoque inicial: produto continua sem controle");
+
+	// Inutilização: nota rejeitada (nº 1) e autorizada (nº 2)
+	const ruimN = (await N("/products", { body: { descricao: "NCM errado", precoCent: 500, ncm: "00000000" } })).json.id;
+	const fiscal = (id, prod, valor) => ({ id, tipo: "FISCAL", criadoEm: new Date().toISOString(), itens: [{ productId: prod, qtdMilesimos: 1000, precoCent: valor }], pagamentos: [{ forma: "PIX", valorCent: valor }] });
+	const rej = crypto.randomUUID(), boa = crypto.randomUUID();
+	await N("/sales/sync", { body: { sales: [fiscal(rej, ruimN, 500), fiscal(boa, arroz, 2500)] } });
+	ok((await N(`/sales/${rej}/nfce`, { method: "POST" })).status === 422, "nota nº 1 rejeitada");
+	ok((await N(`/sales/${boa}/nfce`, { method: "POST" })).json.doc?.numero === 2, "nota nº 2 autorizada");
+	r = await N("/tenant/numeracao/inutilizacoes");
+	ok(r.status === 200 && r.json.sobras.length === 1 && r.json.sobras[0].inicial === 1 && r.json.sobras[0].rejeitada, `nº 1 aparece para inutilizar (${JSON.stringify(r.json.sobras)})`);
+	const serieN = r.json.serie;
+	const inut = (a, b, justificativa = "Numeracao nao utilizada por rejeicao da SEFAZ") => N("/tenant/numeracao/inutilizar", { body: { serie: serieN, numeroInicial: a, numeroFinal: b, justificativa } });
+	ok((await inut(1, 1, "curta")).status === 400, "justificativa curta recusada");
+	ok((await inut(2, 2)).status === 422, "não inutiliza número com nota autorizada");
+	ok((await inut(5, 4)).status === 400 || (await inut(5, 4)).status === 422, "faixa invertida recusada");
+	ok((await inut(10, 1200)).status === 422, "mais de 1000 números recusado");
+	r = await inut(1, 1);
+	ok(r.status === 200 && r.json.status === "INUTILIZADA", `nº 1 inutilizado (${JSON.stringify(r.json)})`);
+	r = await inut(1, 1);
+	ok(r.status === 422, `não inutiliza a mesma faixa duas vezes (${r.status} ${JSON.stringify(r.json)})`);
+	r = await N("/tenant/numeracao/inutilizacoes");
+	ok(r.json.sobras.length === 0 && r.json.historico.length === 1 && r.json.historico[0].status === "INUTILIZADA", "sequência completa e inutilização no histórico");
+	ok((await O("/tenant/numeracao/inutilizacoes")).json.historico.length === 0, "outra loja não vê as inutilizações");
+	// faixa à frente da numeração: o próximo número pula para depois dela
+	ok((await inut(3, 4)).status === 200 && (await N("/tenant/numeracao")).json.proximo === 5, "inutilizar 3 e 4 (à frente) faz a próxima NFC-e ser a nº 5");
+	// venda rejeitada corrigida depois da inutilização recebe número novo
+	await N(`/products/${ruimN}`, { method: "PUT", body: { descricao: "NCM certo", precoCent: 500, ncm: "22021000" } });
+	r = await N(`/sales/${rej}/nfce`, { method: "POST" });
+	ok(r.status === 200 && r.json.doc?.numero === 5, `venda rejeitada reenviada sai com número novo (${r.json.doc?.numero})`);
+
+	// Clientes e fiado
+	ok((await N("/clientes", { body: { nome: "Zé", documento: "123" } })).status === 400, "CPF inválido recusado");
+	r = await N("/clientes", { body: { nome: "José da Silva", documento: "529.982.247-25", telefone: "(11) 98888-7777", limiteCent: 20000 } });
+	const ze = r.json.cliente;
+	ok(r.status === 201 && ze.documento === "52998224725" && ze.telefone === "11988887777" && ze.limite_cent === 20000 && ze.saldo_cent === 0, "cliente cadastrado com limite de R$ 200");
+	ok((await N("/clientes", { body: { nome: "Outro José", documento: "52998224725" } })).status === 409, "CPF repetido recusado");
+	ok((await O("/clientes")).json.clientes.length === 0, "outra loja não vê os clientes");
+	const fiado = (id, valor, extra = {}) => ({ id, tipo: "GERENCIAL", criadoEm: new Date().toISOString(), customerId: ze.id, itens: [{ productId: arroz, qtdMilesimos: 1000, precoCent: valor }], pagamentos: [{ forma: "FIADO", valorCent: valor }], ...extra });
+	const f1 = fiado(crypto.randomUUID(), 2500);
+	r = await N("/sales/sync", { body: { sales: [f1] } });
+	await N("/sales/sync", { body: { sales: [f1] } }); // reenvio da fila offline
+	const saldo = async () => (await N(`/clientes/${ze.id}/extrato`)).json.cliente.saldo_cent;
+	ok(r.json.result[0].ok && (await saldo()) === 2500, "venda no fiado lança R$ 25 na conta (reenvio não duplica)");
+	r = await N("/sales/sync", { body: { sales: [fiado(crypto.randomUUID(), 2500, { customerId: null })] } });
+	ok(r.json.result[0].ok === false && /sem cliente/.test(r.json.result[0].erro), "fiado sem cliente recusado");
+	r = await O("/sales/sync", { body: { sales: [{ ...fiado(crypto.randomUUID(), 100), itens: [{ productId: (await O("/products", { body: { descricao: "x1", precoCent: 100, ncm: "22021000" } })).json.id, qtdMilesimos: 1000, precoCent: 100 }] }] } });
+	ok(r.json.result[0].ok === false && /Cliente não pertence/.test(r.json.result[0].erro), "outra loja não vende no fiado para cliente desta loja");
+	const f2 = fiado(crypto.randomUUID(), 2500);
+	await N("/sales/sync", { body: { sales: [f2] } });
+	ok((await saldo()) === 5000, "segunda compra: deve R$ 50");
+	ok((await N(`/sales/${f2.id}/cancelar`, { body: {} })).json.status === "CANCELADA" && (await saldo()) === 2500, "venda cancelada sai da conta do cliente");
+	ok((await N(`/clientes/${ze.id}/pagamento`, { body: { valorCent: 1000, forma: "DINHEIRO" } })).status === 409, "sem caixa aberto não recebe pagamento");
+	await N("/caixa/abrir", { body: { fundoCent: 5000 } });
+	ok((await N(`/clientes/${ze.id}/pagamento`, { body: { valorCent: 3000, forma: "DINHEIRO" } })).status === 422, "pagamento maior que a dívida recusado");
+	r = await N(`/clientes/${ze.id}/pagamento`, { body: { valorCent: 1000, forma: "DINHEIRO" } });
+	ok(r.status === 201 && r.json.cliente.saldo_cent === 1500, "recebeu R$ 10 em dinheiro: ainda deve R$ 15");
+	const f3 = fiado(crypto.randomUUID(), 2500, { pagamentos: [{ forma: "DINHEIRO", valorCent: 1000 }, { forma: "FIADO", valorCent: 1500 }] });
+	await N("/sales/sync", { body: { sales: [f3] } });
+	const cx = (await N("/caixa")).json.caixa;
+	ok(cx.esperado.DINHEIRO === 5000 + 1000 + 1000 && cx.fiado === 1500 && cx.recebimentosFiado.DINHEIRO === 1000, `caixa: fundo + venda em dinheiro + fiado recebido; fiado fora da gaveta (${JSON.stringify(cx.esperado)})`);
+	ok((await saldo()) === 3000, "venda parte dinheiro, parte fiado: só o fiado vai para a conta");
+	ok((await N(`/clientes/${ze.id}/ajuste`, { body: { valorCent: -5000, obs: "perdão" } })).status === 422, "ajuste não deixa o saldo negativo");
+	ok((await N(`/clientes/${ze.id}/ajuste`, { body: { valorCent: -500, obs: "desconto de pontualidade" } })).status === 200 && (await saldo()) === 2500, "ajuste do gerente");
+	const tipos = (await N(`/clientes/${ze.id}/extrato`)).json.movimentos.map((m) => m.tipo);
+	ok(["COMPRA", "ESTORNO", "PAGAMENTO", "AJUSTE"].every((t) => tipos.includes(t)), `extrato com compras, estorno, pagamento e ajuste (${tipos.join(",")})`);
+	ok((await N(`/clientes/${ze.id}`, { method: "PUT", body: { nome: ze.nome, ativo: false } })).status === 422, "não desativa cliente que ainda deve");
+	r = await N(`/clientes/${ze.id}/compra/${f1.id}`);
+	ok(r.status === 200 && r.json.itens[0].descricao === "Arroz 5kg", "itens de uma compra no fiado");
+
+	// NFC-e no fiado (crédito loja)
+	const ff = fiado(crypto.randomUUID(), 2500, { tipo: "FISCAL" });
+	await N("/sales/sync", { body: { sales: [ff] } });
+	ok((await N(`/sales/${ff.id}/nfce`, { method: "POST" })).json.status === "AUTORIZADA", "NFC-e com pagamento no fiado autorizada");
+
+	// Painel do dono
+	r = await N("/relatorios/painel");
+	ok(r.status === 200 && r.json.hoje.vendas >= 4 && r.json.porForma.some((f) => f.forma === "FIADO") && r.json.alertas.fiado.total === 5000 && r.json.caixas.length === 1 && r.json.ultimas.length > 0,
+		`painel: vendas de hoje, formas, fiado a receber e caixa aberto (${JSON.stringify({ hoje: r.json.hoje, fiado: r.json.alertas.fiado })})`);
+	ok((await O("/relatorios/painel")).json.alertas.fiado.total === 0, "painel da outra loja não mistura dados");
+}
+
 // Cobrança dos planos (Asaas simulado na porta 5199; só roda contra o dev server local)
 {
 	const fs = await import("node:fs");

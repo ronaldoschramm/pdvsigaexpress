@@ -24,12 +24,14 @@ export interface CupomDados {
 	} | null;
 	/** Mensagem da loja (ex.: "Boas Festas!"), já filtrada pelo período de validade. */
 	mensagem?: string | null;
+	/** Venda no fiado: cliente e quanto ele passa a dever (com linha para assinatura). */
+	fiado?: { cliente: string; saldoCent: number } | null;
 }
 
 const cnpjFmt = (c: string) => c.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
 const docFmt = (d: string) => (d.length === 11 ? d.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, "$1.$2.$3-$4") : cnpjFmt(d));
 const dataHora = (iso: string) => new Date(iso).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" });
-const FORMA: Record<string, string> = { DINHEIRO: "Dinheiro", PIX: "PIX", CREDITO: "Cartão de Crédito", DEBITO: "Cartão de Débito" };
+const FORMA: Record<string, string> = { DINHEIRO: "Dinheiro", PIX: "PIX", CREDITO: "Cartão de Crédito", DEBITO: "Cartão de Débito", FIADO: "Crédito Loja (fiado)" };
 
 const centro = { textAlign: "center" } as const;
 const entre = { display: "flex", justifyContent: "space-between", gap: "2mm" } as const;
@@ -166,6 +168,18 @@ export default function Cupom({ dados: d, logo, id = "cupom" }: { dados: CupomDa
 				<>
 					{d.cpf && <div>CONSUMIDOR: {docFmt(d.cpf)}</div>}
 					<div>{dataHora(d.data)}</div>
+				</>
+			)}
+
+			{d.fiado && (
+				<>
+					{linha}
+					<div style={{ fontWeight: "bold" }}>FIADO · CLIENTE: {d.fiado.cliente}</div>
+					<div style={entre}>
+						<span>Saldo devedor R$</span>
+						<span>{brl(d.fiado.saldoCent)}</span>
+					</div>
+					<div style={{ marginTop: "8mm", borderTop: "1px solid #000", ...centro }}>Assinatura do cliente</div>
 				</>
 			)}
 

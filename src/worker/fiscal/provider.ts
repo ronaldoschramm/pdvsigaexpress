@@ -53,7 +53,17 @@ export interface FiscalProvider {
 	consultarCancelamento(protocolo: string): Promise<CancelResultado>;
 	/** XML autorizado (nfeProc) para guarda e envio ao contador. null = indisponível. */
 	obterXml(ref: { notaId: string | null; chave: string }): Promise<string | null>;
+	/** Inutiliza uma faixa de números (assíncrono na DevNota: pode voltar PROCESSANDO com o protocolo). */
+	inutilizar(p: InutilizacaoPedido): Promise<InutilizacaoResultado>;
+	consultarInutilizacao(protocolo: string): Promise<InutilizacaoResultado>;
 }
+
+export interface InutilizacaoPedido { ambiente: Ambiente; serie: number; numeroInicial: number; numeroFinal: number; justificativa: string }
+
+export type InutilizacaoResultado =
+	| { status: "INUTILIZADA"; protocoloSefaz?: string }
+	| { status: "PROCESSANDO"; protocolo: string }
+	| { status: "RECUSADA"; motivo: string };
 
 /** Acha o XML numa resposta da DevNota: texto XML direto ou base64, em qualquer campo (xml, data, response…). */
 export function extrairXml(v: unknown, prof = 0): string | null {
@@ -112,6 +122,12 @@ export class MockProvider implements FiscalProvider {
 	async consultarCancelamento(protocolo: string): Promise<CancelResultado> {
 		return { status: "CANCELADA", protocolo };
 	}
+	async inutilizar(): Promise<InutilizacaoResultado> {
+		return { status: "INUTILIZADA", protocoloSefaz: `MOCKINUT${Date.now()}` };
+	}
+	async consultarInutilizacao(): Promise<InutilizacaoResultado> {
+		return { status: "INUTILIZADA" };
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -125,6 +141,7 @@ const FORMA_DEVNOTA: Record<string, string> = {
 	PIX: "Pix",
 	CREDITO: "CartaoCredito",
 	DEBITO: "CartaoDebito",
+	FIADO: "CreditoLoja", // tPag 05: crédito loja (conta do cliente)
 };
 
 interface DevNotaErro {
@@ -314,6 +331,41 @@ export class DevNotaProvider implements FiscalProvider {
 		for (const espera of [800, 1200, 1500, 2000, 2500]) {
 			await sleep(espera);
 			const r = await this.consultarCancelamento(protocolo);
+			if (r.status !== "PROCESSANDO") return r;
+		}
+		return { status: "PROCESSANDO", protocolo };
+	}
+
+	/** GET /v2/consulta/protocolo/{protocolo} de um pedido de inutilização. */
+	async consultarInutilizacao(protocolo: string): Promise<InutilizacaoResultado> {
+		const { status, json } = await this.call("GET", `/v2/consulta/protocolo/${encodeURIComponent(protocolo)}`);
+		if (status >= 500) return { status: "PROCESSANDO", protocolo };
+		if (status >= 400) return { status: "RECUSADA", motivo: this.motivoErro(status, json, `HTTP ${status}`) };
+		const st = String(json.status ?? "");
+		if (st === "criado" || st === "processando") return { status: "PROCESSANDO", protocolo };
+		if (st === "processado") {
+			const r = (json.response ?? {}) as { protocoloSefaz?: unknown };
+			return { status: "INUTILIZADA", protocoloSefaz: r.protocoloSefaz ? String(r.protocoloSefaz) : undefined };
+		}
+		return { status: "RECUSADA", motivo: this.motivoErro(status, json, "Inutilização recusada pela SEFAZ") };
+	}
+
+	/** POST /v2/nfc/inutilizar (até 1000 números por pedido); espera alguns segundos pelo resultado da SEFAZ. */
+	async inutilizar(p: InutilizacaoPedido): Promise<InutilizacaoResultado> {
+		const { status, json } = await this.call("POST", "/v2/nfc/inutilizar", {
+			ambiente: AMBIENTE_DEVNOTA[p.ambiente],
+			serie: p.serie,
+			numeroInicial: p.numeroInicial,
+			numeroFinal: p.numeroFinal,
+			justificativa: p.justificativa,
+		});
+		if (status >= 500) throw new Error(`DevNota indisponível (HTTP ${status})`);
+		if (status !== 200 && status !== 201) return { status: "RECUSADA", motivo: this.motivoErro(status, json, `HTTP ${status}`) };
+		const protocolo = String(json.protocolo ?? "");
+		if (!protocolo) return { status: "RECUSADA", motivo: "A DevNota não devolveu o protocolo da inutilização" };
+		for (const espera of [800, 1200, 1500, 2000, 2500]) {
+			await sleep(espera);
+			const r = await this.consultarInutilizacao(protocolo);
 			if (r.status !== "PROCESSANDO") return r;
 		}
 		return { status: "PROCESSANDO", protocolo };

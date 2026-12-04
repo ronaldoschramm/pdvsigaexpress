@@ -13,6 +13,8 @@ import UltimasVendas from "../components/UltimasVendas";
 import { caixaAtual } from "../lib/estado";
 import { normalizarChavePix } from "../lib/pix";
 import { CobrancaPix, EnviarWhatsApp } from "../components/PixWhats";
+import { useClientes, disponivel, type Cliente } from "../lib/clientes";
+import { NovoClienteRapido, ReceberFiado, ReciboFiado, SeletorCliente, type Recibo } from "../components/Fiado";
 import { AbrirCaixa, ImpressaoFechamento, JanelaCaixa, type CaixaAberto, type Relatorio } from "../components/Caixa";
 
 interface ItemCarrinho {
@@ -28,6 +30,7 @@ const FORMAS: { forma: Forma; rotulo: string; tecla: string }[] = [
 	{ forma: "PIX", rotulo: "Pix", tecla: "P" },
 	{ forma: "DEBITO", rotulo: "Débito", tecla: "B" },
 	{ forma: "CREDITO", rotulo: "Crédito", tecla: "C" },
+	{ forma: "FIADO", rotulo: "Fiado", tecla: "F" },
 ];
 
 const brutoItem = (i: ItemCarrinho) => Math.round((i.precoCent * i.qtdMilesimos) / 1000);
@@ -71,7 +74,9 @@ export default function Pdv({ me }: { me: Me }) {
 	const [sel, setSel] = useState(-1);
 	const [cpf, setCpf] = useState("");
 	const [descontoCent, setDescontoCent] = useState(0);
-	const [modal, setModal] = useState<null | "cpf" | "desconto" | "qtd" | "vendas" | "caixa" | { pagar: "GERENCIAL" | "FISCAL" }>(null);
+	const [modal, setModal] = useState<null | "cpf" | "desconto" | "qtd" | "vendas" | "caixa" | "fiado" | { pagar: "GERENCIAL" | "FISCAL" }>(null);
+	const { clientes, atualizar: atualizarClientes, guardar: guardarCliente } = useClientes(tenantId);
+	const [recibo, setRecibo] = useState<Recibo | null>(null);
 	const [aviso, setAviso] = useState<{ tipo: "ok" | "erro" | "info"; texto: string } | null>(null);
 	const [pendentes, setPendentes] = useState(0);
 	useEffect(() => {
@@ -155,12 +160,14 @@ export default function Pdv({ me }: { me: Me }) {
 		setBusca("");
 	}
 
-	async function finalizar(tipo: "GERENCIAL" | "FISCAL", pagamentos: VendaLocal["pagamentos"]) {
+	async function finalizar(tipo: "GERENCIAL" | "FISCAL", pagamentos: VendaLocal["pagamentos"], cliente: Cliente | null = null) {
+		const noFiado = pagamentos.filter((p) => p.forma === "FIADO").reduce((a, p) => a + p.valorCent, 0);
 		const venda: VendaLocal = {
 			id: crypto.randomUUID(),
 			tipo,
 			criadoEm: new Date().toISOString(),
-			customerDoc: cpf || null,
+			customerDoc: cpf || cliente?.documento || null,
+			customerId: cliente?.id ?? null,
 			descontoCent,
 			pediuNota: false,
 			itens: carrinho.map((i) => ({ productId: i.product.id, qtdMilesimos: i.qtdMilesimos, precoCent: i.precoCent, descontoCent: i.descontoCent })),
@@ -178,13 +185,17 @@ export default function Pdv({ me }: { me: Me }) {
 			descontoCent,
 			totalCent: total,
 			pagamentos,
-			cpf: cpf || null,
+			cpf: venda.customerDoc,
 			fiscal: null,
+			fiado: cliente && noFiado ? { cliente: cliente.nome, saldoCent: cliente.saldo_cent + noFiado } : null,
 			mensagem: mensagemVigente(me.tenant),
 			data: venda.criadoEm,
 		};
+		// saldo do cliente atualizado no aparelho já (a venda pode ainda estar na fila offline)
+		if (cliente && noFiado) void guardarCliente({ ...cliente, saldo_cent: cliente.saldo_cent + noFiado });
 		limpar();
 		setModal(null);
+		setRecibo(null);
 		setDanfe(null);
 		setUltima({ dados: dadosCupom, link: null });
 		setImpressao(null);
@@ -250,6 +261,10 @@ export default function Pdv({ me }: { me: Me }) {
 				F8: () => !vazio && setModal({ pagar: "GERENCIAL" }),
 				F9: () => !vazio && !semNota && setModal({ pagar: "FISCAL" }),
 				F10: () => setModal("vendas"),
+				F7: () => {
+					atualizarClientes();
+					setModal("fiado");
+				},
 				F5: () => {
 					if (typeof caixa !== "object" || !caixa) return;
 					carregarCaixa(); // dados frescos: vendas de outros aparelhos e sangrias recentes
@@ -288,7 +303,7 @@ export default function Pdv({ me }: { me: Me }) {
 				}
 				return;
 			}
-			if (["F2", "F3", "F4", "F5", "F6", "F8", "F9", "F10", "Delete", "ArrowUp", "ArrowDown", "Escape"].includes(e.key)) {
+			if (["F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "Delete", "ArrowUp", "ArrowDown", "Escape"].includes(e.key)) {
 				e.preventDefault();
 				executar(e.key);
 			}
@@ -537,12 +552,13 @@ export default function Pdv({ me }: { me: Me }) {
 						[
 							["F2", "Buscar produto", "F2"], ["F3", "CPF/CNPJ", "F3"], ["F4", "Desconto", "F4"], ["F6", "Quantidade", "F6"],
 							["Del", "Remover item", "Delete"], ["Esc", "Cancelar venda", "Escape"], ["F5", "Caixa", "F5"], ["F10", "Últimas vendas", "F10"],
+							["F7", "Receber fiado", "F7"],
 						] as const
 					).map(([k, t, tecla]) => (
 						<button
 							key={k}
 							onClick={() => executar(tecla)}
-							disabled={!["F2", "F3", "F5", "F10"].includes(tecla) && vazio}
+							disabled={!["F2", "F3", "F5", "F7", "F10"].includes(tecla) && vazio}
 							className={`flex min-h-11 items-center justify-center gap-2.5 rounded-xl bg-white px-1.5 py-2 text-center text-xs font-medium leading-tight shadow-sm ring-1 ring-slate-200 transition hover:ring-slate-300 disabled:opacity-40 sm:text-sm lg:justify-start lg:px-3 lg:py-2.5 lg:text-left lg:baixa:min-h-9 lg:baixa:py-1.5 lg:muitobaixa:min-h-8 lg:muitobaixa:gap-1.5 lg:muitobaixa:px-2 lg:muitobaixa:py-1 lg:muitobaixa:text-xs`}
 						>
 							<span className="hidden lg:inline">
@@ -628,7 +644,37 @@ export default function Pdv({ me }: { me: Me }) {
 					}}
 				/>
 			)}
-			{modal && typeof modal === "object" && <Pagamento tipo={modal.pagar} total={total} pix={pix} onConfirmar={(p) => finalizar(modal.pagar, p)} />}
+			{modal && typeof modal === "object" && (
+				<Pagamento
+					tipo={modal.pagar}
+					total={total}
+					pix={pix}
+					clientes={clientes}
+					onNovoCliente={guardarCliente}
+					onConfirmar={(p, cli) => finalizar(modal.pagar, p, cli)}
+				/>
+			)}
+
+			{modal === "fiado" && (
+				<Modal titulo="Receber fiado" atalho="F7" largo>
+					<ReceberFiado
+						clientes={clientes}
+						loja={me.tenant.nome_fantasia || me.tenant.razao_social}
+						operador={me.user.nome}
+						onRecebido={(c, r) => {
+							void guardarCliente(c);
+							setModal(null);
+							setAviso({ tipo: "ok", texto: `${c.nome}: recebido ${brl(r.valorCent)} · ainda deve ${brl(c.saldo_cent)}` });
+							setCupom(null);
+							setImpressao(null);
+							setRecibo(r);
+							carregarCaixa();
+							void imprimirCupom();
+							focar();
+						}}
+					/>
+				</Modal>
+			)}
 
 			{modal === "vendas" && (
 				<UltimasVendas
@@ -675,6 +721,7 @@ export default function Pdv({ me }: { me: Me }) {
 			{lendo && <LeitorCamera onLido={lidoCamera} onFechar={() => setLendo(false)} />}
 			{cupom && <Cupom dados={cupom} logo={logo} />}
 			{!cupom && impressao && <ImpressaoFechamento r={impressao} loja={me.tenant.nome_fantasia || me.tenant.razao_social} />}
+			{!cupom && !impressao && recibo && <ReciboFiado r={recibo} />}
 		</div>
 	);
 }
@@ -784,8 +831,16 @@ function Prompt({ titulo, atalho, inicial, teclado = "text", onOk }: { titulo: s
 }
 
 function Pagamento({
-	tipo, total, pix, onConfirmar,
-}: { tipo: "GERENCIAL" | "FISCAL"; total: number; pix: { chave: string; nome: string; cidade: string } | null; onConfirmar: (p: VendaLocal["pagamentos"]) => void }) {
+	tipo, total, pix, clientes, onNovoCliente, onConfirmar,
+}: {
+	tipo: "GERENCIAL" | "FISCAL"; total: number; pix: { chave: string; nome: string; cidade: string } | null;
+	clientes: Cliente[]; onNovoCliente: (c: Cliente) => void;
+	onConfirmar: (p: VendaLocal["pagamentos"], cliente: Cliente | null) => void;
+}) {
+	/** Cliente do fiado; escolhendo: lista aberta; novo: cadastro rápido. */
+	const [cliente, setCliente] = useState<Cliente | null>(null);
+	const [escolhendo, setEscolhendo] = useState<false | "lista" | { novo: string }>(false);
+	const [erroFiado, setErroFiado] = useState("");
 	/** Valor em Pix aguardando o cliente pagar pelo QR Code. */
 	const [cobranca, setCobranca] = useState<number | null>(null);
 	const [pags, setPags] = useState<{ forma: Forma; valorCent: number }[]>([]);
@@ -795,10 +850,19 @@ function Pagamento({
 	const [valor, setValor] = useState((total / 100).toFixed(2).replace(".", ","));
 	const ref = useRef<HTMLInputElement>(null);
 
-	function adicionar(pixRecebido = false) {
+	function adicionar(pixRecebido = false, cli: Cliente | null = cliente) {
 		const v = pixRecebido && cobranca ? cobranca : parseCent(valor);
 		if (!Number.isFinite(v) || v <= 0) return;
 		if (forma !== "DINHEIRO" && v > falta) return; // troco só em dinheiro
+		setErroFiado("");
+		if (forma === "FIADO") {
+			if (!cli) return setEscolhendo("lista");
+			const jaFiado = pags.filter((p) => p.forma === "FIADO").reduce((a, p) => a + p.valorCent, 0);
+			const disp = disponivel(cli);
+			if (disp !== null && jaFiado + v > disp) {
+				return setErroFiado(`Passa do limite de fiado de ${cli.nome}: disponível ${brl(Math.max(disp - jaFiado, 0))} (deve ${brl(cli.saldo_cent)} de ${brl(cli.limite_cent ?? 0)}).`);
+			}
+		}
 		if (forma === "PIX" && pix && !pixRecebido) {
 			setCobranca(v); // mostra o QR Code; só registra quando o operador confirmar
 			return;
@@ -816,7 +880,7 @@ function Pagamento({
 					troco = 0;
 				}
 			}
-			onConfirmar(final);
+			onConfirmar(final, final.some((p) => p.forma === "FIADO") ? cli : null);
 		} else {
 			setPags(novos);
 			setValor(((total - novoPago) / 100).toFixed(2).replace(".", ","));
@@ -827,9 +891,34 @@ function Pagamento({
 	const trocoPrevisto = forma === "DINHEIRO" ? Math.max(parseCent(valor) - falta, 0) : 0;
 	const rotulo = (f: Forma) => FORMAS.find((x) => x.forma === f)?.rotulo ?? f;
 
+	const escolher = (c: Cliente) => {
+		setCliente(c);
+		setEscolhendo(false);
+		setTimeout(() => ref.current?.focus(), 0);
+	};
+
 	return (
 		<Modal titulo={tipo === "FISCAL" ? "Pagamento · NFC-e" : "Pagamento · Venda gerencial"} atalho={tipo === "FISCAL" ? "F9" : "F8"} largo>
-			{cobranca !== null && pix ? (
+			{escolhendo ? (
+				<div>
+					<p className="mb-2 text-sm font-medium text-slate-600">Fiado de {brl(Number.isFinite(parseCent(valor)) ? parseCent(valor) : falta)} para qual cliente?</p>
+					{typeof escolhendo === "object" ? (
+						<NovoClienteRapido
+							nome={escolhendo.novo}
+							onCriado={(c) => {
+								onNovoCliente(c);
+								escolher(c);
+							}}
+							onVoltar={() => setEscolhendo("lista")}
+						/>
+					) : (
+						<SeletorCliente clientes={clientes} onEscolher={escolher} onNovo={(n) => setEscolhendo({ novo: n })} />
+					)}
+					<button type="button" onClick={() => (setEscolhendo(false), setForma("DINHEIRO"))} className="mt-2 w-full rounded-xl py-2 text-sm text-slate-500 hover:bg-slate-50">
+						Voltar ao pagamento
+					</button>
+				</div>
+			) : cobranca !== null && pix ? (
 				<CobrancaPix
 					{...pix}
 					valorCent={cobranca}
@@ -848,11 +937,15 @@ function Pagamento({
 				</div>
 				{pags.length > 0 && <div className="text-right text-sm text-slate-400 tabular-nums">de {brl(total)}</div>}
 			</div>
-			<div className="mt-4 grid grid-cols-4 gap-2">
+			<div className="mt-4 grid grid-cols-5 gap-2">
 				{FORMAS.map((f) => (
 					<button
 						key={f.forma}
-						onClick={() => { setForma(f.forma); ref.current?.focus(); }}
+						onClick={() => {
+							setForma(f.forma);
+							if (f.forma === "FIADO" && !cliente) setEscolhendo("lista");
+							else ref.current?.focus();
+						}}
 						className={`flex flex-col items-center gap-1 rounded-xl py-3 text-sm font-medium ring-1 transition ${
 							forma === f.forma ? "bg-emerald-600 text-white ring-emerald-600" : "bg-white text-slate-700 ring-slate-200 hover:ring-slate-300"
 						}`}
@@ -877,6 +970,7 @@ function Pagamento({
 					if (f && !e.ctrlKey) {
 						e.preventDefault();
 						setForma(f.forma);
+						if (f.forma === "FIADO" && !cliente) setEscolhendo("lista");
 					}
 					if (e.key === "Enter") {
 						e.preventDefault(); // não deixa o mesmo Enter "clicar" no botão que aparece em seguida (Pix recebido)
@@ -901,6 +995,21 @@ function Pagamento({
 					))}
 				</ul>
 			)}
+			{forma === "FIADO" && cliente && (
+				<div className="mt-3 flex items-center justify-between gap-2 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">
+					<span className="min-w-0">
+						<b className="block truncate">{cliente.nome}</b>
+						<span className="text-xs">
+							deve {brl(cliente.saldo_cent)}
+							{disponivel(cliente) !== null ? ` · disponível ${brl(disponivel(cliente)!)}` : " · sem limite"}
+						</span>
+					</span>
+					<button type="button" onClick={() => setEscolhendo("lista")} className="shrink-0 rounded-lg px-2 py-1 text-xs ring-1 ring-amber-300">
+						Trocar
+					</button>
+				</div>
+			)}
+			{erroFiado && <p className="mt-3 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{erroFiado}</p>}
 			{forma === "PIX" && (
 				<p className="mt-3 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-600">
 					{pix ? "Enter mostra o QR Code do Pix com o valor para o cliente pagar." : "Cadastre a chave Pix da loja em Configurações para mostrar o QR Code aqui."}
@@ -916,7 +1025,7 @@ function Pagamento({
 						? `Receber ${brl(parseCent(valor))} e continuar`
 						: "Confirmar pagamento"}
 			</button>
-			<p className="mt-3 hidden text-xs text-slate-500 lg:block">D Dinheiro · P Pix · B Débito · C Crédito · Enter confirma · Esc volta</p>
+			<p className="mt-3 hidden text-xs text-slate-500 lg:block">D Dinheiro · P Pix · B Débito · C Crédito · F Fiado · Enter confirma · Esc volta</p>
 			</>
 			)}
 		</Modal>
@@ -978,6 +1087,7 @@ function IconeForma({ forma }: { forma: Forma }) {
 		PIX: "M12 3l9 9-9 9-9-9 9-9ZM8 12l4 4 4-4-4-4-4 4Z",
 		DEBITO: "M3 6h18v12H3zM3 10h18M7 15h4",
 		CREDITO: "M3 6h18v12H3zM3 10h18M7 15h2M12 15h2",
+		FIADO: "M6 3h9l4 4v14H6zM9 10h7M9 14h7M9 18h4",
 	};
 	return (
 		<svg viewBox="0 0 24 24" className="size-6" {...svg}>

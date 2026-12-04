@@ -3,7 +3,7 @@ import { dadosQrDoXml } from "../fiscal/danfce";
 import { uuid } from "../lib/crypto";
 import { credenciaisDevNota } from "../fiscal/devnota-admin";
 import { TenantDb } from "../lib/tenant-db";
-import { DevNotaProvider, MockProvider, type Ambiente, type CancelResultado, type FiscalProvider, type NfcePayload } from "../fiscal/provider";
+import { DevNotaProvider, MockProvider, type Ambiente, type CancelResultado, type FiscalProvider, type InutilizacaoResultado, type NfcePayload } from "../fiscal/provider";
 import { traduzirRejeicao } from "../fiscal/mensagens";
 import { CRT, type Regime } from "../lib/fiscal-templates";
 import { grupoIbsCbs, hojeBrasilia, type GrupoIbsCbs } from "../fiscal/ibscbs";
@@ -139,7 +139,7 @@ export class TenantDO extends DurableObject<Env> {
 
 		// Reenvio depois de rejeição: o operador corrigiu o cadastro (NCM, perfil fiscal). A cópia fiscal
 		// dos itens desta venda é atualizada com o cadastro atual antes de emitir de novo.
-		const rejeitada = await tdb.first("SELECT 1 FROM fiscal_docs WHERE tenant_id = ?1 AND sale_id = ?2 AND status = 'REJEITADA'", saleId);
+		const rejeitada = await tdb.first("SELECT 1 FROM fiscal_docs WHERE tenant_id = ?1 AND sale_id = ?2 AND status IN ('REJEITADA','INUTILIZADA')", saleId);
 		if (rejeitada) {
 			await tdb.run(
 				`UPDATE sale_items SET
@@ -400,6 +400,147 @@ export class TenantDO extends DurableObject<Env> {
 		}
 		this.ctx.storage.sql.exec("INSERT OR REPLACE INTO numeracao (serie, ultimo) VALUES (?, ?)", serie, proximo - 1);
 		return { ok: true as const, anterior: info.proximo, proximo };
+	}
+
+	/**
+	 * Números da série que sobraram sem nota no ambiente atual (buracos na sequência e notas rejeitadas
+	 * que ninguém reenviou), já descontadas as faixas inutilizadas ou em processamento, e o histórico.
+	 */
+	async inutilizacaoInfo(tenantId: string, serie: number) {
+		const tdb = new TenantDb(this.env.DB, tenantId);
+		const t = await tdb.tenant<{ ambiente: Ambiente }>("ambiente");
+		const ambiente = t!.ambiente;
+		const [docs, inut] = await Promise.all([
+			tdb.all<{ numero: number; status: string }>(
+				"SELECT numero, status FROM fiscal_docs WHERE tenant_id = ?1 AND serie = ?2 AND ambiente = ?3 ORDER BY numero", serie, ambiente,
+			),
+			tdb.all<{ id: string; serie: number; numero_inicial: number; numero_final: number; justificativa: string; status: string; protocolo_sefaz: string | null; motivo: string | null; criado_em: string; usuario: string | null }>(
+				`SELECT i.id, i.serie, i.numero_inicial, i.numero_final, i.justificativa, i.status, i.protocolo_sefaz, i.motivo, i.criado_em, u.nome AS usuario
+				   FROM nfce_inutilizacoes i LEFT JOIN users u ON u.tenant_id = i.tenant_id AND u.id = i.user_id
+				  WHERE i.tenant_id = ?1 AND i.ambiente = ?2 ORDER BY i.criado_em DESC LIMIT 50`,
+				ambiente,
+			),
+		]);
+		const { proximo } = await this.numeracaoInfo(tenantId, serie);
+		const ultimo = proximo - 1;
+		const usados = new Set(docs.filter((d) => d.status !== "REJEITADA" && d.status !== "INUTILIZADA").map((d) => d.numero));
+		const rejeitados = new Set(docs.filter((d) => d.status === "REJEITADA").map((d) => d.numero));
+		const faixas = inut.filter((i) => i.serie === serie && i.status !== "RECUSADA");
+		const coberto = (n: number) => usados.has(n) || faixas.some((f) => n >= f.numero_inicial && n <= f.numero_final);
+		// A conferência começa na 1ª nota deste PDV no ambiente: antes disso a numeração era do sistema anterior.
+		const inicio = docs[0]?.numero ?? proximo;
+		const sobras: { inicial: number; final: number; rejeitada: boolean }[] = [];
+		for (let n = inicio; n <= ultimo && sobras.length < 200; n++) {
+			if (coberto(n)) continue;
+			const rej = rejeitados.has(n);
+			const ult = sobras[sobras.length - 1];
+			if (ult && ult.final === n - 1 && ult.rejeitada === rej) ult.final = n;
+			else sobras.push({ inicial: n, final: n, rejeitada: rej });
+		}
+		return { serie, ambiente, proximo, sobras, historico: inut };
+	}
+
+	/**
+	 * Inutiliza uma faixa de números da série. Não pode ter nota autorizada, cancelada ou em processamento.
+	 * Notas rejeitadas da faixa ficam INUTILIZADA: se a venda for reenviada, recebe um número novo.
+	 * Faixa à frente da numeração atual: o próximo número pula para depois dela.
+	 */
+	async inutilizar(tenantId: string, userId: string, p: { serie: number; numeroInicial: number; numeroFinal: number; justificativa: string }) {
+		const tdb = new TenantDb(this.env.DB, tenantId);
+		const t = await tdb.tenant<TenantFiscal>();
+		if (!t) return { ok: false as const, mensagem: "Loja não encontrada" };
+		if (p.numeroFinal < p.numeroInicial) return { ok: false as const, mensagem: "O número final precisa ser igual ou maior que o inicial" };
+		if (p.numeroFinal - p.numeroInicial + 1 > 1000) return { ok: false as const, mensagem: "Inutilize no máximo 1000 números por vez" };
+
+		const ocupado = await tdb.first<{ numero: number; status: string }>(
+			`SELECT numero, status FROM fiscal_docs WHERE tenant_id = ?1 AND serie = ?2 AND ambiente = ?3 AND numero BETWEEN ?4 AND ?5
+			    AND status NOT IN ('REJEITADA','INUTILIZADA') ORDER BY numero LIMIT 1`,
+			p.serie, t.ambiente, p.numeroInicial, p.numeroFinal,
+		);
+		if (ocupado) {
+			const st = ocupado.status === "PROCESSANDO" ? "está em processamento" : "já tem nota emitida";
+			return { ok: false as const, mensagem: `A NFC-e nº ${ocupado.numero} ${st}. Inutilize só os números sem nota.` };
+		}
+		const sobrepoe = await tdb.first<{ numero_inicial: number; numero_final: number }>(
+			`SELECT numero_inicial, numero_final FROM nfce_inutilizacoes WHERE tenant_id = ?1 AND serie = ?2 AND ambiente = ?3 AND status <> 'RECUSADA'
+			    AND numero_inicial <= ?5 AND numero_final >= ?4 LIMIT 1`,
+			p.serie, t.ambiente, p.numeroInicial, p.numeroFinal,
+		);
+		if (sobrepoe) return { ok: false as const, mensagem: `A faixa ${sobrepoe.numero_inicial} a ${sobrepoe.numero_final} já foi inutilizada (ou está em processamento).` };
+
+		let r: InutilizacaoResultado;
+		try {
+			r = await (await this.provider(t)).inutilizar({ ambiente: t.ambiente, ...p });
+		} catch (e) {
+			return { ok: false as const, mensagem: (e as Error).message };
+		}
+		if (r.status === "RECUSADA") return { ok: false as const, mensagem: r.motivo };
+
+		const id = uuid();
+		await tdb.batch([
+			tdb.prepare(
+				`INSERT INTO nfce_inutilizacoes (tenant_id, id, ambiente, serie, numero_inicial, numero_final, justificativa, status, protocolo, protocolo_sefaz, user_id, concluido_em)
+				 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`,
+				id, t.ambiente, p.serie, p.numeroInicial, p.numeroFinal, p.justificativa, r.status,
+				r.status === "PROCESSANDO" ? r.protocolo : null, r.status === "INUTILIZADA" ? (r.protocoloSefaz ?? null) : null, userId,
+				r.status === "INUTILIZADA" ? new Date().toISOString() : null,
+			),
+			tdb.prepare(
+				"UPDATE fiscal_docs SET status = 'INUTILIZADA' WHERE tenant_id = ?1 AND serie = ?2 AND ambiente = ?3 AND numero BETWEEN ?4 AND ?5 AND status = 'REJEITADA'",
+				p.serie, t.ambiente, p.numeroInicial, p.numeroFinal,
+			),
+			tdb.prepare(
+				"INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, 'NFCE_INUTILIZADA', ?4, ?5)",
+				uuid(), userId, id, JSON.stringify({ ...p, ambiente: t.ambiente, status: r.status }),
+			),
+		]);
+		// Faixa que alcança a numeração atual: o próximo número vem depois dela.
+		if (p.serie === t.serie_nfce) {
+			const { proximo } = await this.numeracaoInfo(tenantId, p.serie);
+			if (p.numeroFinal >= proximo) this.ctx.storage.sql.exec("INSERT OR REPLACE INTO numeracao (serie, ultimo) VALUES (?, ?)", p.serie, p.numeroFinal);
+		}
+		const faixa = p.numeroInicial === p.numeroFinal ? `nº ${p.numeroInicial}` : `nº ${p.numeroInicial} a ${p.numeroFinal}`;
+		return r.status === "INUTILIZADA"
+			? { ok: true as const, status: r.status, mensagem: `Numeração ${faixa} da série ${p.serie} inutilizada na SEFAZ.` }
+			: { ok: true as const, status: r.status, mensagem: `Pedido de inutilização ${faixa} enviado. A SEFAZ ainda está processando; o resultado aparece aqui em instantes.` };
+	}
+
+	/** Consulta as inutilizações que ficaram aguardando a SEFAZ (tela e cron). Recusada libera os números de novo. */
+	async consultarInutilizacoes(tenantId: string) {
+		const tdb = new TenantDb(this.env.DB, tenantId);
+		const pend = await tdb.all<{ id: string; protocolo: string | null; serie: number; ambiente: string; numero_inicial: number; numero_final: number }>(
+			"SELECT id, protocolo, serie, ambiente, numero_inicial, numero_final FROM nfce_inutilizacoes WHERE tenant_id = ?1 AND status = 'PROCESSANDO' LIMIT 10",
+		);
+		if (!pend.length) return { pendentes: 0 };
+		const t = await tdb.tenant<TenantFiscal>();
+		const prov = await this.provider(t!);
+		let restam = 0;
+		for (const i of pend) {
+			const r = i.protocolo ? await prov.consultarInutilizacao(i.protocolo).catch(() => null) : null;
+			if (!r || r.status === "PROCESSANDO") {
+				restam++;
+				continue;
+			}
+			if (r.status === "INUTILIZADA") {
+				await tdb.run(
+					"UPDATE nfce_inutilizacoes SET status = 'INUTILIZADA', protocolo_sefaz = ?3, concluido_em = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE tenant_id = ?1 AND id = ?2",
+					i.id, r.protocoloSefaz ?? null,
+				);
+			} else {
+				await tdb.batch([
+					tdb.prepare(
+						"UPDATE nfce_inutilizacoes SET status = 'RECUSADA', motivo = ?3, concluido_em = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE tenant_id = ?1 AND id = ?2",
+						i.id, r.motivo,
+					),
+					// as notas rejeitadas da faixa voltam a poder ser reenviadas com o mesmo número
+					tdb.prepare(
+						"UPDATE fiscal_docs SET status = 'REJEITADA' WHERE tenant_id = ?1 AND serie = ?2 AND ambiente = ?3 AND numero BETWEEN ?4 AND ?5 AND status = 'INUTILIZADA'",
+						i.serie, i.ambiente, i.numero_inicial, i.numero_final,
+					),
+				]);
+			}
+		}
+		return { pendentes: restam };
 	}
 
 	/** Diagnóstico da conexão com a DevNota (tela de configurações). */

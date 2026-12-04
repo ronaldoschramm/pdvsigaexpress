@@ -32,16 +32,33 @@ export const productRoutes = new Hono<AppEnv>()
 		return c.json({ products: rows, now: new Date().toISOString() });
 	})
 	.post("/", requireGerente, async (c) => {
-		const p = productSchema.parse(await c.req.json());
+		const p = productSchema
+			.extend({
+				/** Opcional: já começa controlando o estoque com este saldo (em milésimos). */
+				estoqueInicialMilesimos: z.number().int().min(0).max(1_000_000_000).optional().nullable(),
+				custoCent: z.number().int().min(0).optional().nullable(),
+			})
+			.parse(await c.req.json());
 		const id = uuid();
-		await c
-			.get("tdb")
-			.run(
-				`INSERT INTO products (tenant_id, id, codigo, ean, descricao, preco_cent, unidade, ncm, cest, fiscal_profile_id, favorito)
-				 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)`,
+		const tdb = c.get("tdb");
+		const temEstoque = p.estoqueInicialMilesimos !== undefined && p.estoqueInicialMilesimos !== null;
+		const stmts = [
+			tdb.prepare(
+				`INSERT INTO products (tenant_id, id, codigo, ean, descricao, preco_cent, unidade, ncm, cest, fiscal_profile_id, favorito, estoque_milesimos, custo_cent)
+				 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)`,
 				id, p.codigo ?? null, p.ean ?? null, p.descricao, p.precoCent, p.unidade, p.ncm, p.cest ?? null,
-				p.fiscalProfileId ?? null, p.favorito ? 1 : 0,
+				p.fiscalProfileId ?? null, p.favorito ? 1 : 0, temEstoque ? p.estoqueInicialMilesimos : null, p.custoCent ?? null,
+			),
+		];
+		if (temEstoque) {
+			stmts.push(
+				tdb.prepare(
+					"INSERT INTO stock_moves (tenant_id, id, product_id, tipo, qtd_milesimos, motivo, user_id) VALUES (?1, ?2, ?3, 'AJUSTE', ?4, 'Saldo inicial', ?5)",
+					uuid(), id, p.estoqueInicialMilesimos, c.get("auth").userId,
+				),
 			);
+		}
+		await tdb.batch(stmts);
 		return c.json({ id }, 201);
 	})
 	.put("/:id", requireGerente, async (c) => {

@@ -17,6 +17,8 @@ const saleSchema = z.object({
 		.optional()
 		.nullable(),
 	descontoCent: z.number().int().nonnegative().default(0),
+	/** Cliente da venda (obrigatório quando há pagamento no fiado). */
+	customerId: z.string().uuid().optional().nullable(),
 	pediuNota: z.boolean().default(false),
 	itens: z
 		.array(
@@ -31,7 +33,7 @@ const saleSchema = z.object({
 	pagamentos: z
 		.array(
 			z.object({
-				forma: z.enum(["DINHEIRO", "PIX", "CREDITO", "DEBITO"]),
+				forma: z.enum(["DINHEIRO", "PIX", "CREDITO", "DEBITO", "FIADO"]),
 				valorCent: z.number().int().positive(),
 				trocoCent: z.number().int().nonnegative().default(0),
 			}),
@@ -67,6 +69,12 @@ export const salesRoutes = new Hono<AppEnv>()
 			JSON.stringify(ids),
 		);
 		const byId = new Map(prods.map((p) => [p.id, p]));
+		const clienteIds = [...new Set(body.sales.map((s) => s.customerId).filter((x): x is string => !!x))];
+		const clientes = new Set(
+			clienteIds.length
+				? (await tdb.all<{ id: string }>("SELECT id FROM customers WHERE tenant_id = ?1 AND id IN (SELECT value FROM json_each(?2))", JSON.stringify(clienteIds))).map((r) => r.id)
+				: [],
+		);
 
 		const stmts: D1PreparedStatement[] = [];
 		const result: { id: string; ok: boolean; erro?: string }[] = [];
@@ -92,6 +100,18 @@ export const salesRoutes = new Hono<AppEnv>()
 				result.push({ id: s.id, ok: false, erro: `Desconto de ${descontoPct.toFixed(1)}% acima do limite do operador` });
 				continue;
 			}
+			if (s.customerId && !clientes.has(s.customerId)) {
+				result.push({ id: s.id, ok: false, erro: "Cliente não pertence a esta loja" });
+				continue;
+			}
+			if (s.pagamentos.some((p) => p.forma === "FIADO" && p.trocoCent > 0)) {
+				result.push({ id: s.id, ok: false, erro: "Fiado não tem troco" });
+				continue;
+			}
+			if (s.pagamentos.some((p) => p.forma === "FIADO") && !s.customerId) {
+				result.push({ id: s.id, ok: false, erro: "Venda no fiado sem cliente" });
+				continue;
+			}
 			const pago = s.pagamentos.reduce((acc, p) => acc + p.valorCent - p.trocoCent, 0);
 			if (pago !== total) {
 				result.push({ id: s.id, ok: false, erro: `Pagamentos (${pago}) diferem do total (${total})` });
@@ -100,10 +120,10 @@ export const salesRoutes = new Hono<AppEnv>()
 			const status = s.tipo === "GERENCIAL" ? "GERENCIAL_CONCLUIDA" : "FISCAL_PENDENTE";
 			stmts.push(
 				tdb.prepare(
-					`INSERT OR IGNORE INTO sales (tenant_id, id, user_id, tipo, status, total_cent, desconto_cent, customer_doc, pediu_nota, criado_em, session_id)
+					`INSERT OR IGNORE INTO sales (tenant_id, id, user_id, tipo, status, total_cent, desconto_cent, customer_doc, pediu_nota, criado_em, session_id, customer_id)
 					 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
-					         (SELECT id FROM cash_sessions WHERE tenant_id = ?1 AND user_id = ?3 AND fechado_em IS NULL))`,
-					s.id, userId, s.tipo, status, total, s.descontoCent, s.customerDoc ?? null, s.pediuNota ? 1 : 0, s.criadoEm,
+					         (SELECT id FROM cash_sessions WHERE tenant_id = ?1 AND user_id = ?3 AND fechado_em IS NULL), ?11)`,
+					s.id, userId, s.tipo, status, total, s.descontoCent, s.customerDoc ?? null, s.pediuNota ? 1 : 0, s.criadoEm, s.customerId ?? null,
 				),
 				...s.itens.map((i, n) => {
 					const p = byId.get(i.productId)!;
@@ -154,7 +174,7 @@ export const salesRoutes = new Hono<AppEnv>()
 		const rows = await c.get("tdb").all(
 			`SELECT s.id, s.tipo, s.status, s.total_cent, s.desconto_cent, s.customer_doc, s.criado_em, s.pediu_nota, s.cancelado_em,
 			        f.numero, f.serie, f.chave, f.status AS fiscal_status, f.motivo_rejeicao, f.autorizado_em, f.danfe_url,
-			        u.nome AS operador,
+			        u.nome AS operador, (SELECT nome FROM customers c WHERE c.tenant_id = s.tenant_id AND c.id = s.customer_id) AS cliente,
 			        (SELECT COUNT(*) FROM sale_items i WHERE i.tenant_id = s.tenant_id AND i.sale_id = s.id) AS qtd_itens
 			   FROM sales s
 			   LEFT JOIN users u ON u.tenant_id = s.tenant_id AND u.id = s.user_id

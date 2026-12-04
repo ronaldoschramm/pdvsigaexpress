@@ -60,3 +60,9 @@ export const parseCent = (s: string) => {
 	const n = Number(limpo.includes(",") ? limpo.replace(/\./g, "").replace(",", ".") : limpo);
 	return Number.isFinite(n) ? Math.round(n * 100) : NaN;
 };
+
+/** "2,350" | "10" → milésimos. Vazio ou inválido → NaN. */
+export const parseQtd = (s: string) => {
+	const n = Number(s.trim().replace(/\./g, "").replace(",", "."));
+	return s.trim() && Number.isFinite(n) ? Math.round(n * 1000) : NaN;
+};

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, brl, parseCent } from "../lib/api";
+import { api, brl, parseCent, parseQtd } from "../lib/api";
 
 interface ProdutoEstoque {
 	id: string; codigo: string | null; ean: string | null; descricao: string; unidade: string; preco_cent: number;
@@ -18,11 +18,6 @@ interface Previa {
 const fracionado = (un: string) => !["UN", "CX", "PC"].includes(un);
 export const fmtQtd = (m: number, un: string) =>
 	(m / 1000).toLocaleString("pt-BR", { minimumFractionDigits: fracionado(un) ? 3 : 0, maximumFractionDigits: 3 });
-/** "2,350" | "10" → milésimos. Vazio ou inválido → NaN. */
-const parseQtd = (s: string) => {
-	const n = Number(s.trim().replace(/\./g, "").replace(",", "."));
-	return s.trim() && Number.isFinite(n) ? Math.round(n * 1000) : NaN;
-};
 const reais = (c: number | null) => (c === null ? "" : (c / 100).toFixed(2).replace(".", ","));
 const campo = "w-full rounded-lg bg-white px-3 py-2 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500";
 const TIPO: Record<string, string> = { VENDA: "Venda", CANCELAMENTO: "Venda cancelada", ENTRADA: "Entrada", COMPRA: "Compra (NF-e)", AJUSTE: "Ajuste" };

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import LeitorCamera, { cameraDisponivel } from "../components/LeitorCamera";
-import { api, brl, parseCent, type Product } from "../lib/api";
+import { api, brl, parseCent, parseQtd, type Product } from "../lib/api";
 
 interface Perfil {
 	id: string;
@@ -37,7 +37,12 @@ export default function Produtos() {
 		setErro("");
 		const form = e.currentTarget;
 		const f = Object.fromEntries(new FormData(form)) as Record<string, string>;
+		const estoque = !editando && f.estoque?.trim() ? parseQtd(f.estoque) : null;
+		if (estoque !== null && (!Number.isFinite(estoque) || estoque < 0)) return setErro("Estoque inicial inválido (ex.: 10 ou 2,350)");
+		const custo = !editando && f.custo?.trim() ? parseCent(f.custo) : null;
+		if (custo !== null && (!Number.isFinite(custo) || custo < 0)) return setErro("Custo inválido (ex.: 7,50)");
 		const body = {
+			...(editando ? {} : { estoqueInicialMilesimos: estoque, custoCent: custo }),
 			codigo: f.codigo || null,
 			ean: f.ean || null,
 			descricao: f.descricao,
@@ -119,6 +124,12 @@ export default function Produtos() {
 					<input name="ncm" inputMode="numeric" defaultValue={editando?.ncm} placeholder="NCM (8 dígitos)" required className={input} />
 					<input name="cest" defaultValue={editando?.cest ?? ""} placeholder="CEST (se tiver ST)" className={input} />
 				</div>
+				{!editando && (
+					<div className="grid grid-cols-2 gap-2">
+						<input name="estoque" inputMode="decimal" placeholder="Estoque inicial (opcional)" title="Deixe em branco para não controlar o estoque deste produto" className={input} />
+						<input name="custo" inputMode="decimal" placeholder="Custo (R$, opcional)" className={input} />
+					</div>
+				)}
 				<select name="fiscalProfileId" defaultValue={editando?.fiscal_profile_id ?? ""} className={`${input} w-full`}>
 					<option value="">Perfil fiscal padrão da loja</option>
 					{perfis.map((p) => (
