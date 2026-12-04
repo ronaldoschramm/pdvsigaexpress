@@ -1,4 +1,4 @@
-import { contaDoMes, definirTabela, emiteNfce, mesBrasilia, mesclarTabela, planoDe, PLANOS_PADRAO } from "../src/worker/lib/planos.ts";
+import { contaDoMes, definirTabela, emiteNfce, mesBrasilia, mesclarTabela, planoDe, PLANOS_PADRAO, resumoPlano } from "../src/worker/lib/planos.ts";
 let falhas = 0;
 const ok = (c: boolean, m: string) => { console.log(c ? "ok -" : "FALHOU:", m); if (!c) falhas++; };
 ok(planoDe("BASICO").precoCent === 900 && planoDe("BASICO").usuarios === 2 && planoDe("BASICO").nfceMes === 0, "Básico: R$ 9, 2 usuários, sem NFC-e");
@@ -20,4 +20,8 @@ ok(contaDoMes("PRATA", 160).extrasCent === 10 * 59 && planoDe("PRATA").nfceMes =
 definirTabela(mesclarTabela({ planos: { BASICO: { nfceMes: 5 } } as never }));
 ok(emiteNfce("BASICO", "PRODUCAO"), "Básico com franquia > 0 passa a emitir NFC-e");
 definirTabela(PLANOS_PADRAO);
+// Descrição: resumo automático; textos antigos com números são descartados
+const td = mesclarTabela({ planos: { ESSENCIAL: { nfceMes: 40, descricao: "20 NFC-e por mês e cupom gerencial ilimitado." }, PRATA: { descricao: "Ideal para mercadinhos." } } as never });
+ok(td.planos.ESSENCIAL.descricao === "" && td.planos.PRATA.descricao === "Ideal para mercadinhos." && td.planos.BASICO.descricao === "", "descrição antiga com números vira vazia; texto extra fica");
+ok(resumoPlano(40) === "40 NFC-e por mês e cupom gerencial ilimitado." && /Não emite/.test(resumoPlano(0)), "resumo do plano com os números atuais");
 process.exitCode = falhas ? 1 : 0;

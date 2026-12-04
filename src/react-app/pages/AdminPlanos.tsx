@@ -132,9 +132,12 @@ export default function AdminPlanos() {
 								</label>
 							</div>
 							<p className="text-xs text-slate-500">NFC-e 0 = o plano não emite nota fiscal (só venda gerencial).</p>
+							<p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+								Resumo automático para o cliente: <b>{p.nfceMes > 0 ? `${p.nfceMes} NFC-e por mês e cupom gerencial ilimitado.` : "Cupom gerencial ilimitado. Não emite NFC-e."}</b> (acompanha os números ao salvar)
+							</p>
 							<label className="block text-sm">
-								Descrição (aparece para o cliente)
-								<textarea name={`${p.codigo}.descricao`} maxLength={200} rows={3} defaultValue={p.descricao} className={input} />
+								Texto extra (opcional, aparece depois do resumo)
+								<textarea name={`${p.codigo}.descricao`} maxLength={200} rows={2} defaultValue={p.descricao} placeholder="Ex.: Ideal para padarias e mercadinhos." className={input} />
 							</label>
 						</fieldset>
 					))}

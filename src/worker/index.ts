@@ -3,7 +3,7 @@ import { estoqueRoutes } from "./routes/estoque";
 import { clienteRoutes } from "./routes/clientes";
 import { webhookAsaas } from "./routes/webhook-asaas";
 import { cobrarNotasExtras } from "./lib/extras";
-import { carregarPlanos, CODIGOS_PLANO, tabelaPlanos } from "./lib/planos";
+import { carregarPlanos, CODIGOS_PLANO, resumoPlano, tabelaPlanos } from "./lib/planos";
 import { TESTE_DIAS } from "./lib/cobranca";
 import { cors } from "hono/cors";
 import { adminRoutes, planoRoutes } from "./routes/planos";
@@ -57,7 +57,7 @@ app.get("/publico/planos", (c) => {
 	const t = tabelaPlanos();
 	c.header("Cache-Control", "public, max-age=300");
 	return c.json({
-		planos: CODIGOS_PLANO.map((codigo) => ({ codigo, ...t.planos[codigo] })),
+		planos: CODIGOS_PLANO.map((codigo) => ({ codigo, ...t.planos[codigo], resumo: resumoPlano(t.planos[codigo].nfceMes) })),
 		notaAvulsaCent: t.notaExtraCent,
 		pacotesNfce: t.pacotesNfce,
 		validadeAvulsasDias: t.validadeCreditosDias,

@@ -146,7 +146,10 @@ export default function PlanoLoja({ onMudou }: { onMudou?: () => void }) {
 						<div className="text-xs text-slate-400">por mês</div>
 					</div>
 				</div>
-				<p className="mt-1 text-sm text-slate-300">{atual.descricao}</p>
+				<p className="mt-1 text-sm text-slate-300">
+					{d.nfceMes > 0 ? `${d.nfceMes} NFC-e por mês e cupom gerencial ilimitado.` : "Cupom gerencial ilimitado. Não emite NFC-e."}
+					{atual.descricao ? ` ${atual.descricao}` : ""}
+				</p>
 			</div>
 
 			<div className="space-y-3">

@@ -3,7 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import type { AppEnv } from "../types";
 import { requireGerente } from "../middleware/auth";
-import { carregarPlanos, CODIGOS_PLANO, codigoPlano, contaDoMes, franquiaNfce, limiteUsuarios, definirTabela, mesBrasilia, mesclarTabela, planoDe, SQL_NFCE_MES, tabelaPlanos, type CodigoPlano, type TabelaPlanos } from "../lib/planos";
+import { carregarPlanos, CODIGOS_PLANO, codigoPlano, contaDoMes, franquiaNfce, limiteUsuarios, resumoPlano, definirTabela, mesBrasilia, mesclarTabela, planoDe, SQL_NFCE_MES, tabelaPlanos, type CodigoPlano, type TabelaPlanos } from "../lib/planos";
 import { hojeBrasilia, primeiroVencimento, proximoDia, situacao, somaDias, SQL_ATRASO, TESTE_DIAS, CARENCIA_DIAS } from "../lib/cobranca";
 import { asaas, asaasConfigurado, gravarPagamento, sincronizarAssinatura, type AsaasPagamento } from "../lib/asaas";
 import { cotaNfce, lerRefPacote } from "../lib/cota-nfce";
@@ -42,7 +42,7 @@ export async function ehAdmin(c: Context<AppEnv>) {
 	return !!u?.email && lista.includes(u.email.toLowerCase());
 }
 
-const catalogo = () => ({ planos: CODIGOS_PLANO.map((codigo) => ({ codigo, ...planoDe(codigo) })), notaExtraCent: tabelaPlanos().notaExtraCent });
+const catalogo = () => ({ planos: CODIGOS_PLANO.map((codigo) => ({ codigo, ...planoDe(codigo), resumo: resumoPlano(planoDe(codigo).nfceMes) })), notaExtraCent: tabelaPlanos().notaExtraCent });
 
 /**
  * Assina (ou troca) o plano da loja no Asaas. Usado pelo gerente (tela Plano) e pelo administrador (aba Lojas).
@@ -388,7 +388,7 @@ export const adminRoutes = new Hono<AppEnv>()
 		const t = await carregarPlanos(c.env.DB, true);
 		const cfg = await c.env.DB.prepare("SELECT atualizado_em, atualizado_por FROM plataforma_config WHERE chave = 'planos'").first<{ atualizado_em: string; atualizado_por: string | null }>();
 		return c.json({
-			planos: CODIGOS_PLANO.map((codigo) => ({ codigo, ...t.planos[codigo] })),
+			planos: CODIGOS_PLANO.map((codigo) => ({ codigo, ...t.planos[codigo], resumo: resumoPlano(t.planos[codigo].nfceMes) })),
 			notaExtraCent: t.notaExtraCent,
 			pacotesNfce: t.pacotesNfce,
 			validadeCreditosDias: t.validadeCreditosDias,

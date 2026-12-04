@@ -8,6 +8,7 @@ export interface Plano {
 	precoCent: number;
 	usuarios: number;
 	nfceMes: number;
+	/** Texto extra opcional para o cliente (o resumo com usuários e NFC-e é montado sozinho: resumoPlano). */
 	descricao: string;
 }
 
@@ -26,9 +27,9 @@ export interface TabelaPlanos {
 
 export const PLANOS_PADRAO: TabelaPlanos = {
 	planos: {
-		BASICO: { nome: "Básico", precoCent: 900, usuarios: 2, nfceMes: 0, descricao: "Cupom gerencial ilimitado. Não emite NFC-e." },
-		ESSENCIAL: { nome: "Essencial", precoCent: 2900, usuarios: 3, nfceMes: 20, descricao: "20 NFC-e por mês e cupom gerencial ilimitado." },
-		PRATA: { nome: "Prata", precoCent: 7900, usuarios: 6, nfceMes: 100, descricao: "100 NFC-e por mês e cupom gerencial ilimitado." },
+		BASICO: { nome: "Básico", precoCent: 900, usuarios: 2, nfceMes: 0, descricao: "" },
+		ESSENCIAL: { nome: "Essencial", precoCent: 2900, usuarios: 3, nfceMes: 20, descricao: "" },
+		PRATA: { nome: "Prata", precoCent: 7900, usuarios: 6, nfceMes: 100, descricao: "" },
 	},
 	notaExtraCent: 69,
 	pacotesNfce: [5, 10, 25, 50, 100],
@@ -43,9 +44,19 @@ const VALIDADE_MS = 30_000;
 export const tabelaPlanos = () => tabela;
 
 /** Completa com o padrão o que faltar (ex.: configuração gravada antes de um campo novo existir). */
+/** Resumo do plano para o cliente, sempre com os números atuais (não fica desatualizado como um texto digitado). */
+export const resumoPlano = (nfceMes: number) =>
+	nfceMes > 0 ? `${nfceMes} NFC-e por mês e cupom gerencial ilimitado.` : "Cupom gerencial ilimitado. Não emite NFC-e.";
+
+/** Descrições antigas que repetiam os números (viraram o resumo automático): descartadas. */
+const DESCRICAO_ANTIGA = /^\s*(\d+ NFC-e por mês e cupom gerencial ilimitado\.|Cupom gerencial ilimitado\. Não emite NFC-e\.)\s*$/;
+
 export function mesclarTabela(salva: Partial<TabelaPlanos> | null | undefined): TabelaPlanos {
 	const planos = { ...PLANOS_PADRAO.planos };
-	for (const c of CODIGOS_PLANO) planos[c] = { ...PLANOS_PADRAO.planos[c], ...(salva?.planos?.[c] ?? {}) };
+	for (const c of CODIGOS_PLANO) {
+		planos[c] = { ...PLANOS_PADRAO.planos[c], ...(salva?.planos?.[c] ?? {}) };
+		if (DESCRICAO_ANTIGA.test(planos[c].descricao ?? "")) planos[c] = { ...planos[c], descricao: "" };
+	}
 	return {
 		planos,
 		notaExtraCent: salva?.notaExtraCent ?? PLANOS_PADRAO.notaExtraCent,
