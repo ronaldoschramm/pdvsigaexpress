@@ -169,7 +169,9 @@ function FichaCliente({
 		const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
 		const limite = f.limite.trim() ? parseCent(f.limite) : null;
 		if (limite !== null && (!Number.isFinite(limite) || limite < 0)) return setErro("Limite inválido (ex.: 300,00) ou deixe em branco para sem limite");
-		const body = { nome: f.nome, documento: f.documento || null, telefone: f.telefone || null, endereco: f.endereco || null, obs: f.obs || null, limiteCent: limite };
+		const saldoInicial = f.saldoInicial?.trim() ? parseCent(f.saldoInicial) : 0;
+		if (!Number.isFinite(saldoInicial) || saldoInicial < 0) return setErro("Valor da dívida inválido (ex.: 12,00) ou deixe em branco");
+		const body = { nome: f.nome, documento: f.documento || null, telefone: f.telefone || null, endereco: f.endereco || null, obs: f.obs || null, limiteCent: limite, ...(cliente ? {} : { saldoInicialCent: saldoInicial }) };
 		try {
 			if (cliente) {
 				await api(`/clientes/${cliente.id}`, { method: "PUT", body });
@@ -273,9 +275,16 @@ function FichaCliente({
 						</div>
 						<input name="endereco" defaultValue={cliente?.endereco ?? ""} placeholder="Endereço (opcional)" className={`${input} w-full`} />
 						<label className="block text-sm">
-							Limite de fiado (R$)
+							Limite de fiado (R$) <span className="text-xs text-slate-500">— o máximo que pode ficar devendo, não é a dívida</span>
 							<input name="limite" defaultValue={reais(cliente?.limite_cent ?? null)} inputMode="decimal" placeholder="em branco = sem limite" className={`${input} w-full`} />
 						</label>
+						{!cliente && me.user.papel === "GERENTE" && (
+							<label className="block text-sm">
+								Já deve (R$) <span className="text-xs text-slate-500">— dívida trazida do caderno</span>
+								<input name="saldoInicial" inputMode="decimal" placeholder="em branco = não deve nada" className={`${input} w-full`} />
+							</label>
+						)}
+						{cliente && <p className="text-xs text-slate-500">Para lançar ou corrigir a dívida, use a aba <b>Ajustar saldo</b>.</p>}
 						<input name="obs" defaultValue={cliente?.obs ?? ""} placeholder="Observação (ex.: paga todo dia 10)" className={`${input} w-full`} />
 						<div className="flex gap-2">
 							<button className="flex-1 rounded bg-slate-900 py-2 font-semibold text-white">Salvar</button>

@@ -55,17 +55,27 @@ export const clienteRoutes = new Hono<AppEnv>()
 	})
 
 	.post("/", async (c) => {
-		const d = clienteSchema.parse(await c.req.json());
+		/** saldoInicialCent: dívida trazida do caderno no cadastro (só o gerente, como o ajuste). */
+		const d = clienteSchema.extend({ saldoInicialCent: cent.optional().nullable() }).parse(await c.req.json());
 		const { papel, userId } = c.get("auth");
 		const id = uuid();
 		const tdb = c.get("tdb");
+		const saldoInicial = papel === "GERENTE" ? (d.saldoInicialCent ?? 0) : 0;
 		await tdb
 			.batch([
 				tdb.prepare(
-					"INSERT INTO customers (tenant_id, id, nome, documento, telefone, endereco, obs, limite_cent) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-					id, d.nome, d.documento || null, d.telefone || null, d.endereco || null, d.obs || null, papel === "GERENTE" ? (d.limiteCent ?? null) : null,
+					"INSERT INTO customers (tenant_id, id, nome, documento, telefone, endereco, obs, limite_cent, saldo_cent) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+					id, d.nome, d.documento || null, d.telefone || null, d.endereco || null, d.obs || null, papel === "GERENTE" ? (d.limiteCent ?? null) : null, saldoInicial,
 				),
 				tdb.prepare("INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, 'CLIENTE_CRIADO', ?4, ?5)", uuid(), userId, id, JSON.stringify(d)),
+				...(saldoInicial > 0
+					? [
+							tdb.prepare(
+								"INSERT INTO customer_moves (tenant_id, id, customer_id, tipo, valor_cent, user_id, obs) VALUES (?1, ?2, ?3, 'AJUSTE', ?4, ?5, 'Saldo inicial no cadastro')",
+								uuid(), id, saldoInicial, userId,
+							),
+						]
+					: []),
 			])
 			.catch(duplicado);
 		return c.json({ cliente: await tdb.first(`SELECT ${COLS} FROM customers WHERE tenant_id = ?1 AND id = ?2`, id) }, 201);

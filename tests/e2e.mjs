@@ -570,6 +570,9 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 	ok(r.status === 201 && ze.documento === "52998224725" && ze.telefone === "11988887777" && ze.limite_cent === 20000 && ze.saldo_cent === 0, "cliente cadastrado com limite de R$ 200");
 	ok((await N("/clientes", { body: { nome: "Outro José", documento: "52998224725" } })).status === 409, "CPF repetido recusado");
 	ok((await O("/clientes")).json.clientes.length === 0, "outra loja não vê os clientes");
+	r = await N("/clientes", { body: { nome: "Maria do Caderno", saldoInicialCent: 1200 } });
+	const ext = (await N(`/clientes/${r.json.cliente?.id}/extrato`)).json;
+	ok(r.status === 201 && r.json.cliente.saldo_cent === 1200 && ext.movimentos.length === 1 && ext.movimentos[0].valor_cent === 1200, "cadastro com dívida inicial de R$ 12 lança no saldo e no extrato");
 	const fiado = (id, valor, extra = {}) => ({ id, tipo: "GERENCIAL", criadoEm: new Date().toISOString(), customerId: ze.id, itens: [{ productId: arroz, qtdMilesimos: 1000, precoCent: valor }], pagamentos: [{ forma: "FIADO", valorCent: valor }], ...extra });
 	const f1 = fiado(crypto.randomUUID(), 2500);
 	r = await N("/sales/sync", { body: { sales: [f1] } });
@@ -609,7 +612,7 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 
 	// Painel do dono
 	r = await N("/relatorios/painel");
-	ok(r.status === 200 && r.json.hoje.vendas >= 4 && r.json.porForma.some((f) => f.forma === "FIADO") && r.json.alertas.fiado.total === 5000 && r.json.caixas.length === 1 && r.json.ultimas.length > 0,
+	ok(r.status === 200 && r.json.hoje.vendas >= 4 && r.json.porForma.some((f) => f.forma === "FIADO") && r.json.alertas.fiado.total === 6200 && r.json.alertas.fiado.clientes === 2 && r.json.caixas.length === 1 && r.json.ultimas.length > 0,
 		`painel: vendas de hoje, formas, fiado a receber e caixa aberto (${JSON.stringify({ hoje: r.json.hoje, fiado: r.json.alertas.fiado })})`);
 	ok((await O("/relatorios/painel")).json.alertas.fiado.total === 0, "painel da outra loja não mistura dados");
 }
