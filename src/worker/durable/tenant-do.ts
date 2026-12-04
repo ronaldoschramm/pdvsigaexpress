@@ -94,7 +94,7 @@ export class TenantDO extends DurableObject<Env> {
 			const amb = ambienteAcbr(t.ambiente);
 			if (!amb) return new MockProvider();
 			const cred = credenciaisAcbr(this.env, amb);
-			if (!cred) throw new Error(`Emissor ACBr sem credencial de ${amb === "prod" ? "produção" : "homologação"} na plataforma`);
+			if (!cred) throw new Error(`Ambiente criptografado sem credencial de ${amb === "prod" ? "produção" : "homologação"} na plataforma. Avise o suporte`);
 			return new AcbrProvider(new ClienteAcbr(cred, cacheD1(this.env.DB)), t.cnpj);
 		}
 		const cred = await credenciaisDevNota(this.env, t.devnota_token_enc);
@@ -102,7 +102,7 @@ export class TenantDO extends DurableObject<Env> {
 			if (t.ambiente !== "SANDBOX" && !t.devnota_company_uuid) throw new Error("Faça o cadastro fiscal da loja (Configurações) para emitir fora do modo treino");
 			return new DevNotaProvider(cred.baseUrl, cred.token, t.devnota_company_uuid);
 		}
-		if (t.ambiente === "PRODUCAO") throw new Error("Emissor fiscal não configurado (token DevNota ausente)");
+		if (t.ambiente === "PRODUCAO") throw new Error("Emissor fiscal não configurado (ambiente criptografado sem token). Avise o suporte");
 		return new MockProvider();
 	}
 
@@ -369,7 +369,7 @@ export class TenantDO extends DurableObject<Env> {
 				}
 				if (justificativa.trim().length < 15) return { ok: false as const, status: "ERRO", mensagem: "A justificativa precisa ter pelo menos 15 caracteres (exigência da SEFAZ)" };
 				if (!(prov instanceof MockProvider) && !doc.provider_nota_id) {
-					return { ok: false as const, status: "ERRO", mensagem: `Esta nota foi emitida pelo emissor simulado e não existe no emissor ${prov.nome}` };
+					return { ok: false as const, status: "ERRO", mensagem: `Esta nota foi emitida pelo emissor simulado e não existe no ambiente criptografado` };
 				}
 				r = await prov.cancelar(doc.provider_nota_id ?? "", justificativa.trim(), t!.ambiente);
 			}

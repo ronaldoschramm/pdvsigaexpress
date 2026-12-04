@@ -46,9 +46,9 @@ function tipoImagem(b: Uint8Array): "image/png" | "image/jpeg" | null {
 
 /** Envia (ou remove) a logomarca no cadastro da empresa na DevNota, para o PDF do DANFE. Nunca derruba a operação. */
 async function logoNaDevNota(env: Env, loja: LojaCupom, imagem: ArrayBuffer | null): Promise<string> {
-	if (!loja.devnota_company_uuid) return "A loja ainda não está cadastrada na DevNota: o logotipo vale só no cupom impresso.";
+	if (!loja.devnota_company_uuid) return "A loja ainda não está cadastrada no ambiente criptografado: o logotipo vale só no cupom impresso.";
 	const cred = await credenciaisDevNota(env, loja.devnota_token_enc);
-	if (!cred) return "Sem conexão com a DevNota configurada: o logotipo vale só no cupom impresso.";
+	if (!cred) return "Sem conexão com o ambiente criptografado: o logotipo vale só no cupom impresso.";
 	try {
 		const res = await fetch(`${cred.baseUrl}/v2/empresas/${encodeURIComponent(loja.devnota_company_uuid)}/logo`, {
 			method: imagem ? "PUT" : "DELETE",
@@ -56,11 +56,11 @@ async function logoNaDevNota(env: Env, loja: LojaCupom, imagem: ArrayBuffer | nu
 			body: imagem ? JSON.stringify({ logo: base64(imagem) }) : undefined,
 			signal: AbortSignal.timeout(15_000),
 		});
-		if (res.ok) return imagem ? "Logotipo enviado também para a DevNota (PDF da NFC-e)." : "Logotipo removido também da DevNota.";
+		if (res.ok) return imagem ? "Logotipo enviado também para o ambiente criptografado (PDF da NFC-e)." : "Logotipo removido também do ambiente criptografado.";
 		const j = (await res.json().catch(() => ({}))) as { message?: string };
 		throw new DevNotaErro(res.status, j.message || `HTTP ${res.status}`);
 	} catch (e) {
-		return `O cupom impresso já usa o logotipo, mas a DevNota não aceitou: ${(e as Error).message}`;
+		return `O cupom impresso já usa o logotipo, mas o ambiente criptografado não aceitou: ${(e as Error).message}`;
 	}
 }
 

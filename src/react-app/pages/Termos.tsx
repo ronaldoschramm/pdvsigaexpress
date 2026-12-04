@@ -131,7 +131,7 @@ export function Privacidade() {
 			<Secao t="4. Com quem compartilhamos">
 				<ul className="list-disc space-y-1 pl-5">
 					<li>Cloudflare: hospedagem do Sistema e dos arquivos e envio de e-mails do sistema.</li>
-					<li>DevNota: emissor da NFC-e, que guarda o certificado digital da loja e transmite as notas.</li>
+					<li>Emissores fiscais parceiros (ambiente criptografado): guardam o certificado digital da loja e transmitem as NFC-e à SEFAZ.</li>
 					<li>SEFAZ do estado: recebe as NFC-e, como a lei exige.</li>
 					<li>Asaas: cobrança da assinatura.</li>
 					<li>Autoridades, quando houver obrigação legal ou ordem judicial.</li>

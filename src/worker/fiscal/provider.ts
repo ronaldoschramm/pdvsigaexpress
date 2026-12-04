@@ -197,10 +197,10 @@ export class DevNotaProvider implements FiscalProvider {
 		}
 		const msg = (json.message as string) || (json.mensagem as string) || `HTTP ${status}`;
 		const amigavel: Record<number, string> = {
-			401: "Token da DevNota inválido ou expirado",
-			402: "Limite de notas do plano DevNota atingido neste mês",
-			403: "Token da DevNota sem permissão de emitir, ou empresa bloqueada",
-			429: "Muitas emissões por minuto na DevNota. Aguarde alguns segundos",
+			401: "Token do ambiente criptografado inválido ou expirado. Avise o suporte",
+			402: "Limite de notas da plataforma atingido neste mês. Avise o suporte",
+			403: "Ambiente criptografado sem permissão de emitir, ou empresa bloqueada. Avise o suporte",
+			429: "Muitas emissões por minuto no ambiente criptografado. Aguarde alguns segundos",
 		};
 		return { status: "REJEITADA", codigo: String(status), motivo: amigavel[status] ?? msg };
 	}
@@ -280,7 +280,7 @@ export class DevNotaProvider implements FiscalProvider {
 
 	async emitir(p: NfcePayload): Promise<EmissaoResultado> {
 		const { status, json } = await this.call("POST", "/v2/nfc/gerar", this.montar(p));
-		if (status >= 500) throw new Error(`DevNota indisponível (HTTP ${status})`);
+		if (status >= 500) throw new Error(`Ambiente criptografado indisponível (HTTP ${status})`);
 		if (status !== 200 && status !== 201) return this.erro(status, json);
 		const protocolo = String(json.protocolo ?? "");
 		if (!protocolo) return this.erro(status, json);
@@ -324,10 +324,10 @@ export class DevNotaProvider implements FiscalProvider {
 			ambiente: AMBIENTE_DEVNOTA[ambiente],
 			justificativa,
 		});
-		if (status >= 500) throw new Error(`DevNota indisponível (HTTP ${status})`);
+		if (status >= 500) throw new Error(`Ambiente criptografado indisponível (HTTP ${status})`);
 		if (status !== 200 && status !== 201) return { status: "RECUSADO", motivo: this.motivoErro(status, json, `HTTP ${status}`) };
 		const protocolo = String(json.protocolo ?? "");
-		if (!protocolo) return { status: "RECUSADO", motivo: "A DevNota não devolveu o protocolo do cancelamento" };
+		if (!protocolo) return { status: "RECUSADO", motivo: "O ambiente criptografado não devolveu o protocolo do cancelamento" };
 		for (const espera of [800, 1200, 1500, 2000, 2500]) {
 			await sleep(espera);
 			const r = await this.consultarCancelamento(protocolo);
@@ -359,10 +359,10 @@ export class DevNotaProvider implements FiscalProvider {
 			numeroFinal: p.numeroFinal,
 			justificativa: p.justificativa,
 		});
-		if (status >= 500) throw new Error(`DevNota indisponível (HTTP ${status})`);
+		if (status >= 500) throw new Error(`Ambiente criptografado indisponível (HTTP ${status})`);
 		if (status !== 200 && status !== 201) return { status: "RECUSADA", motivo: this.motivoErro(status, json, `HTTP ${status}`) };
 		const protocolo = String(json.protocolo ?? "");
-		if (!protocolo) return { status: "RECUSADA", motivo: "A DevNota não devolveu o protocolo da inutilização" };
+		if (!protocolo) return { status: "RECUSADA", motivo: "O ambiente criptografado não devolveu o protocolo da inutilização" };
 		for (const espera of [800, 1200, 1500, 2000, 2500]) {
 			await sleep(espera);
 			const r = await this.consultarInutilizacao(protocolo);

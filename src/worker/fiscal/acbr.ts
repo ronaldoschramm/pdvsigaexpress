@@ -111,10 +111,10 @@ export async function tokenAcbr(c: AcbrCreds, cache: CacheToken, renovar = false
 	const j = (await res.json().catch(() => ({}))) as { access_token?: string; expires_in?: number; error?: string; error_description?: string };
 	if (!res.ok || !j.access_token) {
 		const msg =
-			j.error === "invalid_client" ? "Credencial da ACBr API inválida (client_id/client_secret)"
-			: j.error === "invalid_scope" ? `A credencial da ACBr API não tem as permissões "${ACBR_ESCOPO}"`
-			: res.status === 429 ? "Limite de pedidos de token da ACBr API atingido (4 por hora). Tente de novo mais tarde"
-			: `Falha ao obter o token da ACBr API (HTTP ${res.status}${j.error_description ? `: ${j.error_description}` : ""})`;
+			j.error === "invalid_client" ? "Credencial do ambiente criptografado inválida. Avise o suporte"
+			: j.error === "invalid_scope" ? "Credencial do ambiente criptografado sem as permissões necessárias. Avise o suporte"
+			: res.status === 429 ? "Limite de acessos ao ambiente criptografado atingido. Tente de novo em alguns minutos"
+			: `Falha ao acessar o ambiente criptografado (HTTP ${res.status}${j.error_description ? `: ${j.error_description}` : ""})`;
 		throw new AcbrErro(res.status, msg);
 	}
 	const valor = { valor: j.access_token, expiraEm: agora + (j.expires_in ?? 3600) * 1000 };
@@ -180,10 +180,10 @@ export function mensagemErro(r: Resposta): string {
 		? e.errors.map((x) => (typeof x === "string" ? x : ((x as { message?: string }).message ?? JSON.stringify(x)))).join(" | ")
 		: "";
 	const amigavel: Record<number, string> = {
-		401: "Credencial da ACBr API inválida ou expirada",
-		402: "Os créditos da ACBr API acabaram. Compre mais créditos no console da ACBr",
-		403: `A credencial da ACBr API não tem permissão para esta ação (precisa de "${ACBR_ESCOPO}")`,
-		429: "Muitas requisições por minuto na ACBr API. Aguarde alguns segundos",
+		401: "Credencial do ambiente criptografado inválida ou expirada. Avise o suporte",
+		402: "Os créditos de emissão da plataforma acabaram. Avise o suporte",
+		403: "Credencial do ambiente criptografado sem permissão para esta ação. Avise o suporte",
+		429: "Muitas requisições por minuto no ambiente criptografado. Aguarde alguns segundos",
 	};
 	const base = amigavel[r.status] ?? e.message ?? `HTTP ${r.status}`;
 	return detalhes ? `${base}: ${detalhes}` : base;
@@ -217,11 +217,11 @@ function grupoIcms(crt: number, cst: string, orig: number): Record<string, unkno
 		if (["102", "103", "300", "400"].includes(cst)) return { ICMSSN102: { orig, CSOSN: cst } };
 		if (cst === "500") return { ICMSSN500: { orig, CSOSN: cst } };
 		if (cst === "900") return { ICMSSN900: { orig, CSOSN: cst } };
-		return { erro: `CSOSN ${cst} ainda não é aceito pelo emissor ACBr do PDV (use 102, 103, 300, 400, 500 ou 900)` };
+		return { erro: `CSOSN ${cst} ainda não é aceito pelo ambiente criptografado (use 102, 103, 300, 400, 500 ou 900)` };
 	}
 	if (["40", "41", "50"].includes(cst)) return { ICMS40: { orig, CST: cst } };
 	if (cst === "60") return { ICMS60: { orig, CST: cst } };
-	return { erro: `CST ${cst} do ICMS (regime normal) ainda não é aceito pelo emissor ACBr do PDV: falta a alíquota do ICMS no perfil fiscal` };
+	return { erro: `CST ${cst} do ICMS (regime normal) ainda não é aceito pelo ambiente criptografado: falta a alíquota do ICMS no perfil fiscal` };
 }
 
 /** PIS/COFINS. Simples/MEI e regime normal sem alíquota cadastrada saem com valor zero, como na DevNota. */
@@ -245,7 +245,7 @@ export function montarNfceAcbr(p: NfcePayload, ambiente: AmbienteAcbr, agora = n
 	const crt = p.emitente.crt;
 	// Regime normal: desde 03/08/2026 a nota exige o grupo IBS/CBS com base, alíquotas e valores calculados,
 	// e o ICMS próprio precisa de alíquota. O PDV ainda não monta isso para a ACBr: use a DevNota nessas lojas.
-	if (crt === 3) return { erro: "Loja do regime normal (Lucro Presumido/Real) ainda não pode emitir pela ACBr API. Fale com o suporte para usar o emissor DevNota." };
+	if (crt === 3) return { erro: "Loja do regime normal (Lucro Presumido/Real) ainda não pode emitir neste ambiente criptografado. Fale com o suporte." };
 	const homolog = ambiente === "hom";
 
 	const det = [];
@@ -403,7 +403,7 @@ export class AcbrProvider implements FiscalProvider {
 		return {
 			status: "REJEITADA",
 			codigo: String(a.codigo_status ?? (st || "erro")),
-			motivo: a.motivo_status || a.mensagem || (st === "denegado" ? "Uso denegado pela SEFAZ" : "Erro na emissão pela ACBr API"),
+			motivo: a.motivo_status || a.mensagem || (st === "denegado" ? "Uso denegado pela SEFAZ" : "Erro na emissão pelo ambiente criptografado"),
 		};
 	}
 
@@ -420,7 +420,7 @@ export class AcbrProvider implements FiscalProvider {
 		const m = montarNfceAcbr(p, this.ambiente);
 		if ("erro" in m) return { status: "REJEITADA", codigo: "PDV", motivo: m.erro! };
 		let r = await this.api.call("POST", "/nfce", m.pedido);
-		if (r.status >= 500) throw new Error(`ACBr API indisponível (HTTP ${r.status})`);
+		if (r.status >= 500) throw new Error(`Ambiente criptografado indisponível (HTTP ${r.status})`);
 		if (r.status >= 400) {
 			const ja = await this.porReferencia(p.referencia);
 			// Mesma venda já enviada e viva (autorizada ou na fila): continua por ela, sem emitir de novo
@@ -428,7 +428,7 @@ export class AcbrProvider implements FiscalProvider {
 			// Só tentativas rejeitadas com esta referência: reenvia a nota corrigida com referência nova
 			if (ja.rejeitadas) {
 				r = await this.api.call("POST", "/nfce", { ...m.pedido, referencia: `${p.referencia}-${Date.now().toString(36)}` });
-				if (r.status >= 500) throw new Error(`ACBr API indisponível (HTTP ${r.status})`);
+				if (r.status >= 500) throw new Error(`Ambiente criptografado indisponível (HTTP ${r.status})`);
 			}
 			if (r.status >= 400) return { status: "REJEITADA", codigo: codigoErro(r) ?? String(r.status), motivo: mensagemErro(r) };
 		}
@@ -477,7 +477,7 @@ export class AcbrProvider implements FiscalProvider {
 
 	async cancelar(notaId: string, justificativa: string): Promise<CancelResultado> {
 		const r = await this.api.call("POST", `/nfce/${encodeURIComponent(notaId)}/cancelamento`, { justificativa });
-		if (r.status >= 500) throw new Error(`ACBr API indisponível (HTTP ${r.status})`);
+		if (r.status >= 500) throw new Error(`Ambiente criptografado indisponível (HTTP ${r.status})`);
 		if (r.status >= 400) return { status: "RECUSADO", motivo: mensagemErro(r) };
 		let res = this.cancelamento(r.json as EventoAcbr, notaId);
 		for (const espera of this.esperas) {
@@ -512,7 +512,7 @@ export class AcbrProvider implements FiscalProvider {
 			numero_final: p.numeroFinal,
 			justificativa: p.justificativa,
 		});
-		if (r.status >= 500) throw new Error(`ACBr API indisponível (HTTP ${r.status})`);
+		if (r.status >= 500) throw new Error(`Ambiente criptografado indisponível (HTTP ${r.status})`);
 		if (r.status >= 400) return { status: "RECUSADA", motivo: mensagemErro(r) };
 		const e = r.json as EventoAcbr;
 		let res = this.inutilizacao(e, e.id ?? "");

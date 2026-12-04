@@ -330,7 +330,7 @@ function Contador({ me }: { me: Me }) {
 				`Autorizadas: ${autorizadas.length} nota(s), ${reais(autorizadas.reduce((a, n) => a + n.total_cent, 0))} reais`,
 				`Canceladas: ${lista.length - autorizadas.length} nota(s)`,
 				`XMLs no pacote: ${arquivos.length} de ${lista.length}`,
-				...(falhas.length ? ["", "XMLs não obtidos do emissor (baixe pelo painel da DevNota):", ...falhas] : []),
+				...(falhas.length ? ["", "XMLs não obtidos do emissor (avise o suporte):", ...falhas] : []),
 				"",
 				me.tenant.ambiente !== "PRODUCAO" ? "ATENÇÃO: loja fora do ambiente de produção — notas SEM valor fiscal." : "",
 				`Gerado pelo PDV SigaExpress em ${new Date().toLocaleString("pt-BR")}`,
