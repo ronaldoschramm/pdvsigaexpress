@@ -3,18 +3,18 @@ import { LogoSiga, NomeProduto } from "../components/Marca";
 
 /**
  * Termos de Uso e Política de Privacidade (páginas públicas /termos e /privacidade).
- * RASCUNHO: preencha os dados da EMPRESA e peça a revisão de um advogado antes de vender.
+ * Recomendado: revisão de um advogado.
  * Ao mudar o texto, mude também TERMOS_VERSAO em src/worker/routes/auth.ts (novos cadastros guardam a versão aceita).
  */
 export const TERMOS_VERSAO = "2026-12-04";
 
 const EMPRESA = {
-	nome: "[RAZÃO SOCIAL DO FORNECEDOR]",
-	cnpj: "[CNPJ]",
-	endereco: "[ENDEREÇO COMPLETO]",
-	email: "[E-MAIL DE CONTATO]",
-	encarregado: "[NOME DO ENCARREGADO DE DADOS (DPO)]",
-	foro: "[CIDADE/UF]",
+	nome: "Sigacerto Technology",
+	cnpj: "08.190.426/0001-67",
+	endereco: "Rua Alberto Guinard, 140 – Mairinque/SP",
+	email: "contato@sigacerto.com.br",
+	encarregado: "Ronaldo Schramm",
+	foro: "Mairinque/SP",
 };
 
 const dataVersao = TERMOS_VERSAO.split("-").reverse().join("/");
@@ -84,7 +84,7 @@ export function TermosDeUso() {
 				<p>
 					Os XML das NFC-e ficam guardados no Sistema enquanto a assinatura estiver ativa. A guarda legal dos documentos fiscais (5 anos) é obrigação do Lojista: use o <b>pacote do contador</b> (Relatórios) para baixar os XML todo mês.
 				</p>
-				<p>Se a assinatura for cancelada, os dados ficam disponíveis para exportação por 90 dias e depois podem ser apagados, salvo o que a lei obrigar a manter.</p>
+				<p>Se a assinatura for cancelada, os dados ficam disponíveis para exportação por 30 dias e depois podem ser apagados, salvo o que a lei obrigar a manter.</p>
 			</Secao>
 			<Secao t="8. Uso proibido">
 				<p>É proibido usar o Sistema para fraude fiscal, para atividades ilegais, para tentar acessar dados de outras lojas ou para sobrecarregar ou atacar o serviço. Nesses casos a conta pode ser suspensa.</p>
@@ -142,7 +142,7 @@ export function Privacidade() {
 				<p>Usamos conexão criptografada (HTTPS), senhas e PINs cifrados, tokens de integração criptografados, separação dos dados de cada loja e registro de ações sensíveis. Nenhum sistema é 100% seguro; em caso de incidente relevante, avisaremos o Lojista e a ANPD conforme a lei.</p>
 			</Secao>
 			<Secao t="6. Por quanto tempo guardamos">
-				<p>Enquanto a assinatura estiver ativa. Após o cancelamento, por 90 dias para exportação, e depois apagamos ou anonimizamos, exceto o que a lei mandar guardar (por exemplo, documentos fiscais e registros de acesso).</p>
+				<p>Enquanto a assinatura estiver ativa. Após o cancelamento, por 30 dias para exportação, e depois apagamos ou anonimizamos, exceto o que a lei mandar guardar (por exemplo, documentos fiscais e registros de acesso).</p>
 			</Secao>
 			<Secao t="7. Cookies">
 				<p>Usamos apenas o cookie necessário para manter o login. O aplicativo guarda no próprio aparelho o catálogo e as vendas ainda não enviadas, para funcionar sem internet.</p>
