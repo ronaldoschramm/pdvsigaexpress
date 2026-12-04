@@ -55,8 +55,8 @@ export const salesRoutes = new Hono<AppEnv>()
 		const body = z.object({ sales: z.array(saleSchema).min(1).max(50) }).parse(await c.req.json());
 		const tdb = c.get("tdb");
 		const { userId } = c.get("auth");
-		const loja = await tdb.tenant<{ plano: string; ambiente: string }>("plano, ambiente");
-		const podeNfce = emiteNfce(loja?.plano, loja?.ambiente ?? "SANDBOX");
+		const loja = await tdb.tenant<{ plano: string; ambiente: string; nfce_mes_custom: number | null }>("plano, ambiente, nfce_mes_custom");
+		const podeNfce = emiteNfce(loja?.plano, loja?.ambiente ?? "SANDBOX", loja?.nfce_mes_custom);
 
 		const ids = [...new Set(body.sales.flatMap((s) => s.itens.map((i) => i.productId)))];
 		const prods = await tdb.all<{ id: string; descricao: string; unidade: string; ncm: string; cfop: string | null; csosn_cst: string | null }>(
@@ -151,8 +151,8 @@ export const salesRoutes = new Hono<AppEnv>()
 	.post("/:id/nfce", async (c) => {
 		const { tenantId } = c.get("auth");
 		const saleId = c.req.param("id");
-		const loja = await c.get("tdb").tenant<{ plano: string; ambiente: string }>("plano, ambiente");
-		if (!emiteNfce(loja?.plano, loja?.ambiente ?? "SANDBOX")) throw new HTTPException(409, { message: SEM_NFCE });
+		const loja = await c.get("tdb").tenant<{ plano: string; ambiente: string; nfce_mes_custom: number | null }>("plano, ambiente, nfce_mes_custom");
+		if (!emiteNfce(loja?.plano, loja?.ambiente ?? "SANDBOX", loja?.nfce_mes_custom)) throw new HTTPException(409, { message: SEM_NFCE });
 		// Converter gerencial → NFC-e: pode informar o CPF/CNPJ do consumidor nessa hora.
 		const corpo = z
 			.object({ customerDoc: z.string().transform((s) => s.replace(/\D/g, "")).pipe(z.string().regex(/^(\d{11}|\d{14})?$/, "CPF/CNPJ inválido")).optional() })

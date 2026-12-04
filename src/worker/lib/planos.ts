@@ -75,8 +75,11 @@ export function definirTabela(t: TabelaPlanos) {
 export const codigoPlano = (p: string | null | undefined): CodigoPlano => (p && (CODIGOS_PLANO as string[]).includes(p) ? (p as CodigoPlano) : "BASICO");
 export const planoDe = (p: string | null | undefined) => tabela.planos[codigoPlano(p)];
 
-/** Plano sem NFC-e: só bloqueia fora do modo Treino (no Treino as notas são fictícias). */
-export const emiteNfce = (plano: string | null | undefined, ambiente: string) => ambiente === "SANDBOX" || planoDe(plano).nfceMes > 0;
+/** NFC-e por mês da loja: a personalizada pela administração (tenants.nfce_mes_custom) ou a do plano. */
+export const franquiaNfce = (plano: string | null | undefined, custom?: number | null) => custom ?? planoDe(plano).nfceMes;
+
+/** Loja sem franquia de NFC-e: só bloqueia fora do modo Treino (no Treino as notas são fictícias). */
+export const emiteNfce = (plano: string | null | undefined, ambiente: string, custom?: number | null) => ambiente === "SANDBOX" || franquiaNfce(plano, custom) > 0;
 
 /** Mês corrente no horário de Brasília (AAAA-MM) e seu intervalo em UTC. */
 export function mesBrasilia(agora = new Date()) {
@@ -91,9 +94,9 @@ export function mesBrasilia(agora = new Date()) {
  * Conta do mês: mensalidade e, só para notas antigas, o que passou da franquia sem nota avulsa
  * (antes dos pacotes por Pix; hoje a nota é bloqueada quando a franquia e as avulsas acabam).
  */
-export function contaDoMes(plano: string | null | undefined, nfce: number) {
+export function contaDoMes(plano: string | null | undefined, nfce: number, custom?: number | null) {
 	const p = planoDe(plano);
-	const extras = Math.max(nfce - p.nfceMes, 0);
+	const extras = Math.max(nfce - franquiaNfce(plano, custom), 0);
 	const extrasCent = extras * tabela.notaExtraCent;
 	return { extras, extrasCent, totalCent: p.precoCent + extrasCent };
 }

@@ -921,6 +921,20 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 			ok(r.json.lotes.some((l) => l.origem === "CORTESIA" && l.validade_dias === 30 && l.observacao === "boas-vindas"), "lote de cortesia com validade e observação");
 			ok((await ADM(`/admin/lojas/${jid}/nfce-creditos/${r.json.lotes.find((l) => l.origem === "CORTESIA").id}`, { method: "DELETE" })).status === 200 && (await J("/tenant/nfce-creditos")).json.cota.saldo === 15, "cortesia retirada");
 			ok((await ADM(`/admin/lojas/${jid}/nfce-creditos/${lote5}`, { method: "DELETE" })).status === 404, "pacote pago não pode ser retirado"); 
+
+			// ajustes diretos do administrador: franquia mensal da loja e saldo de avulsas
+			ok((await J(`/admin/lojas/${jid}/nfce-franquia`, { method: "PUT", body: { nfceMes: 50 } })).status === 403, "gerente comum não muda a franquia");
+			r = await ADM(`/admin/lojas/${jid}/nfce-franquia`, { method: "PUT", body: { nfceMes: 50 } });
+			ok(r.status === 200 && r.json.cota.franquia === 50 && r.json.cota.disponivel === 30 + 15, `franquia da loja 50: 30 do mês + 15 avulsas (${JSON.stringify(r.json.cota)})`);
+			ok((await J("/auth/me")).json.tenant.nfceMes === 50 && (await J("/tenant/plano")).json.nfcePersonalizada === true, "loja vê a franquia especial");
+			ok((await ADM("/admin/lojas")).json.lojas.find((l) => l.id === jid)?.nfceMes === 50, "tela Lojas mostra a franquia da loja");
+			ok((await ADM(`/admin/lojas/${jid}/nfce-franquia`, { method: "PUT", body: { nfceMes: null } })).json.cota.franquia === 20, "vazio: volta à franquia do plano (20)");
+			r = await ADM(`/admin/lojas/${jid}/nfce-saldo`, { method: "PUT", body: { saldo: 40 } });
+			ok(r.status === 200 && r.json.cota.saldo === 40, "saldo de avulsas ajustado para mais (15 → 40)");
+			r = await ADM(`/admin/lojas/${jid}/nfce-saldo`, { method: "PUT", body: { saldo: 4 } });
+			ok(r.status === 200 && r.json.cota.saldo === 4, "saldo de avulsas ajustado para menos (40 → 4)");
+			ok((await ADM(`/admin/lojas/${jid}/nfce-saldo`, { method: "PUT", body: { saldo: -1 } })).status === 400, "saldo negativo recusado");
+			ok((await ADM(`/admin/lojas/${jid}/nfce-saldo`, { method: "PUT", body: { saldo: 0 } })).json.cota.saldo === 0, "saldo zerado");
 		} finally {
 			srv.close();
 		}

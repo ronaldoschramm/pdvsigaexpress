@@ -24,7 +24,7 @@ const ok = (c: unknown, m: string) => {
 const sq = new DatabaseSync(":memory:");
 sq.exec(`CREATE TABLE fiscal_docs (id TEXT PRIMARY KEY, tenant_id TEXT, sale_id TEXT, status TEXT, ambiente TEXT, autorizado_em TEXT,
 	criado_em TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')))`);
-sq.exec(`CREATE TABLE tenants (id TEXT PRIMARY KEY); INSERT INTO tenants VALUES ('loja1')`);
+sq.exec(`CREATE TABLE tenants (id TEXT PRIMARY KEY, plano TEXT, nfce_mes_custom INTEGER); INSERT INTO tenants VALUES ('loja1', 'ESSENCIAL', NULL)`);
 const mig = readFileSync(new URL("../migrations/0019_nfce_creditos.sql", import.meta.url), "utf8");
 sq.exec(mig);
 
@@ -47,17 +47,17 @@ const lote = (id: string, qtd: number, status: string, expira: string | null, di
 // Essencial: franquia 20
 for (let i = 1; i <= 19; i++) doc(`d${i}`);
 sq.exec(`INSERT INTO fiscal_docs (id, tenant_id, sale_id, status, ambiente, autorizado_em) VALUES ('h1', '${T}', 's', 'AUTORIZADA', 'HOMOLOGACAO', '${agora}')`);
-let c = await cotaNfce(db, T, "ESSENCIAL");
+let c = await cotaNfce(db, T);
 ok(c.franquia === 20 && c.usadas === 19 && c.disponivel === 1, "19 de 20 usadas (homologação não conta)");
-ok((await consumirNota(db, T, "ESSENCIAL", "d20")) === null, "20ª nota sai da franquia");
+ok((await consumirNota(db, T, "d20")) === null, "20ª nota sai da franquia");
 doc("d20");
-c = await cotaNfce(db, T, "ESSENCIAL");
+c = await cotaNfce(db, T);
 ok(c.disponivel === 0 && c.saldo === 0, "franquia esgotada, sem avulsas: 0 disponível");
 
 const daqui = (dias: number) => new Date(Date.now() + dias * 864e5).toISOString();
 lote("velho", 5, "ATIVO", daqui(-1));
 lote("espera", 5, "AGUARDANDO_PAGAMENTO", null);
-c = await cotaNfce(db, T, "ESSENCIAL");
+c = await cotaNfce(db, T);
 ok(c.disponivel === 0, "lote vencido e lote não pago não contam");
 
 ok(await ativarLote(db, T, "espera"), "pagamento libera o lote");
@@ -65,23 +65,28 @@ ok(!(await ativarLote(db, T, "espera")), "liberar de novo não faz nada");
 const ativo = sq.prepare("SELECT status, expira_em FROM nfce_creditos WHERE id = 'espera'").get() as { status: string; expira_em: string };
 ok(ativo.status === "ATIVO" && ativo.expira_em > daqui(89) && ativo.expira_em < daqui(91), "lote vale 90 dias a partir da liberação");
 lote("cedo", 2, "ATIVO", daqui(10));
-c = await cotaNfce(db, T, "ESSENCIAL");
+c = await cotaNfce(db, T);
 ok(c.saldo === 7 && c.disponivel === 7 && c.venceEm === (sq.prepare("SELECT expira_em FROM nfce_creditos WHERE id='cedo'").get() as { expira_em: string }).expira_em, "saldo 7, vence primeiro o lote de 10 dias");
 
-ok((await consumirNota(db, T, "ESSENCIAL", "a1")) === "cedo", "gasta primeiro o lote que vence antes");
+ok((await consumirNota(db, T, "a1")) === "cedo", "gasta primeiro o lote que vence antes");
 doc("a1", "cedo");
-ok((await consumirNota(db, T, "ESSENCIAL", "a2")) === "cedo", "2ª avulsa do mesmo lote");
+ok((await consumirNota(db, T, "a2")) === "cedo", "2ª avulsa do mesmo lote");
 doc("a2", "cedo");
-ok((await consumirNota(db, T, "ESSENCIAL", "a3")) === "espera", "lote acabou: passa para o próximo");
+ok((await consumirNota(db, T, "a3")) === "espera", "lote acabou: passa para o próximo");
 doc("a3", "espera");
-c = await cotaNfce(db, T, "ESSENCIAL");
+c = await cotaNfce(db, T);
 ok(c.usadas === 20 && c.saldo === 4 && c.disponivel === 4, "notas avulsas não comem a franquia (20 usadas, 4 avulsas)");
 
 // mês seguinte: franquia volta, avulsas continuam
 sq.exec(`UPDATE fiscal_docs SET autorizado_em = '2000-01-15T12:00:00.000Z'`);
-c = await cotaNfce(db, T, "ESSENCIAL");
+c = await cotaNfce(db, T);
 ok(c.usadas === 0 && c.saldo === 4 && c.disponivel === 24, "virou o mês: franquia de 20 volta e as 4 avulsas continuam");
-ok((await consumirNota(db, T, "ESSENCIAL", "n1")) === null, "com franquia, não gasta avulsa");
+ok((await consumirNota(db, T, "n1")) === null, "com franquia, não gasta avulsa");
+
+sq.exec("UPDATE tenants SET nfce_mes_custom = 2");
+c = await cotaNfce(db, T);
+ok(c.franquia === 2 && c.usadas === 0 && c.disponivel === 6, "franquia personalizada da loja (2) no lugar da do plano");
+sq.exec("UPDATE tenants SET nfce_mes_custom = NULL");
 
 const ref = refPacote("t-1", "l-2");
 ok(lerRefPacote(ref)?.tenantId === "t-1" && lerRefPacote(ref)?.loteId === "l-2" && !lerRefPacote("t-1") && !lerRefPacote(null), "referência do pacote no Asaas");

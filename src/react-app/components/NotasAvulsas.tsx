@@ -142,7 +142,7 @@ export default function NotasAvulsas() {
 					{ativos.map((l) => (
 						<li key={l.id} className="flex flex-wrap justify-between gap-2 px-3 py-1.5">
 							<span>
-								{l.origem === "CORTESIA" ? "Cortesia" : "Pacote"} de {l.quantidade} · usadas {l.usados}
+								{l.origem === "CORTESIA" ? "Cortesia" : l.origem === "AJUSTE" ? "Ajuste" : "Pacote"} de {l.quantidade} · usadas {l.usados}
 							</span>
 							<span className={l.vencido ? "text-red-700" : "text-slate-500"}>
 								{l.vencido ? "venceu" : "vale até"} {data(l.expira_em)}

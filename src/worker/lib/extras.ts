@@ -12,11 +12,11 @@ export async function cobrarNotasExtras(env: Env, agora = new Date()) {
 	await carregarPlanos(env.DB, true);
 	const anterior = mesBrasilia(new Date(Date.parse(mesBrasilia(agora).de) - 86400e3)); // mês anterior
 	const { results: lojas } = await env.DB.prepare(
-		"SELECT id, plano FROM tenants WHERE ativo = 1 AND cobranca = 'ASSINANTE' AND asaas_customer_id IS NOT NULL",
-	).all<{ id: string; plano: string }>();
+		"SELECT id, plano, nfce_mes_custom FROM tenants WHERE ativo = 1 AND cobranca = 'ASSINANTE' AND asaas_customer_id IS NOT NULL",
+	).all<{ id: string; plano: string; nfce_mes_custom: number | null }>();
 	for (const l of lojas) {
 		const n = await env.DB.prepare(SQL_NFCE_MES).bind(l.id, anterior.de, anterior.ate).first<{ n: number }>();
-		const conta = contaDoMes(l.plano, n?.n ?? 0);
+		const conta = contaDoMes(l.plano, n?.n ?? 0, l.nfce_mes_custom);
 		if (conta.extras > 0) {
 			await env.DB.prepare("INSERT OR IGNORE INTO billing_extras (tenant_id, mes, notas, valor_cent) VALUES (?1, ?2, ?3, ?4)")
 				.bind(l.id, anterior.mes, conta.extras, conta.extrasCent)

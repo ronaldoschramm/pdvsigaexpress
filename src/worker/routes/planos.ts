@@ -3,7 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import type { AppEnv } from "../types";
 import { requireGerente } from "../middleware/auth";
-import { carregarPlanos, CODIGOS_PLANO, codigoPlano, contaDoMes, definirTabela, mesBrasilia, mesclarTabela, planoDe, SQL_NFCE_MES, tabelaPlanos, type CodigoPlano, type TabelaPlanos } from "../lib/planos";
+import { carregarPlanos, CODIGOS_PLANO, codigoPlano, contaDoMes, franquiaNfce, definirTabela, mesBrasilia, mesclarTabela, planoDe, SQL_NFCE_MES, tabelaPlanos, type CodigoPlano, type TabelaPlanos } from "../lib/planos";
 import { hojeBrasilia, primeiroVencimento, proximoDia, situacao, somaDias, SQL_ATRASO, TESTE_DIAS, CARENCIA_DIAS } from "../lib/cobranca";
 import { asaas, asaasConfigurado, gravarPagamento, sincronizarAssinatura, type AsaasPagamento } from "../lib/asaas";
 import { cotaNfce, lerRefPacote } from "../lib/cota-nfce";
@@ -131,7 +131,7 @@ export async function assinarLoja(env: Env, tenantId: string, plano: CodigoPlano
 export const planoRoutes = new Hono<AppEnv>().get("/", requireGerente, async (c) => {
 	const tdb = c.get("tdb");
 	const { mes, de, ate } = mesBrasilia();
-	const t = await tdb.tenant<{ plano: string; dia_vencimento: number | null }>("plano, dia_vencimento");
+	const t = await tdb.tenant<{ plano: string; dia_vencimento: number | null; nfce_mes_custom: number | null }>("plano, dia_vencimento, nfce_mes_custom");
 	const [nfce, usuarios] = await Promise.all([
 		tdb.first<{ n: number }>(SQL_NFCE_MES, de, ate),
 		tdb.first<{ n: number }>("SELECT COUNT(*) AS n FROM users WHERE tenant_id = ?1 AND ativo = 1"),
@@ -142,7 +142,8 @@ export const planoRoutes = new Hono<AppEnv>().get("/", requireGerente, async (c)
 		tdb.all("SELECT id, descricao, valor_cent, vencimento, status, link, pago_em FROM billing_payments WHERE tenant_id = ?1 AND status <> 'DELETED' ORDER BY vencimento DESC LIMIT 12"),
 	]);
 	return c.json({
-		plano, ...catalogo(), uso: { mes, nfce: nfce?.n ?? 0, usuarios: usuarios?.n ?? 0 }, conta: contaDoMes(plano, nfce?.n ?? 0),
+		plano, ...catalogo(), nfceMes: franquiaNfce(plano, t?.nfce_mes_custom), nfcePersonalizada: t?.nfce_mes_custom != null,
+		uso: { mes, nfce: nfce?.n ?? 0, usuarios: usuarios?.n ?? 0 }, conta: contaDoMes(plano, nfce?.n ?? 0, t?.nfce_mes_custom),
 		cobranca: { ...sit, diaVencimento: t?.dia_vencimento ?? null, carenciaDias: CARENCIA_DIAS, testeDias: TESTE_DIAS, configurada: asaasConfigurado(c.env), pagamentos },
 	});
 })
@@ -182,7 +183,7 @@ export const adminRoutes = new Hono<AppEnv>()
 	.get("/lojas", async (c) => {
 		const { mes, de, ate } = mesBrasilia();
 		const { results } = await c.env.DB.prepare(
-			`SELECT t.id, t.cnpj, t.razao_social, t.nome_fantasia, t.uf, t.plano, t.ambiente, t.emissor, t.criado_em, t.cobranca, t.teste_ate, t.dia_vencimento,
+			`SELECT t.id, t.cnpj, t.razao_social, t.nome_fantasia, t.uf, t.plano, t.nfce_mes_custom, t.ambiente, t.emissor, t.criado_em, t.cobranca, t.teste_ate, t.dia_vencimento,
 			        (SELECT MIN(b.vencimento) FROM billing_payments b WHERE b.tenant_id = t.id
 			            AND (b.status = 'OVERDUE' OR (b.status = 'PENDING' AND b.vencimento < ?3))) AS atraso,
 			        (SELECT COUNT(*) FROM users u WHERE u.tenant_id = t.id AND u.ativo = 1) AS usuarios,
@@ -194,8 +195,10 @@ export const adminRoutes = new Hono<AppEnv>()
 			   FROM tenants t WHERE t.ativo = 1 ORDER BY t.criado_em DESC`,
 		)
 			.bind(de, ate, hojeBrasilia())
-			.all<{ id: string; plano: string; nfce: number; cobranca: string; teste_ate: string | null; atraso: string | null }>();
-		const lojas = results.map((l) => ({ ...l, plano: codigoPlano(l.plano), conta: contaDoMes(l.plano, l.nfce), situacao: situacao(l.cobranca, l.teste_ate, l.atraso) }));
+			.all<{ id: string; plano: string; nfce_mes_custom: number | null; nfce: number; cobranca: string; teste_ate: string | null; atraso: string | null }>();
+		const lojas = results.map((l) => ({
+			...l, plano: codigoPlano(l.plano), nfceMes: franquiaNfce(l.plano, l.nfce_mes_custom), conta: contaDoMes(l.plano, l.nfce, l.nfce_mes_custom), situacao: situacao(l.cobranca, l.teste_ate, l.atraso),
+		}));
 		return c.json({ mes, ...catalogo(), lojas, totalCent: lojas.reduce((a, l) => a + l.conta.totalCent, 0) });
 	})
 	/**
@@ -252,7 +255,7 @@ export const adminRoutes = new Hono<AppEnv>()
 			`SELECT id, origem, quantidade, usados, valor_cent, status, validade_dias, expira_em, criado_em, criado_por, observacao
 			   FROM nfce_creditos WHERE tenant_id = ?1 AND status <> 'AGUARDANDO_PAGAMENTO' ORDER BY criado_em DESC LIMIT 30`,
 		).bind(id).all();
-		return c.json({ cota: await cotaNfce(c.env.DB, id, t.plano), lotes: results, validadeDias: tabelaPlanos().validadeCreditosDias });
+		return c.json({ cota: await cotaNfce(c.env.DB, id), lotes: results, validadeDias: tabelaPlanos().validadeCreditosDias });
 	})
 	/** Cortesia: notas avulsas liberadas na hora, sem cobrança. */
 	.post("/lojas/:id/nfce-cortesia", async (c) => {
@@ -279,7 +282,74 @@ export const adminRoutes = new Hono<AppEnv>()
 				id, crypto.randomUUID(), userId, loteId, JSON.stringify({ quantidade: d.quantidade, validadeDias: dias, observacao: d.observacao ?? null, por: nome }),
 			),
 		]);
-		return c.json({ ok: true, id: loteId, cota: await cotaNfce(c.env.DB, id, t.plano) }, 201);
+		return c.json({ ok: true, id: loteId, cota: await cotaNfce(c.env.DB, id) }, 201);
+	})
+	/** Franquia mensal de NFC-e só desta loja (null = volta à do plano). Vale já para o mês corrente. */
+	.put("/lojas/:id/nfce-franquia", async (c) => {
+		const { nfceMes } = z.object({ nfceMes: z.number().int().min(0).max(100_000).nullable() }).parse(await c.req.json());
+		const id = c.req.param("id");
+		const t = await c.env.DB.prepare("SELECT plano, nfce_mes_custom FROM tenants WHERE id = ?1").bind(id).first<{ plano: string; nfce_mes_custom: number | null }>();
+		if (!t) throw new HTTPException(404, { message: "Loja não encontrada" });
+		await carregarPlanos(c.env.DB);
+		await c.env.DB.batch([
+			c.env.DB.prepare("UPDATE tenants SET nfce_mes_custom = ?2 WHERE id = ?1").bind(id, nfceMes),
+			c.env.DB.prepare("INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, 'NFCE_FRANQUIA_ALTERADA', ?1, ?4)").bind(
+				id, crypto.randomUUID(), c.get("auth").userId,
+				JSON.stringify({ de: t.nfce_mes_custom, para: nfceMes, doPlano: planoDe(t.plano).nfceMes, por: c.get("auth").nome }),
+			),
+		]);
+		return c.json({ ok: true, cota: await cotaNfce(c.env.DB, id) });
+	})
+	/**
+	 * Saldo de notas avulsas desta loja definido direto (para mais ou para menos).
+	 * Para mais: lote de AJUSTE com a diferença (validade padrão ou a informada). Para menos: tira dos lotes
+	 * que vencem por último (as notas já usadas continuam registradas).
+	 */
+	.put("/lojas/:id/nfce-saldo", async (c) => {
+		const d = z
+			.object({
+				saldo: z.number().int().min(0, "Saldo não pode ser negativo").max(100_000),
+				validadeDias: z.number().int().min(1).max(3650).optional(),
+				observacao: z.string().trim().max(200).optional(),
+			})
+			.parse(await c.req.json());
+		const id = c.req.param("id");
+		if (!(await c.env.DB.prepare("SELECT 1 FROM tenants WHERE id = ?1").bind(id).first())) throw new HTTPException(404, { message: "Loja não encontrada" });
+		await carregarPlanos(c.env.DB);
+		const antes = (await cotaNfce(c.env.DB, id)).saldo;
+		const dif = d.saldo - antes;
+		if (!dif) return c.json({ ok: true, cota: await cotaNfce(c.env.DB, id) });
+		const { userId, nome } = c.get("auth");
+		const stmts: D1PreparedStatement[] = [];
+		if (dif > 0) {
+			const dias = d.validadeDias ?? tabelaPlanos().validadeCreditosDias;
+			stmts.push(
+				c.env.DB.prepare(
+					`INSERT INTO nfce_creditos (tenant_id, id, origem, quantidade, valor_cent, status, validade_dias, expira_em, ativado_em, criado_por, observacao)
+					 VALUES (?1, ?2, 'AJUSTE', ?3, 0, 'ATIVO', ?4, strftime('%Y-%m-%dT%H:%M:%fZ','now', '+' || ?4 || ' days'), strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?5, ?6)`,
+				).bind(id, crypto.randomUUID(), dif, dias, nome, d.observacao || null),
+			);
+		} else {
+			let tirar = -dif;
+			const { results: lotes } = await c.env.DB.prepare(
+				`SELECT id, quantidade - usados AS resta FROM nfce_creditos
+				  WHERE tenant_id = ?1 AND status = 'ATIVO' AND usados < quantidade AND expira_em > strftime('%Y-%m-%dT%H:%M:%fZ','now')
+				  ORDER BY expira_em DESC`,
+			).bind(id).all<{ id: string; resta: number }>();
+			for (const l of lotes) {
+				if (!tirar) break;
+				const n = Math.min(tirar, l.resta);
+				tirar -= n;
+				stmts.push(c.env.DB.prepare("UPDATE nfce_creditos SET quantidade = quantidade - ?3 WHERE tenant_id = ?1 AND id = ?2 AND quantidade - usados >= ?3").bind(id, l.id, n));
+			}
+		}
+		stmts.push(
+			c.env.DB.prepare("INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, 'NFCE_SALDO_AJUSTADO', ?1, ?4)").bind(
+				id, crypto.randomUUID(), userId, JSON.stringify({ de: antes, para: d.saldo, observacao: d.observacao ?? null, por: nome }),
+			),
+		);
+		await c.env.DB.batch(stmts);
+		return c.json({ ok: true, cota: await cotaNfce(c.env.DB, id) });
 	})
 	/** Tira o saldo restante de uma cortesia dada por engano. */
 	.delete("/lojas/:id/nfce-creditos/:lote", async (c) => {

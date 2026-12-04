@@ -30,10 +30,10 @@ export const creditosRoutes = new Hono<AppEnv>()
 	/** Cota do mês (franquia + avulsas), pacotes à venda e histórico de lotes. Qualquer usuário vê a cota (o caixa usa). */
 	.get("/", async (c) => {
 		const { tenantId } = c.get("auth");
-		const t = await c.get("tdb").tenant<{ plano: string; ambiente: string }>("plano, ambiente");
+		const t = await c.get("tdb").tenant<{ ambiente: string }>("ambiente");
 		const cfg = tabelaPlanos();
 		const [cota, lotes] = await Promise.all([
-			cotaNfce(c.env.DB, tenantId, t?.plano),
+			cotaNfce(c.env.DB, tenantId),
 			c.get("tdb").all<Lote>(
 				`SELECT id, origem, quantidade, usados, valor_cent, status, validade_dias, expira_em, criado_em, ativado_em, asaas_payment_id, observacao
 				   FROM nfce_creditos WHERE tenant_id = ?1 AND (status = 'ATIVO' OR criado_em > strftime('%Y-%m-%dT%H:%M:%fZ','now','-2 day'))
@@ -60,8 +60,8 @@ export const creditosRoutes = new Hono<AppEnv>()
 		if (!asaasConfigurado(c.env)) throw new HTTPException(503, { message: "Pagamento por Pix ainda não configurado na plataforma. Fale com o suporte." });
 		const { tenantId, userId, nome } = c.get("auth");
 		const tdb = c.get("tdb");
-		const t = (await tdb.tenant<{ cnpj: string; razao_social: string; telefone: string | null; asaas_customer_id: string | null; plano: string }>(
-			"cnpj, razao_social, telefone, asaas_customer_id, plano",
+		const t = (await tdb.tenant<{ cnpj: string; razao_social: string; telefone: string | null; asaas_customer_id: string | null }>(
+			"cnpj, razao_social, telefone, asaas_customer_id",
 		))!;
 		const pendentes = await tdb.first<{ n: number }>(
 			"SELECT COUNT(*) AS n FROM nfce_creditos WHERE tenant_id = ?1 AND status = 'AGUARDANDO_PAGAMENTO' AND criado_em > strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 hour')",
@@ -108,6 +108,6 @@ export const creditosRoutes = new Hono<AppEnv>()
 				pix = await pixDe(c.env, l.asaas_payment_id);
 			}
 		}
-		const cota = await cotaNfce(c.env.DB, tenantId, (await tdb.tenant<{ plano: string }>("plano"))?.plano);
+		const cota = await cotaNfce(c.env.DB, tenantId);
 		return c.json({ id: l.id, quantidade: l.quantidade, valorCent: l.valor_cent, status, pix, cota });
 	});

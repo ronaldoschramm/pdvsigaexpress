@@ -5,6 +5,7 @@ import { nomeMes, type Plano } from "./PlanoLoja";
 interface Loja {
 	id: string; cnpj: string; razao_social: string; nome_fantasia: string | null; uf: string; plano: string;
 	ambiente: string; emissor: string; criado_em: string; usuarios: number; nfce: number; avulsas: number; ultima_venda: string | null;
+	nfceMes: number; nfce_mes_custom: number | null;
 	conta: { extras: number; extrasCent: number; totalCent: number };
 	cobranca: string; situacao: SituacaoCobranca; dia_vencimento: number | null;
 }
@@ -38,6 +39,32 @@ const AMBIENTE: Record<string, string> = { SANDBOX: "Treino", HOMOLOGACAO: "Homo
 const data = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("pt-BR") : "—");
 
 /** Administração da plataforma: plano e uso de todas as lojas. Só aparece para quem está em ADMIN_EMAILS. */
+/** Número editável na tabela: salva ao sair do campo ou com Enter (só se mudou). Vazio = null. */
+function CampoNumero({ valor, placeholder, destaque, onSalvar }: { valor: number | null; placeholder?: string; destaque?: boolean; onSalvar: (v: number | null) => void }) {
+	const [texto, setTexto] = useState(valor == null ? "" : String(valor));
+	const [base, setBase] = useState(valor);
+	if (base !== valor) {
+		// a lista recarregou com outro valor
+		setBase(valor);
+		setTexto(valor == null ? "" : String(valor));
+	}
+	const salvar = () => {
+		const v = texto.trim() === "" ? null : Number(texto.replace(/\D/g, ""));
+		if (v !== valor) onSalvar(v);
+	};
+	return (
+		<input
+			value={texto}
+			inputMode="numeric"
+			placeholder={placeholder}
+			onChange={(e) => setTexto(e.target.value.replace(/\D/g, ""))}
+			onBlur={salvar}
+			onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+			className={`w-16 rounded-md bg-white px-1.5 py-0.5 text-right ring-1 ${destaque ? "font-semibold text-sky-800 ring-sky-400" : "ring-slate-200"}`}
+		/>
+	);
+}
+
 export default function AdminLojas() {
 	const [d, setD] = useState<Resposta | null>(null);
 	const [filtro, setFiltro] = useState("");
@@ -51,6 +78,21 @@ export default function AdminLojas() {
 	useEffect(() => {
 		carregar();
 	}, []);
+
+	async function ajustar(l: Loja, rota: string, body: unknown, texto: string) {
+		setMsg(null);
+		setOcupado(true);
+		try {
+			await api(`/admin/lojas/${l.id}/${rota}`, { method: "PUT", body });
+			setMsg({ ok: true, texto: `${l.nome_fantasia || l.razao_social}: ${texto}.` });
+			await carregar();
+		} catch (err) {
+			setMsg({ ok: false, texto: (err as Error).message });
+			await carregar();
+		} finally {
+			setOcupado(false);
+		}
+	}
 
 	async function darCortesia(e: FormEvent<HTMLFormElement>) {
 		e.preventDefault();
@@ -257,10 +299,26 @@ export default function AdminLojas() {
 											{l.usuarios}/{p.usuarios}
 										</td>
 										<td className={`px-3 py-3 text-right tabular-nums ${l.conta.extras ? "font-semibold text-amber-700" : ""}`}>
-											{l.nfce}
-											{p.nfceMes ? `/${p.nfceMes}` : ""}
+											<div title="NFC-e do plano usadas no mês / franquia mensal">
+												{l.nfce}/{l.nfceMes}
+											</div>
 											{l.conta.extras > 0 && <div className="text-xs font-normal">+{l.conta.extras} extra(s)</div>}
-											<div className="text-xs font-normal text-slate-500">{l.avulsas} avulsa(s)</div>
+											<label className="mt-1 flex items-center justify-end gap-1 text-xs font-normal text-slate-500" title={`Franquia mensal só desta loja. Vazio = a do plano (${p.nfceMes}).`}>
+												por mês
+												<CampoNumero
+													valor={l.nfce_mes_custom}
+													placeholder={String(p.nfceMes)}
+													destaque={l.nfce_mes_custom != null}
+													onSalvar={(v) => ajustar(l, "nfce-franquia", { nfceMes: v }, v == null ? `franquia volta à do plano (${p.nfceMes})` : `franquia de ${v} NFC-e por mês`)}
+												/>
+											</label>
+											<label className="mt-1 flex items-center justify-end gap-1 text-xs font-normal text-slate-500" title="Saldo de notas avulsas: digite o novo total (para mais ou para menos)">
+												avulsas
+												<CampoNumero
+													valor={l.avulsas}
+													onSalvar={(v) => ajustar(l, "nfce-saldo", { saldo: v ?? 0 }, `saldo de ${v ?? 0} nota(s) avulsa(s)`)}
+												/>
+											</label>
 											<button onClick={() => setCortesia(l)} className="text-xs font-semibold text-sky-700 underline hover:text-sky-900">
 												+ cortesia
 											</button>

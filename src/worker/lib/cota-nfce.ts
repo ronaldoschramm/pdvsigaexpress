@@ -5,7 +5,7 @@
  * - Sem franquia e sem avulsas: a próxima NFC-e de produção é bloqueada.
  * Só notas de PRODUÇÃO contam (Treino e homologação não têm valor fiscal).
  */
-import { mesBrasilia, planoDe } from "./planos";
+import { franquiaNfce, mesBrasilia } from "./planos";
 
 /** Franquia usada no mês: notas de produção sem nota avulsa, inclusive as ainda em processamento. */
 const SQL_FRANQUIA_USADA = `SELECT COUNT(*) AS n FROM fiscal_docs
@@ -27,14 +27,15 @@ export interface Cota {
 	disponivel: number;
 }
 
-export async function cotaNfce(db: D1Database, tenantId: string, plano: string | null | undefined, excetoDoc = ""): Promise<Cota> {
+export async function cotaNfce(db: D1Database, tenantId: string, excetoDoc = ""): Promise<Cota> {
 	const { de, ate } = mesBrasilia();
 	const agora = new Date().toISOString();
-	const [u, s] = await Promise.all([
+	const [t, u, s] = await Promise.all([
+		db.prepare("SELECT plano, nfce_mes_custom FROM tenants WHERE id = ?1").bind(tenantId).first<{ plano: string; nfce_mes_custom: number | null }>(),
 		db.prepare(SQL_FRANQUIA_USADA).bind(tenantId, de, ate, excetoDoc).first<{ n: number }>(),
 		db.prepare(SQL_SALDO).bind(tenantId, agora).first<{ n: number; vence: string | null }>(),
 	]);
-	const franquia = planoDe(plano).nfceMes;
+	const franquia = franquiaNfce(t?.plano, t?.nfce_mes_custom);
 	const usadas = u?.n ?? 0;
 	const saldo = s?.n ?? 0;
 	return { franquia, usadas, saldo, venceEm: s?.vence ?? null, disponivel: Math.max(franquia - usadas, 0) + saldo };
@@ -44,8 +45,8 @@ export async function cotaNfce(db: D1Database, tenantId: string, plano: string |
  * Na autorização de uma nota de produção: franquia ainda tem vaga → null; senão gasta 1 nota avulsa
  * (a que vence primeiro) e devolve o id do lote. Sem nenhuma (duas vendas ao mesmo tempo na última nota) → null.
  */
-export async function consumirNota(db: D1Database, tenantId: string, plano: string | null | undefined, docId: string): Promise<string | null> {
-	const c = await cotaNfce(db, tenantId, plano, docId);
+export async function consumirNota(db: D1Database, tenantId: string, docId: string): Promise<string | null> {
+	const c = await cotaNfce(db, tenantId, docId);
 	if (c.usadas < c.franquia) return null;
 	const r = await db
 		.prepare(

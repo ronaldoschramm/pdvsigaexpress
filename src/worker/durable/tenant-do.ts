@@ -218,7 +218,7 @@ export class TenantDO extends DurableObject<Env> {
 		// vira gerencial "pediu nota" (Pendências) e é convertida em NFC-e depois que o gerente comprar notas.
 		if (tenant.ambiente === "PRODUCAO") await carregarPlanos(this.env.DB);
 		if (tenant.ambiente === "PRODUCAO" && !consultando) {
-			const cota = await cotaNfce(this.env.DB, tenantId, tenant.plano);
+			const cota = await cotaNfce(this.env.DB, tenantId);
 			if (cota.disponivel <= 0) {
 				await tdb.run(
 					"UPDATE sales SET status = 'GERENCIAL_CONCLUIDA', tipo = 'GERENCIAL', pediu_nota = 1 WHERE tenant_id = ?1 AND id = ?2 AND status = 'FISCAL_PENDENTE'",
@@ -298,7 +298,7 @@ export class TenantDO extends DurableObject<Env> {
 			const qrcodeUrl = r.qrcodeUrl ?? sup.qrCode ?? null;
 			const autorizadoEm = new Date().toISOString();
 			// Produção: passou da franquia do mês → gasta 1 nota avulsa
-			const creditoId = tenant.ambiente === "PRODUCAO" ? await consumirNota(this.env.DB, tenantId, tenant.plano, docId) : null;
+			const creditoId = tenant.ambiente === "PRODUCAO" ? await consumirNota(this.env.DB, tenantId, docId) : null;
 			await tdb.batch([
 				tdb.prepare(
 					`UPDATE fiscal_docs SET status = ?3, chave = ?4, protocolo = ?5, qrcode_url = ?6, xml_r2_key = ?7, provider_ref = ?8,

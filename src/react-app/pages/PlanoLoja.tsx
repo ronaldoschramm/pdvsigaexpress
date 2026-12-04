@@ -4,7 +4,7 @@ import NotasAvulsas from "../components/NotasAvulsas";
 
 export interface Plano { codigo: string; nome: string; precoCent: number; usuarios: number; nfceMes: number; descricao: string }
 interface Resposta {
-	plano: string; planos: Plano[]; notaExtraCent: number;
+	plano: string; planos: Plano[]; notaExtraCent: number; nfceMes: number; nfcePersonalizada: boolean;
 	uso: { mes: string; nfce: number; usuarios: number };
 	conta: { extras: number; extrasCent: number; totalCent: number };
 	cobranca: SituacaoCobranca & { diaVencimento: number | null; carenciaDias: number; testeDias: number; configurada: boolean; pagamentos: Pagamento[] };
@@ -151,8 +151,8 @@ export default function PlanoLoja({ onMudou }: { onMudou?: () => void }) {
 
 			<div className="space-y-3">
 				<Barra rotulo="Usuários ativos" usado={d.uso.usuarios} limite={atual.usuarios} />
-				{atual.nfceMes > 0 ? (
-					<Barra rotulo="NFC-e emitidas neste mês" usado={d.uso.nfce} limite={atual.nfceMes} />
+				{d.nfceMes > 0 ? (
+					<Barra rotulo={`NFC-e do plano usadas neste mês${d.nfcePersonalizada ? " (franquia especial da sua loja)" : ""}`} usado={d.uso.nfce} limite={d.nfceMes} />
 				) : (
 					<p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">
 						Este plano não emite NFC-e (no modo Treino as notas fictícias continuam liberadas).
@@ -160,7 +160,7 @@ export default function PlanoLoja({ onMudou }: { onMudou?: () => void }) {
 				)}
 				<p className="text-xs text-slate-500">Só contam as NFC-e de produção. Notas do Treino e de homologação não entram na franquia.</p>
 			</div>
-			{atual.nfceMes > 0 && <NotasAvulsas />}
+			{d.nfceMes > 0 && <NotasAvulsas />}
 
 			<div className="grid gap-2 sm:grid-cols-3">
 				{d.planos.map((p) => (
