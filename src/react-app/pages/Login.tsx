@@ -4,6 +4,29 @@ import { api } from "../lib/api";
 
 const input = "w-full rounded border border-slate-300 px-3 py-2 focus:border-slate-900 focus:outline-none";
 
+/** Campo de senha com o "olhinho" para mostrar/esconder o que foi digitado. */
+function CampoSenha(props: { name: string; placeholder: string; minLength?: number; autoFocus?: boolean; autoComplete?: string }) {
+	const [ver, setVer] = useState(false);
+	return (
+		<div className="relative">
+			<input {...props} type={ver ? "text" : "password"} required className={`${input} pr-11`} />
+			<button
+				type="button"
+				onClick={() => setVer((v) => !v)}
+				aria-label={ver ? "Esconder senha" : "Mostrar senha"}
+				title={ver ? "Esconder senha" : "Mostrar senha"}
+				className="absolute inset-y-0 right-0 grid w-11 place-items-center text-slate-400 hover:text-slate-700"
+			>
+				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-5" aria-hidden>
+					<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
+					<circle cx="12" cy="12" r="3" />
+					{ver && <path d="M3 3l18 18" />}
+				</svg>
+			</button>
+		</div>
+	);
+}
+
 export default function Login({ onEntrou }: { onEntrou: () => void }) {
 	const [modo, setModo] = useState<"login" | "criar" | "esqueci">("login");
 	const [aviso, setAviso] = useState("");
@@ -39,14 +62,7 @@ export default function Login({ onEntrou }: { onEntrou: () => void }) {
 					<LogoSiga className="size-11" />
 					<NomeProduto />
 				</h1>
-				<div className="flex gap-2 text-sm">
-					<button type="button" onClick={() => (setModo("login"), setErro(""), setAviso(""))} className={modo !== "criar" ? "font-semibold underline" : "text-slate-500"}>
-						Entrar
-					</button>
-					<button type="button" onClick={() => (setModo("criar"), setErro(""), setAviso(""))} className={modo === "criar" ? "font-semibold underline" : "text-slate-500"}>
-						Criar minha loja
-					</button>
-				</div>
+				<p className="font-semibold">{modo === "criar" ? "Criar minha loja" : modo === "esqueci" ? "Esqueci minha senha" : "Entrar"}</p>
 
 				{modo === "criar" && (
 					<>
@@ -78,7 +94,15 @@ export default function Login({ onEntrou }: { onEntrou: () => void }) {
 				)}
 				{modo === "esqueci" && <p className="text-sm text-slate-600">Informe o e-mail que você usa para entrar. Vamos mandar um link para criar uma nova senha.</p>}
 				<input name="email" type="email" placeholder="E-mail" required className={input} />
-				{modo !== "esqueci" && <input name="senha" type="password" placeholder="Senha" required minLength={modo === "criar" ? 8 : 1} className={input} />}
+				{modo !== "esqueci" && (
+					<CampoSenha
+						key={modo}
+						name="senha"
+						placeholder={modo === "criar" ? "Senha (mínimo 8 caracteres)" : "Senha"}
+						minLength={modo === "criar" ? 8 : 1}
+						autoComplete={modo === "criar" ? "new-password" : "current-password"}
+					/>
+				)}
 				{modo === "criar" && <input name="pin" inputMode="numeric" pattern="\d{4}" placeholder="PIN do caixa (4 dígitos)" required className={input} />}
 				{modo === "criar" && (
 					<label className="flex items-start gap-2 text-sm">
@@ -97,16 +121,31 @@ export default function Login({ onEntrou }: { onEntrou: () => void }) {
 					{enviando ? "Aguarde…" : modo === "login" ? "Entrar" : modo === "esqueci" ? "Enviar link" : "Criar loja e entrar"}
 				</button>
 				{modo === "login" && (
-					<button type="button" onClick={() => (setModo("esqueci"), setErro(""))} className="w-full text-center text-sm text-slate-500 underline">
-						Esqueci minha senha
-					</button>
+					<>
+						<button type="button" onClick={() => (setModo("esqueci"), setErro(""))} className="w-full text-center text-sm text-slate-500 underline">
+							Esqueci minha senha
+						</button>
+						<div className="border-t pt-3 text-center text-sm text-slate-500">
+							Ainda não usa o PDV?
+							<button type="button" onClick={() => (setModo("criar"), setErro(""), setAviso(""))} className="mt-2 w-full rounded border border-slate-900 py-2 font-semibold text-slate-900 hover:bg-slate-50">
+								Criar minha loja
+							</button>
+						</div>
+					</>
 				)}
 				{modo === "esqueci" && (
 					<button type="button" onClick={() => (setModo("login"), setErro(""), setAviso(""))} className="w-full text-center text-sm text-slate-500 underline">
 						Voltar para o login
 					</button>
 				)}
-				{modo === "criar" && <p className="text-xs text-slate-500">A loja começa em modo treino (homologação). Nenhuma nota tem valor fiscal até você ativar produção.</p>}
+				{modo === "criar" && (
+					<>
+						<p className="text-xs text-slate-500">A loja começa em modo treino (homologação). Nenhuma nota tem valor fiscal até você ativar produção.</p>
+						<button type="button" onClick={() => (setModo("login"), setErro(""))} className="w-full text-center text-sm text-slate-500 underline">
+							Já tenho loja: entrar
+						</button>
+					</>
+				)}
 			</form>
 		</div>
 	);
@@ -141,8 +180,8 @@ export function RedefinirSenha({ token, onPronto }: { token: string; onPronto: (
 					<NomeProduto />
 				</h1>
 				<p className="font-semibold">Criar nova senha</p>
-				<input name="senha" type="password" placeholder="Nova senha (mínimo 8 caracteres)" required minLength={8} autoFocus className={input} />
-				<input name="confirma" type="password" placeholder="Repita a nova senha" required minLength={8} className={input} />
+				<CampoSenha name="senha" placeholder="Nova senha (mínimo 8 caracteres)" minLength={8} autoFocus autoComplete="new-password" />
+				<CampoSenha name="confirma" placeholder="Repita a nova senha" minLength={8} autoComplete="new-password" />
 				{erro && <p className="rounded bg-red-50 p-2 text-sm text-red-700">{erro}</p>}
 				<button disabled={enviando} className="w-full rounded bg-slate-900 py-2 font-semibold text-white disabled:opacity-50">
 					{enviando ? "Aguarde…" : "Salvar e entrar"}
