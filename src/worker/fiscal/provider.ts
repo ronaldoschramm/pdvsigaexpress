@@ -29,7 +29,7 @@ export interface NfcePayload {
 	serie: number;
 	numero: number;
 	referencia: string; // id da venda (idempotência no provedor)
-	emitente: { cnpj: string; ie: string | null; razaoSocial: string; uf: string; regime: string; crt: 1 | 3 | 4; endereco: unknown };
+	emitente: { cnpj: string; ie: string | null; razaoSocial: string; uf: string; regime: string; crt: 1 | 3 | 4; endereco: unknown; codigoMunicipio?: string | null };
 	destinatario: { documento: string } | null;
 	itens: NfceItem[];
 	pagamentos: { forma: string; valor: number; troco: number }[];

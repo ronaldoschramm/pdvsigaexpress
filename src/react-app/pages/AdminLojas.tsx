@@ -4,7 +4,7 @@ import { nomeMes, type Plano } from "./PlanoLoja";
 
 interface Loja {
 	id: string; cnpj: string; razao_social: string; nome_fantasia: string | null; uf: string; plano: string;
-	ambiente: string; criado_em: string; usuarios: number; nfce: number; ultima_venda: string | null;
+	ambiente: string; emissor: string; criado_em: string; usuarios: number; nfce: number; ultima_venda: string | null;
 	conta: { extras: number; extrasCent: number; totalCent: number };
 	cobranca: string; situacao: SituacaoCobranca; dia_vencimento: number | null;
 }
@@ -78,6 +78,19 @@ export default function AdminLojas() {
 		try {
 			await api(`/admin/lojas/${l.id}/cobranca`, { method: "PUT", body });
 			setMsg({ ok: true, texto: `${l.nome_fantasia || l.razao_social}: ${valor === "ISENTA" ? "isenta de cobrança" : `teste grátis até ${new Date(`${body.testeAte}T12:00:00Z`).toLocaleDateString("pt-BR", { timeZone: "UTC" })}`}.` });
+			await carregar();
+		} catch (e) {
+			setMsg({ ok: false, texto: (e as Error).message });
+		}
+	}
+
+	async function emissor(l: Loja, valor: string) {
+		setMsg(null);
+		const nome = valor === "ACBR" ? "ACBr API" : "DevNota";
+		if (!confirm(`Trocar o emissor de ${l.nome_fantasia || l.razao_social} para ${nome}?\n\nAs próximas NFC-e saem pela ${nome}. A loja precisa salvar de novo o Cadastro fiscal e enviar o certificado para emitir fora do modo treino. As notas já emitidas continuam no emissor antigo.`)) return;
+		try {
+			await api(`/admin/lojas/${l.id}/emissor`, { method: "PUT", body: { emissor: valor } });
+			setMsg({ ok: true, texto: `${l.nome_fantasia || l.razao_social}: emissor alterado para ${nome}. Peça à loja para refazer o Cadastro fiscal e enviar o certificado.` });
 			await carregar();
 		} catch (e) {
 			setMsg({ ok: false, texto: (e as Error).message });
@@ -178,7 +191,18 @@ export default function AdminLojas() {
 												{l.cnpj} · {l.uf} · desde {data(l.criado_em)}
 											</div>
 										</td>
-										<td className="px-3 py-3">{AMBIENTE[l.ambiente] ?? l.ambiente}</td>
+										<td className="px-3 py-3">
+											{AMBIENTE[l.ambiente] ?? l.ambiente}
+											<select
+												value={l.emissor}
+												onChange={(e) => emissor(l, e.target.value)}
+												title="Emissor da NFC-e desta loja"
+												className="mt-1 block rounded-lg bg-white px-2 py-1 text-xs ring-1 ring-slate-200"
+											>
+												<option value="DEVNOTA">Emissor: DevNota</option>
+												<option value="ACBR">Emissor: ACBr API</option>
+											</select>
+										</td>
 										<td className={`px-3 py-3 text-right tabular-nums ${l.usuarios > p.usuarios ? "font-semibold text-amber-700" : ""}`}>
 											{l.usuarios}/{p.usuarios}
 										</td>

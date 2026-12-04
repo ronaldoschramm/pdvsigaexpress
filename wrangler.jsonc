@@ -39,5 +39,8 @@
 	// Secrets (wrangler secret put / .dev.vars):
 	//   SECRETS_KEY   base64 de 32 bytes (AES-GCM)
 	//   DEVNOTA_TOKEN token da conta DevNota da plataforma (emitir, cancelar, consultar, administrar)
+	//   ACBR_CLIENT_ID / ACBR_CLIENT_SECRET           credencial SANDBOX da ACBr API (homologação), permissões "empresa" e "nfce"
+	//   ACBR_PROD_CLIENT_ID / ACBR_PROD_CLIENT_SECRET credencial de PRODUÇÃO da ACBr API
+	// Emissor de cada loja (DEVNOTA | ACBR): administração › Lojas.
 	// FISCAL_PROVIDER: "auto" usa DevNota quando há token; "mock" força o simulado
 }

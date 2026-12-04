@@ -5,9 +5,12 @@ const MAPA: Record<string, (item?: string) => string> = {
 	"204": () => "Esta nota já foi enviada antes. Consultando o resultado...",
 	"225": () => "Dados da nota em formato inválido. Avise o suporte.",
 	"999": () => "A SEFAZ está instável. Tente de novo em instantes ou finalize como gerencial.",
+	// Erros do próprio emissor (ACBr API), antes de chegar à SEFAZ
+	CertificateNotFound: () => "O certificado digital da loja ainda não foi enviado ao emissor. Envie em Configurações › Cadastro fiscal, ou finalize como gerencial.",
 };
 
 export function traduzirRejeicao(codigo: string, motivo: string): string {
 	const item = /nItem:(\d+)/.exec(motivo)?.[1];
-	return MAPA[codigo]?.(item) ?? `SEFAZ recusou (${codigo}): ${motivo}`;
+	// Código não numérico = recusa do emissor ou do PDV (não da SEFAZ): a mensagem já explica
+	return MAPA[codigo]?.(item) ?? (/^\d+$/.test(codigo) ? `SEFAZ recusou (${codigo}): ${motivo}` : motivo);
 }

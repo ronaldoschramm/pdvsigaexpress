@@ -3,6 +3,7 @@ import { dadosQrDoXml } from "../fiscal/danfce";
 import { uuid } from "../lib/crypto";
 import { credenciaisDevNota } from "../fiscal/devnota-admin";
 import { TenantDb } from "../lib/tenant-db";
+import { AcbrProvider, ambienteAcbr, cacheD1, ClienteAcbr, credenciaisAcbr } from "../fiscal/acbr";
 import { DevNotaProvider, MockProvider, type Ambiente, type CancelResultado, type FiscalProvider, type InutilizacaoResultado, type NfcePayload } from "../fiscal/provider";
 import { traduzirRejeicao } from "../fiscal/mensagens";
 import { CRT, type Regime } from "../lib/fiscal-templates";
@@ -20,6 +21,9 @@ interface TenantFiscal {
 	endereco_json: string | null;
 	devnota_token_enc: string | null;
 	devnota_company_uuid: string | null;
+	/** Emissor escolhido para a loja: DEVNOTA | ACBR */
+	emissor: string;
+	codigo_ibge: string | null;
 	ibs_simples_pct: number | null;
 	cbs_simples_pct: number | null;
 	cbs_pct: number | null;
@@ -28,6 +32,11 @@ interface TenantFiscal {
 	cupom_mensagem: string | null;
 	cupom_msg_inicio: string | null;
 	cupom_msg_fim: string | null;
+}
+
+/** Código gravado em fiscal_docs.emissor / nfce_inutilizacoes.emissor para o emissor usado. */
+function codigoEmissor(p: FiscalProvider) {
+	return p instanceof AcbrProvider ? "ACBR" : p instanceof DevNotaProvider ? "DEVNOTA" : "SIMULADO";
 }
 
 /** Prazo para cancelar NFC-e após a autorização (regra nacional da NFC-e). */
@@ -72,11 +81,22 @@ export class TenantDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * Escolhe o emissor:
-	 * - token DevNota (da loja ou da plataforma) configurado → DevNota
-	 * - sem token: simulado, exceto em PRODUÇÃO (aí recusa, para nunca gerar nota falsa em produção)
+	 * Escolhe o emissor. `emissor` = o que emitiu o documento (cancelar/consultar/XML vão sempre para ele);
+	 * sem documento, vale o emissor atual da loja.
+	 * - SIMULADO: nota do modo treino
+	 * - ACBR: ACBr API (homologação ou produção); no modo treino (SANDBOX) usa o simulado
+	 * - DEVNOTA (ou registros antigos sem emissor): token DevNota da loja ou da plataforma;
+	 *   sem token, simulado — exceto em PRODUÇÃO (aí recusa, para nunca gerar nota falsa em produção)
 	 */
-	private async provider(t: TenantFiscal): Promise<FiscalProvider> {
+	private async provider(t: TenantFiscal, emissor: string | null = t.emissor): Promise<FiscalProvider> {
+		if (emissor === "SIMULADO") return new MockProvider();
+		if (emissor === "ACBR" && (this.env.FISCAL_PROVIDER as string) !== "mock") {
+			const amb = ambienteAcbr(t.ambiente);
+			if (!amb) return new MockProvider();
+			const cred = credenciaisAcbr(this.env, amb);
+			if (!cred) throw new Error(`Emissor ACBr sem credencial de ${amb === "prod" ? "produção" : "homologação"} na plataforma`);
+			return new AcbrProvider(new ClienteAcbr(cred, cacheD1(this.env.DB)), t.cnpj);
+		}
 		const cred = await credenciaisDevNota(this.env, t.devnota_token_enc);
 		if (cred) {
 			if (t.ambiente !== "SANDBOX" && !t.devnota_company_uuid) throw new Error("Faça o cadastro fiscal da loja (Configurações) para emitir fora do modo treino");
@@ -92,8 +112,8 @@ export class TenantDO extends DurableObject<Env> {
 	 */
 	async baixarXmls(tenantId: string, de: string, ate: string, limite = 25) {
 		const tdb = new TenantDb(this.env.DB, tenantId);
-		const docs = await tdb.all<{ id: string; chave: string; provider_nota_id: string | null; autorizado_em: string }>(
-			`SELECT id, chave, provider_nota_id, autorizado_em FROM fiscal_docs
+		const docs = await tdb.all<{ id: string; chave: string; provider_nota_id: string | null; autorizado_em: string; emissor: string | null }>(
+			`SELECT id, chave, provider_nota_id, autorizado_em, emissor FROM fiscal_docs
 			  WHERE tenant_id = ?1 AND status IN ('AUTORIZADA','CANCELANDO','CANCELADA') AND chave IS NOT NULL AND xml_r2_key IS NULL
 			    AND autorizado_em >= ?2 AND autorizado_em < ?3
 			  ORDER BY autorizado_em LIMIT ?4`,
@@ -101,11 +121,14 @@ export class TenantDO extends DurableObject<Env> {
 		);
 		if (!docs.length) return { baixados: 0, faltam: 0, falhas: [] as string[] };
 		const t = await tdb.tenant<TenantFiscal>();
-		const prov = await this.provider(t!);
+		const provs = new Map<string, FiscalProvider | null>();
 		let baixados = 0;
 		const falhas: string[] = [];
 		for (const d of docs.slice(0, limite)) {
-			const xml = await prov.obterXml({ notaId: d.provider_nota_id, chave: d.chave }).catch(() => null);
+			const qual = d.emissor ?? "DEVNOTA";
+			if (!provs.has(qual)) provs.set(qual, await this.provider(t!, qual).catch(() => null));
+			const prov = provs.get(qual);
+			const xml = !prov ? null : await prov.obterXml({ notaId: d.provider_nota_id, chave: d.chave }).catch(() => null);
 			if (!xml) {
 				falhas.push(d.chave);
 				continue;
@@ -180,19 +203,21 @@ export class TenantDO extends DurableObject<Env> {
 			ibsCbs.push(g.grupo);
 		}
 
-		let prov: FiscalProvider;
-		try {
-			prov = await this.provider(tenant);
-		} catch (e) {
-			return { ok: false as const, status: "REJEITADA", mensagem: (e as Error).message };
-		}
-
-		// Tentativa anterior: PROCESSANDO → só consulta; REJEITADA → reaproveita o número (nota rejeitada não usa a numeração).
-		const anterior = await tdb.first<{ id: string; numero: number; status: string; provider_ref: string | null }>(
-			"SELECT id, numero, status, provider_ref FROM fiscal_docs WHERE tenant_id = ?1 AND sale_id = ?2 AND status IN ('PROCESSANDO','REJEITADA') ORDER BY criado_em DESC LIMIT 1",
+		// Tentativa anterior: PROCESSANDO → só consulta (no emissor que recebeu a nota); REJEITADA → reaproveita o número
+		// (nota rejeitada não usa a numeração) e emite pelo emissor atual da loja.
+		const anterior = await tdb.first<{ id: string; numero: number; status: string; provider_ref: string | null; emissor: string | null }>(
+			"SELECT id, numero, status, provider_ref, emissor FROM fiscal_docs WHERE tenant_id = ?1 AND sale_id = ?2 AND status IN ('PROCESSANDO','REJEITADA') ORDER BY criado_em DESC LIMIT 1",
 			saleId,
 		);
 		const consultando = anterior?.status === "PROCESSANDO";
+
+		let prov: FiscalProvider;
+		try {
+			prov = await this.provider(tenant, consultando ? (anterior.emissor ?? "DEVNOTA") : tenant.emissor);
+		} catch (e) {
+			return { ok: false as const, status: "REJEITADA", mensagem: (e as Error).message };
+		}
+		const emissorDoc = codigoEmissor(prov);
 		const numero = anterior?.numero ?? (await this.proximoNumero(tdb, tenant.serie_nfce));
 		const docId = anterior?.id ?? uuid();
 
@@ -204,7 +229,10 @@ export class TenantDO extends DurableObject<Env> {
 			serie: tenant.serie_nfce,
 			numero,
 			referencia: saleId,
-			emitente: { cnpj: tenant.cnpj, ie: tenant.ie, razaoSocial: tenant.razao_social, uf: tenant.uf, regime: tenant.regime, crt: CRT[tenant.regime as Regime] ?? 1, endereco: tenant.endereco_json ? JSON.parse(tenant.endereco_json) : null },
+			emitente: {
+				cnpj: tenant.cnpj, ie: tenant.ie, razaoSocial: tenant.razao_social, uf: tenant.uf, regime: tenant.regime, crt: CRT[tenant.regime as Regime] ?? 1,
+				endereco: tenant.endereco_json ? JSON.parse(tenant.endereco_json) : null, codigoMunicipio: tenant.codigo_ibge,
+			},
 			destinatario: sale.customer_doc ? { documento: sale.customer_doc } : null,
 			itens: itens.map((i, k) => ({
 				seq: i.seq, codigo: i.codigo || i.product_id || String(i.seq), ean: i.ean, descricao: i.descricao, ncm: i.ncm, cest: i.cest,
@@ -220,14 +248,14 @@ export class TenantDO extends DurableObject<Env> {
 		if (!anterior) {
 			await tdb.batch([
 				tdb.prepare(
-					"INSERT INTO fiscal_docs (tenant_id, id, sale_id, serie, numero, status, ambiente) VALUES (?1, ?2, ?3, ?4, ?5, 'PROCESSANDO', ?6)",
-					docId, saleId, tenant.serie_nfce, numero, tenant.ambiente,
+					"INSERT INTO fiscal_docs (tenant_id, id, sale_id, serie, numero, status, ambiente, emissor) VALUES (?1, ?2, ?3, ?4, ?5, 'PROCESSANDO', ?6, ?7)",
+					docId, saleId, tenant.serie_nfce, numero, tenant.ambiente, emissorDoc,
 				),
 				tdb.prepare("UPDATE sales SET status = 'FISCAL_PROCESSANDO', tipo = 'FISCAL' WHERE tenant_id = ?1 AND id = ?2", saleId),
 			]);
 		} else if (!consultando) {
 			await tdb.batch([
-				tdb.prepare("UPDATE fiscal_docs SET status = 'PROCESSANDO', motivo_rejeicao = NULL, provider_ref = NULL WHERE tenant_id = ?1 AND id = ?2", docId),
+				tdb.prepare("UPDATE fiscal_docs SET status = 'PROCESSANDO', motivo_rejeicao = NULL, provider_ref = NULL, emissor = ?3 WHERE tenant_id = ?1 AND id = ?2", docId, emissorDoc),
 				tdb.prepare("UPDATE sales SET status = 'FISCAL_PROCESSANDO', tipo = 'FISCAL' WHERE tenant_id = ?1 AND id = ?2", saleId),
 			]);
 		}
@@ -316,8 +344,8 @@ export class TenantDO extends DurableObject<Env> {
 		if (sale.status !== "AUTORIZADA" && sale.status !== "CANCELANDO") {
 			return { ok: false as const, status: "ERRO", mensagem: "Só é possível cancelar NFC-e autorizada ou venda gerencial" };
 		}
-		const doc = await tdb.first<{ id: string; numero: number; provider_nota_id: string | null; autorizado_em: string | null; cancel_protocolo: string | null; cancel_justificativa: string | null }>(
-			"SELECT id, numero, provider_nota_id, autorizado_em, cancel_protocolo, cancel_justificativa FROM fiscal_docs WHERE tenant_id = ?1 AND sale_id = ?2 AND status IN ('AUTORIZADA','CANCELANDO') ORDER BY criado_em DESC LIMIT 1",
+		const doc = await tdb.first<{ id: string; numero: number; provider_nota_id: string | null; autorizado_em: string | null; cancel_protocolo: string | null; cancel_justificativa: string | null; emissor: string | null }>(
+			"SELECT id, numero, provider_nota_id, autorizado_em, cancel_protocolo, cancel_justificativa, emissor FROM fiscal_docs WHERE tenant_id = ?1 AND sale_id = ?2 AND status IN ('AUTORIZADA','CANCELANDO') ORDER BY criado_em DESC LIMIT 1",
 			saleId,
 		);
 		if (!doc) return { ok: false as const, status: "ERRO", mensagem: "NFC-e autorizada não encontrada" };
@@ -325,7 +353,7 @@ export class TenantDO extends DurableObject<Env> {
 		const t = await tdb.tenant<TenantFiscal>();
 		let prov: FiscalProvider;
 		try {
-			prov = await this.provider(t!);
+			prov = await this.provider(t!, doc.emissor ?? "DEVNOTA");
 		} catch (e) {
 			return { ok: false as const, status: "ERRO", mensagem: (e as Error).message };
 		}
@@ -340,8 +368,8 @@ export class TenantDO extends DurableObject<Env> {
 					return { ok: false as const, status: "ERRO", mensagem: `Prazo de cancelamento encerrado (${PRAZO_CANCELAMENTO_MIN} minutos após a autorização). Fale com o contador.` };
 				}
 				if (justificativa.trim().length < 15) return { ok: false as const, status: "ERRO", mensagem: "A justificativa precisa ter pelo menos 15 caracteres (exigência da SEFAZ)" };
-				if (prov instanceof DevNotaProvider && !doc.provider_nota_id) {
-					return { ok: false as const, status: "ERRO", mensagem: "Esta nota foi emitida pelo emissor simulado e não existe na DevNota" };
+				if (!(prov instanceof MockProvider) && !doc.provider_nota_id) {
+					return { ok: false as const, status: "ERRO", mensagem: `Esta nota foi emitida pelo emissor simulado e não existe no emissor ${prov.nome}` };
 				}
 				r = await prov.cancelar(doc.provider_nota_id ?? "", justificativa.trim(), t!.ambiente);
 			}
@@ -469,8 +497,11 @@ export class TenantDO extends DurableObject<Env> {
 		if (sobrepoe) return { ok: false as const, mensagem: `A faixa ${sobrepoe.numero_inicial} a ${sobrepoe.numero_final} já foi inutilizada (ou está em processamento).` };
 
 		let r: InutilizacaoResultado;
+		let emissorInut: string;
 		try {
-			r = await (await this.provider(t)).inutilizar({ ambiente: t.ambiente, ...p });
+			const prov = await this.provider(t);
+			emissorInut = codigoEmissor(prov);
+			r = await prov.inutilizar({ ambiente: t.ambiente, ...p });
 		} catch (e) {
 			return { ok: false as const, mensagem: (e as Error).message };
 		}
@@ -479,11 +510,11 @@ export class TenantDO extends DurableObject<Env> {
 		const id = uuid();
 		await tdb.batch([
 			tdb.prepare(
-				`INSERT INTO nfce_inutilizacoes (tenant_id, id, ambiente, serie, numero_inicial, numero_final, justificativa, status, protocolo, protocolo_sefaz, user_id, concluido_em)
-				 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`,
+				`INSERT INTO nfce_inutilizacoes (tenant_id, id, ambiente, serie, numero_inicial, numero_final, justificativa, status, protocolo, protocolo_sefaz, user_id, concluido_em, emissor)
+				 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)`,
 				id, t.ambiente, p.serie, p.numeroInicial, p.numeroFinal, p.justificativa, r.status,
 				r.status === "PROCESSANDO" ? r.protocolo : null, r.status === "INUTILIZADA" ? (r.protocoloSefaz ?? null) : null, userId,
-				r.status === "INUTILIZADA" ? new Date().toISOString() : null,
+				r.status === "INUTILIZADA" ? new Date().toISOString() : null, emissorInut,
 			),
 			tdb.prepare(
 				"UPDATE fiscal_docs SET status = 'INUTILIZADA' WHERE tenant_id = ?1 AND serie = ?2 AND ambiente = ?3 AND numero BETWEEN ?4 AND ?5 AND status = 'REJEITADA'",
@@ -508,15 +539,18 @@ export class TenantDO extends DurableObject<Env> {
 	/** Consulta as inutilizações que ficaram aguardando a SEFAZ (tela e cron). Recusada libera os números de novo. */
 	async consultarInutilizacoes(tenantId: string) {
 		const tdb = new TenantDb(this.env.DB, tenantId);
-		const pend = await tdb.all<{ id: string; protocolo: string | null; serie: number; ambiente: string; numero_inicial: number; numero_final: number }>(
-			"SELECT id, protocolo, serie, ambiente, numero_inicial, numero_final FROM nfce_inutilizacoes WHERE tenant_id = ?1 AND status = 'PROCESSANDO' LIMIT 10",
+		const pend = await tdb.all<{ id: string; protocolo: string | null; serie: number; ambiente: string; numero_inicial: number; numero_final: number; emissor: string | null }>(
+			"SELECT id, protocolo, serie, ambiente, numero_inicial, numero_final, emissor FROM nfce_inutilizacoes WHERE tenant_id = ?1 AND status = 'PROCESSANDO' LIMIT 10",
 		);
 		if (!pend.length) return { pendentes: 0 };
 		const t = await tdb.tenant<TenantFiscal>();
-		const prov = await this.provider(t!);
+		const provs = new Map<string, FiscalProvider | null>();
 		let restam = 0;
 		for (const i of pend) {
-			const r = i.protocolo ? await prov.consultarInutilizacao(i.protocolo).catch(() => null) : null;
+			const qual = i.emissor ?? "DEVNOTA";
+			if (!provs.has(qual)) provs.set(qual, await this.provider(t!, qual).catch(() => null));
+			const prov = provs.get(qual);
+			const r = i.protocolo && prov ? await prov.consultarInutilizacao(i.protocolo).catch(() => null) : null;
 			if (!r || r.status === "PROCESSANDO") {
 				restam++;
 				continue;
@@ -543,14 +577,15 @@ export class TenantDO extends DurableObject<Env> {
 		return { pendentes: restam };
 	}
 
-	/** Diagnóstico da conexão com a DevNota (tela de configurações). */
+	/** Diagnóstico da conexão com o emissor da loja (tela de configurações). */
 	async diagnostico(tenantId: string) {
 		const tdb = new TenantDb(this.env.DB, tenantId);
 		const t = await tdb.tenant<TenantFiscal>();
 		if (!t) return { ok: false, mensagem: "Loja não encontrada" };
 		try {
 			const p = await this.provider(t);
-			if (p instanceof DevNotaProvider) return await p.diagnostico();
+			if (p instanceof DevNotaProvider || p instanceof AcbrProvider) return await p.diagnostico();
+			if (t.emissor === "ACBR") return { ok: true, mensagem: "Emissor ACBr: no modo treino as notas são SIMULADAS. Mude para homologação ou produção para emitir de verdade." };
 			return { ok: true, mensagem: "Usando emissor SIMULADO (nenhum token DevNota configurado). As notas não são reais." };
 		} catch (e) {
 			return { ok: false, mensagem: (e as Error).message };

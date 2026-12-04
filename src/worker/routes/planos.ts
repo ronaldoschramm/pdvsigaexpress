@@ -155,7 +155,7 @@ export const adminRoutes = new Hono<AppEnv>()
 	.get("/lojas", async (c) => {
 		const { mes, de, ate } = mesBrasilia();
 		const { results } = await c.env.DB.prepare(
-			`SELECT t.id, t.cnpj, t.razao_social, t.nome_fantasia, t.uf, t.plano, t.ambiente, t.criado_em, t.cobranca, t.teste_ate, t.dia_vencimento,
+			`SELECT t.id, t.cnpj, t.razao_social, t.nome_fantasia, t.uf, t.plano, t.ambiente, t.emissor, t.criado_em, t.cobranca, t.teste_ate, t.dia_vencimento,
 			        (SELECT MIN(b.vencimento) FROM billing_payments b WHERE b.tenant_id = t.id
 			            AND (b.status = 'OVERDUE' OR (b.status = 'PENDING' AND b.vencimento < ?3))) AS atraso,
 			        (SELECT COUNT(*) FROM users u WHERE u.tenant_id = t.id AND u.ativo = 1) AS usuarios,
@@ -191,6 +191,26 @@ export const adminRoutes = new Hono<AppEnv>()
 		await c.env.DB.prepare("INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, 'PLANO_ALTERADO', ?1, ?4)")
 			.bind(id, crypto.randomUUID(), c.get("auth").userId, JSON.stringify({ plano, por: c.get("auth").nome }))
 			.run();
+		return c.json({ ok: true });
+	})
+	/**
+	 * Emissor da NFC-e da loja (DevNota ou ACBr API). Vale para as próximas notas; as já emitidas
+	 * continuam sendo canceladas e consultadas no emissor que as emitiu. A loja precisa refazer o
+	 * Cadastro fiscal e enviar o certificado no emissor novo antes de emitir fora do modo treino.
+	 */
+	.put("/lojas/:id/emissor", async (c) => {
+		const { emissor } = z.object({ emissor: z.enum(["DEVNOTA", "ACBR"]) }).parse(await c.req.json());
+		const id = c.req.param("id");
+		const t = await c.env.DB.prepare("SELECT emissor FROM tenants WHERE id = ?1").bind(id).first<{ emissor: string }>();
+		if (!t) throw new HTTPException(404, { message: "Loja não encontrada" });
+		if (t.emissor === emissor) return c.json({ ok: true });
+		await c.env.DB.batch([
+			// o certificado fica no emissor: no emissor novo a loja ainda não enviou nenhum
+			c.env.DB.prepare("UPDATE tenants SET emissor = ?2, certificado_validade = NULL, csc_configurado = 0 WHERE id = ?1").bind(id, emissor),
+			c.env.DB.prepare("INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, 'EMISSOR_ALTERADO', ?1, ?4)").bind(
+				id, crypto.randomUUID(), c.get("auth").userId, JSON.stringify({ de: t.emissor, para: emissor, por: c.get("auth").nome }),
+			),
+		]);
 		return c.json({ ok: true });
 	})
 	/** Isentar a loja ou dar/estender o teste grátis (lojas sem assinatura no Asaas). */
