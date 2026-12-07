@@ -44,8 +44,49 @@ ok(inf.infAdic?.infCpl === "Boas festas", "mensagem da loja em infCpl");
 const prod = montarNfceAcbr(payload(), "prod");
 ok(!("erro" in prod) && prod.pedido.infNFe.det[0].prod.xProd === "Acai 500ml" && prod.pedido.ambiente === "producao", "produção: descrição real e ambiente producao");
 ok("erro" in montarNfceAcbr(payload({ emitente: { ...payload().emitente, codigoMunicipio: null } }), "hom"), "sem código IBGE: erro claro antes de enviar");
-const normal = (cst: string) => montarNfceAcbr(payload({ emitente: { ...payload().emitente, crt: 3 }, itens: [{ ...payload().itens[0], csosnCst: cst }] }), "hom");
-ok("erro" in normal("60") && /regime normal/.test((normal("60") as { erro: string }).erro), "regime normal: bloqueado com mensagem clara (IBS/CBS calculado ainda não montado)");
+// --- Regime normal (Lucro Presumido) ------------------------------------------------
+// Item 1: 36,00 − 6,00 = 30,00, CST 00 a 18% → ICMS 5,40; PIS/COFINS sobre 24,60 → 0,16 e 0,74;
+// IBS/CBS sobre 24,60 − 0,16 − 0,74 = 23,70 → IBS UF 0,1% = 0,02 e CBS 0,9% = 0,21 (2026).
+// Item 2: 5,60 com ST (CST 60), PIS/COFINS não tributado (04) → IBS/CBS sobre 5,60 → 0,01 e 0,05.
+const ibs = { situacaoTributaria: "000", classificacaoTributaria: "000001" };
+const pNormal = (x: Record<string, unknown> = {}, itens?: Record<string, unknown>[]) =>
+	payload({
+		emitente: { ...payload().emitente, regime: "NORMAL", crt: 3, pisPct: 0.65, cofinsPct: 3 },
+		itens: itens ?? [
+			{ ...payload().itens[0], csosnCst: "00", pisCofinsCst: "01", icmsPct: 18, ibsCbs: ibs },
+			{ ...payload().itens[1], csosnCst: "60", pisCofinsCst: "04", ibsCbs: ibs },
+		],
+		...x,
+	});
+const n = montarNfceAcbr(pNormal(), "hom", new Date("2026-12-07T15:00:00Z"));
+if ("erro" in n) throw new Error(n.erro);
+const ni = n.pedido.infNFe;
+const imp0 = ni.det[0].imposto as Record<string, any>;
+const imp1 = ni.det[1].imposto as Record<string, any>;
+ok(ni.emit.CRT === 3, "regime normal: CRT 3");
+ok(JSON.stringify(imp0.ICMS) === JSON.stringify({ ICMS00: { orig: 0, CST: "00", modBC: 3, vBC: 30, pICMS: 18, vICMS: 5.4 } }), `CST 00: ICMS 18% sobre 30,00 (${JSON.stringify(imp0.ICMS)})`);
+ok(imp0.PIS.PISAliq.vBC === 24.6 && imp0.PIS.PISAliq.vPIS === 0.16 && imp0.COFINS.COFINSAliq.vCOFINS === 0.74, "PIS/COFINS cumulativo sobre o valor sem ICMS");
+const g0 = imp0.IBSCBS.gIBSCBS;
+ok(imp0.IBSCBS.CST === "000" && imp0.IBSCBS.cClassTrib === "000001" && g0.vBC === 23.7, `IBS/CBS: base sem ICMS/PIS/COFINS (${g0.vBC})`);
+ok(g0.gIBSUF.pIBSUF === 0.1 && g0.gIBSUF.vIBSUF === 0.02 && g0.gIBSMun.vIBSMun === 0 && g0.gCBS.pCBS === 0.9 && g0.gCBS.vCBS === 0.21 && g0.vIBS === 0.02, "IBS/CBS: alíquotas de referência de 2026");
+ok("ICMS60" in imp1.ICMS && "PISNT" in imp1.PIS && imp1.IBSCBS.gIBSCBS.vBC === 5.6, "CST 60 (ST): sem ICMS próprio, IBS/CBS sobre o valor do item");
+const tn = ni.total as Record<string, any>;
+ok(tn.ICMSTot.vBC === 30 && tn.ICMSTot.vICMS === 5.4 && tn.ICMSTot.vPIS === 0.16 && tn.ICMSTot.vCOFINS === 0.74 && tn.ICMSTot.vNF === 35.6, "totais do ICMS/PIS/COFINS; vNF não muda");
+ok(tn.IBSCBSTot.vBCIBSCBS === 29.3 && tn.IBSCBSTot.gIBS.vIBS === 0.03 && tn.IBSCBSTot.gIBS.gIBSUF.vIBSUF === 0.03 && tn.IBSCBSTot.gCBS.vCBS === 0.26, `IBSCBSTot soma os itens (${JSON.stringify(tn.IBSCBSTot)})`);
+const n27 = montarNfceAcbr(pNormal({ emitente: { ...pNormal().emitente } }, [{ ...payload().itens[0], csosnCst: "00", pisCofinsCst: "01", icmsPct: 18, ibsCbs: { ...ibs, aliquotaCBS: 8.8 } }]), "hom", new Date("2027-02-01T15:00:00Z"));
+ok(!("erro" in n27) && (n27.pedido.infNFe.det[0].imposto as any).IBSCBS.gIBSCBS.gIBSMun.pIBSMun === 0.05 && (n27.pedido.infNFe.det[0].imposto as any).IBSCBS.gIBSCBS.gCBS.pCBS === 8.8, "2027: IBS 0,05% + 0,05% e CBS da loja");
+const red = montarNfceAcbr(pNormal({}, [{ ...payload().itens[0], csosnCst: "60", pisCofinsCst: "04", ibsCbs: { situacaoTributaria: "200", classificacaoTributaria: "200003", percentualReducaoCBS: 60 } }]), "hom", new Date("2026-12-07T15:00:00Z"));
+ok(!("erro" in red) && JSON.stringify((red.pedido.infNFe.det[0].imposto as any).IBSCBS.gIBSCBS.gCBS.gRed) === JSON.stringify({ pRedAliq: 60, pAliqEfet: 0.36 }), "CST 200: redução de 60% na alíquota");
+const erroN = (itens: Record<string, unknown>[], x: Record<string, unknown> = {}) => {
+	const r = montarNfceAcbr(pNormal(x, itens), "hom", new Date("2026-12-07T15:00:00Z"));
+	return "erro" in r ? r.erro : "";
+};
+ok(/alíquota do ICMS/.test(erroN([{ ...payload().itens[0], csosnCst: "00", pisCofinsCst: "01", ibsCbs: ibs }])), "CST 00 sem alíquota: erro claro");
+ok(/CSOSN 102/.test(erroN([{ ...payload().itens[0], csosnCst: "102", pisCofinsCst: "01", icmsPct: 18, ibsCbs: ibs }])), "perfil ainda com CSOSN do Simples: erro claro");
+ok(/IBS\/CBS/.test(erroN([{ ...payload().itens[0], csosnCst: "60", pisCofinsCst: "01" }])), "sem grupo IBS/CBS: erro claro");
+ok(/PIS/.test(erroN([{ ...payload().itens[0], csosnCst: "60", pisCofinsCst: "01", ibsCbs: ibs }], { emitente: { ...payload().emitente, crt: 3 } })), "sem alíquota de PIS da loja: erro claro");
+const sn = montarNfceAcbr(payload({ itens: [{ ...payload().itens[0], ibsCbs: ibs }] }), "hom");
+ok(!("erro" in sn) && !("IBSCBS" in sn.pedido.infNFe.det[0].imposto) && !("IBSCBSTot" in sn.pedido.infNFe.total), "Simples: nota continua sem IBS/CBS");
 ok(dataHoraSefaz("AM", new Date("2026-12-04T15:00:00Z")) === "2026-12-04T11:00:00-04:00", "fuso do Amazonas");
 
 // --- Provider contra servidor falso -----------------------------------------------

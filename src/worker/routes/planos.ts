@@ -26,6 +26,12 @@ type LojaCobranca = {
 	asaas_customer_id: string | null; asaas_subscription_id: string | null; dia_vencimento: number | null; usuarios_custom?: number | null;
 };
 
+/** Troca o sufixo de regime do nome do perfil fiscal ("Revenda — Simples Nacional" → "Revenda — Regime Normal"). */
+const renomear = (nome: string, regime: string) => {
+	const base = nome.replace(/\s+—\s+(Simples Nacional|MEI|Regime Normal)$/, "");
+	return base === nome ? nome : `${base} — ${regime}`;
+};
+
 const descricaoPlano = (p: CodigoPlano) => `PDV SigaExpress - plano ${planoDe(p).nome}`;
 
 /**
@@ -186,7 +192,7 @@ export const adminRoutes = new Hono<AppEnv>()
 	.get("/lojas", async (c) => {
 		const { mes, de, ate } = mesBrasilia();
 		const { results } = await c.env.DB.prepare(
-			`SELECT t.id, t.cnpj, t.razao_social, t.nome_fantasia, t.uf, t.plano, t.nfce_mes_custom, t.usuarios_custom, t.ambiente, t.emissor, t.criado_em, t.cobranca, t.teste_ate, t.dia_vencimento,
+			`SELECT t.id, t.cnpj, t.razao_social, t.nome_fantasia, t.uf, t.plano, t.nfce_mes_custom, t.usuarios_custom, t.ambiente, t.emissor, t.regime, t.regime_normal, t.criado_em, t.cobranca, t.teste_ate, t.dia_vencimento,
 			        (SELECT MIN(b.vencimento) FROM billing_payments b WHERE b.tenant_id = t.id
 			            AND (b.status = 'OVERDUE' OR (b.status = 'PENDING' AND b.vencimento < ?3))) AS atraso,
 			        (SELECT COUNT(*) FROM users u WHERE u.tenant_id = t.id AND u.ativo = 1) AS usuarios,
@@ -247,6 +253,54 @@ export const adminRoutes = new Hono<AppEnv>()
 			),
 		]);
 		return c.json({ ok: true });
+	})
+	/**
+	 * Regime tributário da loja (correção do cadastro: ex.: empresa excluída do Simples).
+	 * Converte os perfis fiscais para o regime novo (CSOSN ⇄ CST e PIS/COFINS), com o mesmo id,
+	 * para os produtos continuarem ligados a eles. O contador revisa depois (alíquota do ICMS no CST 00).
+	 * A loja precisa salvar de novo o Cadastro fiscal (o emissor guarda o regime da empresa).
+	 */
+	.put("/lojas/:id/regime", async (c) => {
+		const d = z
+			.object({ regime: z.enum(["MEI", "SIMPLES", "NORMAL"]), regimeNormal: z.enum(["PRESUMIDO", "REAL"]).nullable().optional() })
+			.refine((x) => x.regime !== "NORMAL" || x.regimeNormal, { message: "Informe se é Lucro Presumido ou Lucro Real" })
+			.parse(await c.req.json());
+		const id = c.req.param("id");
+		const t = await c.env.DB.prepare("SELECT regime, regime_normal FROM tenants WHERE id = ?1").bind(id).first<{ regime: string; regime_normal: string | null }>();
+		if (!t) throw new HTTPException(404, { message: "Loja não encontrada" });
+		const normal = d.regime === "NORMAL";
+		const regimeNormal = normal ? d.regimeNormal! : null;
+		if (t.regime === d.regime && t.regime_normal === regimeNormal) return c.json({ ok: true, perfis: 0 });
+		const [pis, cofins] = regimeNormal === "PRESUMIDO" ? [0.65, 3] : regimeNormal === "REAL" ? [1.65, 7.6] : [null, null];
+		const nomeRegime = { MEI: "MEI", SIMPLES: "Simples Nacional", NORMAL: "Regime Normal" }[d.regime];
+
+		const { results: perfis } = await c.env.DB.prepare("SELECT id, nome, csosn_cst, pis_cofins_cst FROM fiscal_profiles WHERE tenant_id = ?1")
+			.bind(id).all<{ id: string; nome: string; csosn_cst: string; pis_cofins_cst: string }>();
+		const eraNormal = t.regime === "NORMAL";
+		const stmts = perfis.flatMap((p) => {
+			if (eraNormal === normal) {
+				// MEI ⇄ Simples: mesmos CSOSN, só o nome muda
+				return [c.env.DB.prepare("UPDATE fiscal_profiles SET nome = ?3 WHERE tenant_id = ?1 AND id = ?2").bind(id, p.id, renomear(p.nome, nomeRegime))];
+			}
+			const icms = normal
+				? (["500", "201", "202", "203"].includes(p.csosn_cst) ? "60" : ["300", "400"].includes(p.csosn_cst) ? "40" : "00")
+				: (["60", "10", "30", "70"].includes(p.csosn_cst) ? "500" : ["40", "41", "50"].includes(p.csosn_cst) ? "300" : "102");
+			// PIS/COFINS: 49 (Simples) ⇄ 01 (tributável); CST não tributados (04–09) ficam
+			const pc = normal ? (p.pis_cofins_cst === "49" ? "01" : p.pis_cofins_cst) : ["01", "02"].includes(p.pis_cofins_cst) ? "49" : p.pis_cofins_cst;
+			return [
+				c.env.DB.prepare("UPDATE fiscal_profiles SET nome = ?3, csosn_cst = ?4, pis_cofins_cst = ?5, icms_pct = NULL WHERE tenant_id = ?1 AND id = ?2")
+					.bind(id, p.id, renomear(p.nome, nomeRegime), icms, pc),
+			];
+		});
+		await c.env.DB.batch([
+			c.env.DB.prepare("UPDATE tenants SET regime = ?2, regime_normal = ?3, pis_pct = ?4, cofins_pct = ?5 WHERE id = ?1").bind(id, d.regime, regimeNormal, pis, cofins),
+			...stmts,
+			c.env.DB.prepare("INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, 'REGIME_ALTERADO', ?1, ?4)").bind(
+				id, crypto.randomUUID(), c.get("auth").userId,
+				JSON.stringify({ de: t.regime, deNormal: t.regime_normal, para: d.regime, paraNormal: regimeNormal, perfis: perfis.length, por: c.get("auth").nome }),
+			),
+		]);
+		return c.json({ ok: true, perfis: perfis.length });
 	})
 	/** Notas avulsas da loja (saldo e lotes), para a tela Lojas. */
 	.get("/lojas/:id/nfce-creditos", async (c) => {

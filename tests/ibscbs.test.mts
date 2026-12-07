@@ -19,6 +19,8 @@ ok(r?.aliquotaCBS === 8.7 && r?.percentualReducaoCBS === 60 && r?.percentualRedu
 ok("erro" in grupoIbsCbs(loja("NORMAL"), { ibscbs_cst: null, ibscbs_cclasstrib: null, ibscbs_reducao_pct: null }, "2026-12-03"), "perfil sem classificação: erro claro");
 ok(validarClassificacao("200", "000001") !== null && validarClassificacao("000", "000001") === null, "cClassTrib precisa começar pelo CST");
 ok(prontidaoIbsCbs(loja("SIMPLES"), [{ nome: "Revenda", ...perfil }]).pendencias.length === 1, "prontidão do Simples aponta alíquotas do DAS");
-ok(prontidaoIbsCbs(loja("NORMAL", { cbs_pct: 8.7 }), [{ nome: "Revenda", ...perfil }]).pendencias.length === 0, "Normal com CBS configurada: pronto");
+ok(prontidaoIbsCbs({ ...loja("NORMAL", { cbs_pct: 8.7 }), pis_pct: 0.65, cofins_pct: 3 }, [{ nome: "Revenda", ...perfil, csosn_cst: "00", icms_pct: 18 }]).pendencias.length === 0, "Normal com CBS, PIS/COFINS e ICMS configurados: pronto");
+const pend = prontidaoIbsCbs(loja("NORMAL", { cbs_pct: 8.7 }), [{ nome: "Revenda", ...perfil, csosn_cst: "102" }, { nome: "Tributado", ...perfil, csosn_cst: "00", icms_pct: null }]).pendencias.join(" | ");
+ok(/CSOSN 102/.test(pend) && /CST 00 sem alíquota/.test(pend) && /PIS e da COFINS/.test(pend), `Normal: aponta CSOSN do Simples, ICMS sem alíquota e PIS/COFINS (${pend})`);
 ok(hojeBrasilia(new Date("2027-01-01T02:30:00Z")) === "2026-12-31", "23h30 de 31/12 em Brasília ainda é 2026");
 process.exitCode = falhas ? 1 : 0;

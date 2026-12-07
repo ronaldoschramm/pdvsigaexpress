@@ -4,7 +4,7 @@ import { nomeMes, type Plano } from "./PlanoLoja";
 
 interface Loja {
 	id: string; cnpj: string; razao_social: string; nome_fantasia: string | null; uf: string; plano: string;
-	ambiente: string; emissor: string; criado_em: string; usuarios: number; nfce: number; avulsas: number; ultima_venda: string | null;
+	ambiente: string; emissor: string; regime: string; regime_normal: string | null; criado_em: string; usuarios: number; nfce: number; avulsas: number; ultima_venda: string | null;
 	nfceMes: number; nfce_mes_custom: number | null; usuariosMax: number; usuarios_custom: number | null;
 	conta: { extras: number; extrasCent: number; totalCent: number };
 	cobranca: string; situacao: SituacaoCobranca; dia_vencimento: number | null;
@@ -164,6 +164,20 @@ export default function AdminLojas() {
 		}
 	}
 
+	async function regime(l: Loja, valor: string) {
+		setMsg(null);
+		const [novo, normal] = valor.split(":");
+		const nome = novo === "NORMAL" ? `Regime Normal (Lucro ${normal === "REAL" ? "Real" : "Presumido"})` : novo === "MEI" ? "MEI" : "Simples Nacional";
+		if (!confirm(`Trocar o regime de ${l.nome_fantasia || l.razao_social} para ${nome}?\n\nUse quando o cadastro na Receita mudou (ex.: empresa excluída do Simples). Os perfis fiscais são convertidos (CSOSN ⇄ CST e PIS/COFINS) e o contador deve revisá-los em Configurações › Reforma tributária. A loja precisa salvar de novo o Cadastro fiscal.`)) return;
+		try {
+			const r = await api<{ perfis: number }>(`/admin/lojas/${l.id}/regime`, { method: "PUT", body: { regime: novo, regimeNormal: normal || null } });
+			setMsg({ ok: true, texto: `${l.nome_fantasia || l.razao_social}: regime alterado para ${nome} (${r.perfis} perfis fiscais convertidos). Peça à loja para revisar os perfis e salvar de novo o Cadastro fiscal.` });
+			await carregar();
+		} catch (e) {
+			setMsg({ ok: false, texto: (e as Error).message });
+		}
+	}
+
 	async function vencimento(l: Loja, valor: string) {
 		setMsg(null);
 		const dia = valor ? Number(valor) : null;
@@ -293,6 +307,17 @@ export default function AdminLojas() {
 											>
 												<option value="DEVNOTA">Emissor: DevNota</option>
 												<option value="ACBR">Emissor: ACBr API</option>
+											</select>
+											<select
+												value={l.regime === "NORMAL" ? `NORMAL:${l.regime_normal ?? "PRESUMIDO"}` : l.regime}
+												onChange={(e) => regime(l, e.target.value)}
+												title="Regime tributário da loja (deve ser igual ao da Receita)"
+												className="mt-1 block rounded-lg bg-white px-2 py-1 text-xs ring-1 ring-slate-200"
+											>
+												<option value="SIMPLES">Simples Nacional</option>
+												<option value="MEI">MEI</option>
+												<option value="NORMAL:PRESUMIDO">Lucro Presumido</option>
+												<option value="NORMAL:REAL">Lucro Real</option>
 											</select>
 										</td>
 										<td className={`px-3 py-3 text-right tabular-nums ${l.usuarios > l.usuariosMax ? "font-semibold text-amber-700" : ""}`}>

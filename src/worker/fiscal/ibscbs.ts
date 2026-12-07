@@ -90,7 +90,10 @@ export function grupoIbsCbs(
 }
 
 /** Situação da loja para a tela de configurações: o que falta para emitir em 2027. */
-export function prontidaoIbsCbs(loja: LojaIbsCbs, perfis: (PerfilIbsCbs & { nome: string })[]) {
+export function prontidaoIbsCbs(
+	loja: LojaIbsCbs & { pis_pct?: number | null; cofins_pct?: number | null },
+	perfis: (PerfilIbsCbs & { nome: string; csosn_cst?: string; icms_pct?: number | null })[],
+) {
 	const pendencias: string[] = [];
 	if (loja.regime === "MEI") return { aplicavel: false, pendencias };
 	for (const p of perfis) {
@@ -100,6 +103,13 @@ export function prontidaoIbsCbs(loja: LojaIbsCbs, perfis: (PerfilIbsCbs & { nome
 	if (loja.regime === "SIMPLES" && (loja.ibs_simples_pct == null || loja.cbs_simples_pct == null)) {
 		pendencias.push("Informe as alíquotas efetivas do IBS e da CBS no DAS (a partir de 01/01/2027), ou configure o padrão no ambiente criptografado");
 	}
-	if (loja.regime === "NORMAL" && loja.cbs_pct == null) pendencias.push("Informe a alíquota da CBS (obrigatória a partir de 01/01/2027)");
+	if (loja.regime === "NORMAL") {
+		for (const p of perfis) {
+			if (p.csosn_cst && /^\d{3}$/.test(p.csosn_cst)) pendencias.push(`Perfil "${p.nome}": usa CSOSN ${p.csosn_cst} do Simples; escolha o CST do ICMS`);
+			else if (p.csosn_cst === "00" && p.icms_pct == null) pendencias.push(`Perfil "${p.nome}": CST 00 sem alíquota do ICMS`);
+		}
+		if (loja.pis_pct == null || loja.cofins_pct == null) pendencias.push("Informe as alíquotas do PIS e da COFINS (Presumido: 0,65% e 3%)");
+		if (loja.cbs_pct == null) pendencias.push("Informe a alíquota da CBS (obrigatória a partir de 01/01/2027)");
+	}
 	return { aplicavel: true, pendencias };
 }

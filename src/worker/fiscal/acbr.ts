@@ -211,27 +211,101 @@ const reais = (c: number) => c / 100;
 /** Total do item em centavos: preço (centavos) × quantidade (milésimos), como no resto do PDV. */
 const totalItemCent = (valorUnitario: number, quantidade: number) => Math.round((cent(valorUnitario) * Math.round(quantidade * 1000)) / 1000);
 
-/** Grupo ICMS do item. Regime normal com ICMS próprio (CST 00, 20…) precisa de alíquota, que o PDV ainda não tem. */
-function grupoIcms(crt: number, cst: string, orig: number): Record<string, unknown> | { erro: string } {
+/** Valor em centavos de uma alíquota (%) sobre uma base em centavos. */
+const sobre = (baseCent: number, pct: number) => Math.round((baseCent * pct) / 100);
+/** Percentual com até 4 casas (evita 0.1 * 0.9 = 0.09000000000000001 no JSON). */
+const pct4 = (n: number) => Math.round(n * 1e4) / 1e4;
+
+/**
+ * Grupo ICMS do item e o ICMS próprio em centavos.
+ * Regime normal: CST 00 é tributado pela alíquota do perfil fiscal (base = valor do item menos desconto);
+ * 40/41/50 sem ICMS; 60 = ICMS já recolhido por substituição tributária.
+ */
+function grupoIcms(crt: number, cst: string, orig: number, baseCent: number, icmsPct: number | null | undefined): { grupo: Record<string, unknown>; vBC: number; vICMS: number } | { erro: string } {
 	if (crt !== 3) {
-		if (["102", "103", "300", "400"].includes(cst)) return { ICMSSN102: { orig, CSOSN: cst } };
-		if (cst === "500") return { ICMSSN500: { orig, CSOSN: cst } };
-		if (cst === "900") return { ICMSSN900: { orig, CSOSN: cst } };
+		if (["102", "103", "300", "400"].includes(cst)) return { grupo: { ICMSSN102: { orig, CSOSN: cst } }, vBC: 0, vICMS: 0 };
+		if (cst === "500") return { grupo: { ICMSSN500: { orig, CSOSN: cst } }, vBC: 0, vICMS: 0 };
+		if (cst === "900") return { grupo: { ICMSSN900: { orig, CSOSN: cst } }, vBC: 0, vICMS: 0 };
 		return { erro: `CSOSN ${cst} ainda não é aceito pelo ambiente criptografado (use 102, 103, 300, 400, 500 ou 900)` };
 	}
-	if (["40", "41", "50"].includes(cst)) return { ICMS40: { orig, CST: cst } };
-	if (cst === "60") return { ICMS60: { orig, CST: cst } };
-	return { erro: `CST ${cst} do ICMS (regime normal) ainda não é aceito pelo ambiente criptografado: falta a alíquota do ICMS no perfil fiscal` };
+	if (cst === "00") {
+		if (icmsPct == null || !(icmsPct > 0)) return { erro: "CST 00 precisa da alíquota do ICMS no perfil fiscal (Configurações › Reforma tributária › ICMS)" };
+		const vICMS = sobre(baseCent, icmsPct);
+		return { grupo: { ICMS00: { orig, CST: cst, modBC: 3, vBC: reais(baseCent), pICMS: pct4(icmsPct), vICMS: reais(vICMS) } }, vBC: baseCent, vICMS };
+	}
+	if (["40", "41", "50"].includes(cst)) return { grupo: { ICMS40: { orig, CST: cst } }, vBC: 0, vICMS: 0 };
+	if (cst === "60") return { grupo: { ICMS60: { orig, CST: cst } }, vBC: 0, vICMS: 0 };
+	if (/^\d{3}$/.test(cst)) return { erro: `O perfil fiscal usa o CSOSN ${cst} (Simples Nacional), mas a loja é do regime normal: use CST 00, 40, 41 ou 60` };
+	return { erro: `CST ${cst} do ICMS ainda não é aceito pelo ambiente criptografado (use 00, 40, 41, 50 ou 60)` };
 }
 
-/** PIS/COFINS. Simples/MEI e regime normal sem alíquota cadastrada saem com valor zero, como na DevNota. */
-function grupoPisCofins(cst: string, tributo: "PIS" | "COFINS") {
+/**
+ * PIS/COFINS do item e o valor em centavos.
+ * Simples/MEI: sem destaque (valor zero). Regime normal, CST 01/02: alíquota da loja (Presumido 0,65% e 3%;
+ * Real 1,65% e 7,6%) sobre o valor do item sem o ICMS (Lei 14.592/2023).
+ */
+function grupoPisCofins(cst: string, tributo: "PIS" | "COFINS", crt: number, baseCent: number, aliq: number | null | undefined): { grupo: Record<string, unknown>; valor: number } | { erro: string } {
 	const n = Number(cst);
 	const p = tributo === "PIS" ? "pPIS" : "pCOFINS";
 	const v = tributo === "PIS" ? "vPIS" : "vCOFINS";
-	if (n === 1 || n === 2) return { [`${tributo}Aliq`]: { CST: cst, vBC: 0, [p]: 0, [v]: 0 } };
-	if (n >= 4 && n <= 9) return { [`${tributo}NT`]: { CST: cst } };
-	return { [`${tributo}Outr`]: { CST: cst, vBC: 0, [p]: 0, [v]: 0 } };
+	if (n === 1 || n === 2) {
+		if (crt !== 3) return { grupo: { [`${tributo}Aliq`]: { CST: cst, vBC: 0, [p]: 0, [v]: 0 } }, valor: 0 };
+		if (aliq == null) return { erro: `Falta a alíquota do ${tributo} da loja (Configurações › Reforma tributária › PIS/COFINS)` };
+		const valor = sobre(baseCent, aliq);
+		return { grupo: { [`${tributo}Aliq`]: { CST: cst, vBC: reais(baseCent), [p]: pct4(aliq), [v]: reais(valor) } }, valor };
+	}
+	if (n >= 4 && n <= 9) return { grupo: { [`${tributo}NT`]: { CST: cst } }, valor: 0 };
+	return { grupo: { [`${tributo}Outr`]: { CST: cst, vBC: 0, [p]: 0, [v]: 0 } }, valor: 0 };
+}
+
+/**
+ * Alíquotas de referência do IBS/CBS no período de transição (LC 214/2025), usadas quando a loja não informa:
+ * 2026: CBS 0,9% e IBS 0,1% (estadual); 2027–2028: IBS 0,05% estadual + 0,05% municipal (a CBS vem da loja).
+ */
+export function aliquotasIbsCbsReferencia(dia: string): { ibsUf: number; ibsMun: number; cbs: number | null } | null {
+	const ano = Number(dia.slice(0, 4));
+	if (ano <= 2026) return { ibsUf: 0.1, ibsMun: 0, cbs: 0.9 };
+	if (ano <= 2028) return { ibsUf: 0.05, ibsMun: 0.05, cbs: null };
+	return null;
+}
+
+/** Grupo IBSCBS (leiaute da SEFAZ) a partir do grupo da loja (formato DevNota, montado em ibscbs.ts). */
+function grupoIbsCbsSefaz(g: Record<string, unknown>, vBC: number, dia: string): { grupo: Record<string, unknown>; vIBSUF: number; vIBSMun: number; vCBS: number } | { erro: string } {
+	const cst = String(g.situacaoTributaria ?? "");
+	const cClassTrib = String(g.classificacaoTributaria ?? "");
+	if (cst !== "000" && cst !== "200") return { erro: `CST ${cst} do IBS/CBS ainda não é aceito pelo ambiente criptografado (use 000 ou 200)` };
+	const ref = aliquotasIbsCbsReferencia(dia);
+	const num = (k: string) => (typeof g[k] === "number" ? (g[k] as number) : null);
+	const pUF = num("aliquotaIBSEstadual") ?? ref?.ibsUf;
+	const pMun = num("aliquotaIBSMunicipal") ?? ref?.ibsMun;
+	const pCBS = num("aliquotaCBS") ?? ref?.cbs;
+	if (pUF == null || pMun == null || pCBS == null) return { erro: "Informe as alíquotas do IBS e da CBS em Configurações › Reforma tributária (peça ao contador)" };
+	const red = cst === "200" ? (num("percentualReducaoCBS") ?? 0) : 0;
+	if (cst === "200" && !(red > 0)) return { erro: "CST 200 do IBS/CBS precisa do percentual de redução no perfil fiscal" };
+	const parte = (p: number) => {
+		const efetiva = pct4(p * (1 - red / 100));
+		const valor = sobre(vBC, efetiva);
+		return { p: pct4(p), efetiva, valor, ...(red > 0 ? { gRed: { pRedAliq: pct4(red), pAliqEfet: efetiva } } : {}) };
+	};
+	const uf = parte(pUF);
+	const mun = parte(pMun);
+	const cbs = parte(pCBS);
+	return {
+		grupo: {
+			CST: cst,
+			cClassTrib,
+			gIBSCBS: {
+				vBC: reais(vBC),
+				gIBSUF: { pIBSUF: uf.p, ...(uf.gRed ? { gRed: uf.gRed } : {}), vIBSUF: reais(uf.valor) },
+				gIBSMun: { pIBSMun: mun.p, ...(mun.gRed ? { gRed: mun.gRed } : {}), vIBSMun: reais(mun.valor) },
+				vIBS: reais(uf.valor + mun.valor),
+				gCBS: { pCBS: cbs.p, ...(cbs.gRed ? { gRed: cbs.gRed } : {}), vCBS: reais(cbs.valor) },
+			},
+		},
+		vIBSUF: uf.valor,
+		vIBSMun: mun.valor,
+		vCBS: cbs.valor,
+	};
 }
 
 /**
@@ -243,19 +317,45 @@ export function montarNfceAcbr(p: NfcePayload, ambiente: AmbienteAcbr, agora = n
 	if (!/^\d{7}$/.test(cMun)) return { erro: "Falta o código IBGE do município da loja: preencha o Cadastro fiscal" };
 	if (!p.emitente.ie) return { erro: "Falta a Inscrição Estadual da loja: preencha o Cadastro fiscal" };
 	const crt = p.emitente.crt;
-	// Regime normal: desde 03/08/2026 a nota exige o grupo IBS/CBS com base, alíquotas e valores calculados,
-	// e o ICMS próprio precisa de alíquota. O PDV ainda não monta isso para a ACBr: use a DevNota nessas lojas.
-	if (crt === 3) return { erro: "Loja do regime normal (Lucro Presumido/Real) ainda não pode emitir neste ambiente criptografado. Fale com o suporte." };
 	const homolog = ambiente === "hom";
+	// Dia da emissão em Brasília: define as alíquotas de referência do IBS/CBS
+	const dia = new Date(agora.getTime() - 3 * 3600e3).toISOString().slice(0, 10);
 
 	const det = [];
 	let vProd = 0;
 	let vDesc = 0;
+	const t = { vBC: 0, vICMS: 0, vPIS: 0, vCOFINS: 0, vBCIBSCBS: 0, vIBSUF: 0, vIBSMun: 0, vCBS: 0 };
+	let temIbsCbs = false;
 	for (const [k, i] of p.itens.entries()) {
-		const icms = grupoIcms(crt, i.csosnCst, i.origem);
-		if ("erro" in icms) return { erro: `Item ${i.seq} (${i.descricao}): ${icms.erro}` };
 		const bruto = totalItemCent(i.valorUnitario, i.quantidade);
 		const desc = cent(i.desconto);
+		const falha = (e: string) => ({ erro: `Item ${i.seq} (${i.descricao}): ${e}` });
+		const icms = grupoIcms(crt, i.csosnCst, i.origem, bruto - desc, i.icmsPct);
+		if ("erro" in icms) return falha(icms.erro);
+		// PIS/COFINS sobre o valor do item sem o ICMS; IBS/CBS sobre o valor sem ICMS, PIS e COFINS (NT 2025.002)
+		const basePis = bruto - desc - icms.vICMS;
+		const pis = grupoPisCofins(i.pisCofinsCst, "PIS", crt, basePis, p.emitente.pisPct);
+		if ("erro" in pis) return falha(pis.erro);
+		const cofins = grupoPisCofins(i.pisCofinsCst, "COFINS", crt, basePis, p.emitente.cofinsPct);
+		if ("erro" in cofins) return falha(cofins.erro);
+		let ibsCbs: Record<string, unknown> | null = null;
+		if (crt === 3) {
+			// Regime normal: grupo IBS/CBS obrigatório desde 03/08/2026
+			if (!i.ibsCbs) return falha("perfil fiscal sem CST/cClassTrib do IBS/CBS (Configurações › Reforma tributária)");
+			const vBCIbs = basePis - pis.valor - cofins.valor;
+			const g = grupoIbsCbsSefaz(i.ibsCbs, vBCIbs, dia);
+			if ("erro" in g) return falha(g.erro);
+			ibsCbs = g.grupo;
+			temIbsCbs = true;
+			t.vBCIBSCBS += vBCIbs;
+			t.vIBSUF += g.vIBSUF;
+			t.vIBSMun += g.vIBSMun;
+			t.vCBS += g.vCBS;
+		}
+		t.vBC += icms.vBC;
+		t.vICMS += icms.vICMS;
+		t.vPIS += pis.valor;
+		t.vCOFINS += cofins.valor;
 		vProd += bruto;
 		vDesc += desc;
 		const gtin = i.ean && /^\d{8}$|^\d{12,14}$/.test(i.ean) ? i.ean : "SEM GTIN";
@@ -280,7 +380,7 @@ export function montarNfceAcbr(p: NfcePayload, ambiente: AmbienteAcbr, agora = n
 				...(desc > 0 ? { vDesc: reais(desc) } : {}),
 				indTot: 1,
 			},
-			imposto: { ICMS: icms, PIS: grupoPisCofins(i.pisCofinsCst, "PIS"), COFINS: grupoPisCofins(i.pisCofinsCst, "COFINS") },
+			imposto: { ICMS: icms.grupo, PIS: pis.grupo, COFINS: cofins.grupo, ...(ibsCbs ? { IBSCBS: ibsCbs } : {}) },
 		});
 	}
 	const vNF = vProd - vDesc;
@@ -330,10 +430,26 @@ export function montarNfceAcbr(p: NfcePayload, ambiente: AmbienteAcbr, agora = n
 				det,
 				total: {
 					ICMSTot: {
-						vBC: 0, vICMS: 0, vICMSDeson: 0, vFCP: 0, vBCST: 0, vST: 0, vFCPST: 0, vFCPSTRet: 0,
+						vBC: reais(t.vBC), vICMS: reais(t.vICMS), vICMSDeson: 0, vFCP: 0, vBCST: 0, vST: 0, vFCPST: 0, vFCPSTRet: 0,
 						vProd: reais(vProd), vFrete: 0, vSeg: 0, vDesc: reais(vDesc), vII: 0, vIPI: 0, vIPIDevol: 0,
-						vPIS: 0, vCOFINS: 0, vOutro: 0, vNF: reais(vNF),
+						vPIS: reais(t.vPIS), vCOFINS: reais(t.vCOFINS), vOutro: 0, vNF: reais(vNF),
 					},
+					// IBS/CBS: em 2026 é informativo e não soma no vNF
+					...(temIbsCbs
+						? {
+								IBSCBSTot: {
+									vBCIBSCBS: reais(t.vBCIBSCBS),
+									gIBS: {
+										gIBSUF: { vDif: 0, vDevTrib: 0, vIBSUF: reais(t.vIBSUF) },
+										gIBSMun: { vDif: 0, vDevTrib: 0, vIBSMun: reais(t.vIBSMun) },
+										vIBS: reais(t.vIBSUF + t.vIBSMun),
+										vCredPres: 0,
+										vCredPresCondSus: 0,
+									},
+									gCBS: { vDif: 0, vDevTrib: 0, vCBS: reais(t.vCBS), vCredPres: 0, vCredPresCondSus: 0 },
+								},
+							}
+						: {}),
 				},
 				transp: { modFrete: 9 },
 				pag: { detPag, ...(troco > 0 ? { vTroco: reais(troco) } : {}) },

@@ -32,6 +32,8 @@ interface TenantFiscal {
 	cbs_pct: number | null;
 	ibs_uf_pct: number | null;
 	ibs_mun_pct: number | null;
+	pis_pct: number | null;
+	cofins_pct: number | null;
 	cupom_mensagem: string | null;
 	cupom_msg_inicio: string | null;
 	cupom_msg_fim: string | null;
@@ -182,9 +184,9 @@ export class TenantDO extends DurableObject<Env> {
 			);
 		}
 
-		const itens = await tdb.all<{ seq: number; product_id: string | null; descricao: string; qtd_milesimos: number; preco_cent: number; desconto_cent: number; unidade: string; ncm: string; cfop: string; csosn_cst: string; ean: string | null; cest: string | null; codigo: string | null; pis_cofins_cst: string | null; origem: number | null; ibscbs_cst: string | null; ibscbs_cclasstrib: string | null; ibscbs_reducao_pct: number | null }>(
+		const itens = await tdb.all<{ seq: number; product_id: string | null; descricao: string; qtd_milesimos: number; preco_cent: number; desconto_cent: number; unidade: string; ncm: string; cfop: string; csosn_cst: string; ean: string | null; cest: string | null; codigo: string | null; pis_cofins_cst: string | null; origem: number | null; ibscbs_cst: string | null; ibscbs_cclasstrib: string | null; ibscbs_reducao_pct: number | null; icms_pct: number | null }>(
 			`SELECT i.seq, i.product_id, i.descricao, i.qtd_milesimos, i.preco_cent, i.desconto_cent, i.unidade, i.ncm, i.cfop, i.csosn_cst,
-			        p.ean, p.cest, p.codigo, f.pis_cofins_cst, f.origem, f.ibscbs_cst, f.ibscbs_cclasstrib, f.ibscbs_reducao_pct
+			        p.ean, p.cest, p.codigo, f.pis_cofins_cst, f.origem, f.ibscbs_cst, f.ibscbs_cclasstrib, f.ibscbs_reducao_pct, f.icms_pct
 			   FROM sale_items i
 			   LEFT JOIN products p ON p.tenant_id = i.tenant_id AND p.id = i.product_id
 			   LEFT JOIN fiscal_profiles f ON f.tenant_id = i.tenant_id AND f.id = COALESCE(p.fiscal_profile_id,
@@ -249,13 +251,14 @@ export class TenantDO extends DurableObject<Env> {
 			emitente: {
 				cnpj: tenant.cnpj, ie: tenant.ie, razaoSocial: tenant.razao_social, uf: tenant.uf, regime: tenant.regime, crt: CRT[tenant.regime as Regime] ?? 1,
 				endereco: tenant.endereco_json ? JSON.parse(tenant.endereco_json) : null, codigoMunicipio: tenant.codigo_ibge,
+				pisPct: tenant.pis_pct, cofinsPct: tenant.cofins_pct,
 			},
 			destinatario: sale.customer_doc ? { documento: sale.customer_doc } : null,
 			itens: itens.map((i, k) => ({
 				seq: i.seq, codigo: i.codigo || i.product_id || String(i.seq), ean: i.ean, descricao: i.descricao, ncm: i.ncm, cest: i.cest,
 				cfop: i.cfop, csosnCst: i.csosn_cst, pisCofinsCst: i.pis_cofins_cst ?? "49", origem: i.origem ?? 0, unidade: i.unidade,
 				quantidade: i.qtd_milesimos / 1000, valorUnitario: i.preco_cent / 100, desconto: (i.desconto_cent + rateio[k]) / 100,
-				ibsCbs: ibsCbs[k],
+				ibsCbs: ibsCbs[k], icmsPct: i.icms_pct,
 			})),
 			pagamentos: pags.map((p) => ({ forma: p.forma, valor: (p.valor_cent - p.troco_cent) / 100, troco: p.troco_cent / 100 })),
 			// Mensagem da loja (ex.: Boas Festas) no campo de interesse do contribuinte, impresso no DANFE NFC-e

@@ -22,6 +22,8 @@ export interface NfceItem {
 	desconto: number; // reais (já inclui o rateio do desconto no total)
 	/** Grupo IBS/CBS da reforma tributária (formato DevNota); null = não informar. */
 	ibsCbs?: Record<string, unknown> | null;
+	/** Regime normal, CST 00: alíquota do ICMS próprio (%), do perfil fiscal. */
+	icmsPct?: number | null;
 }
 
 export interface NfcePayload {
@@ -29,7 +31,9 @@ export interface NfcePayload {
 	serie: number;
 	numero: number;
 	referencia: string; // id da venda (idempotência no provedor)
-	emitente: { cnpj: string; ie: string | null; razaoSocial: string; uf: string; regime: string; crt: 1 | 3 | 4; endereco: unknown; codigoMunicipio?: string | null };
+	emitente: { cnpj: string; ie: string | null; razaoSocial: string; uf: string; regime: string; crt: 1 | 3 | 4; endereco: unknown; codigoMunicipio?: string | null;
+		/** Regime normal: alíquotas do PIS e da COFINS da loja (%). */
+		pisPct?: number | null; cofinsPct?: number | null };
 	destinatario: { documento: string } | null;
 	itens: NfceItem[];
 	pagamentos: { forma: string; valor: number; troco: number }[];
