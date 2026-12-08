@@ -59,6 +59,21 @@ export default function UltimasVendas({
 	const [whats, setWhats] = useState<{ dados: CupomDados; link: string | null } | null>(null);
 	const [msg, setMsg] = useState<Aviso | null>(null);
 	const gerente = me.user.papel === "GERENTE";
+	/** Venda gerencial → NF-e (adicional de notas): cria o rascunho e abre a tela NF-e. */
+	const podeNfe = (x: VendaLista | undefined) => gerente && !!me.modulos?.includes("NOTAS") && x?.status === "GERENCIAL_CONCLUIDA";
+	async function emitirNfe(x: VendaLista) {
+		setOcupado(true);
+		setMsg(null);
+		try {
+			const r = await api<{ id: string }>(`/nfe/de-venda/${x.id}`, { method: "POST" });
+			window.dispatchEvent(new CustomEvent("abrir-nfe", { detail: r.id }));
+			onFechar();
+		} catch (e) {
+			setMsg({ tipo: "erro", texto: (e as Error).message });
+		} finally {
+			setOcupado(false);
+		}
+	}
 	const lista = useRef<HTMLDivElement>(null);
 	const raiz = useRef<HTMLDivElement>(null);
 	// Tira o foco da busca do caixa: as teclas passam a valer para esta janela
@@ -210,6 +225,8 @@ export default function UltimasVendas({
 			else if (k === "N" && podeEmitir(v)) {
 				if (v!.status === "GERENCIAL_CONCLUIDA") setPainel("converter");
 				else emitir("");
+			} else if (k === "E" && podeNfe(v)) {
+				emitirNfe(v!);
 			} else if (k === "X" && podeCancelar(v)) {
 				if (v!.status === "CANCELANDO") cancelar("");
 				else setPainel("cancelar");
@@ -348,6 +365,11 @@ export default function UltimasVendas({
 								{podeEmitir(v) && (
 									<Acao tecla="N" destaque onClick={() => (v.status === "GERENCIAL_CONCLUIDA" ? setPainel("converter") : emitir(""))} disabled={ocupado}>
 										{v.status === "GERENCIAL_CONCLUIDA" ? "Converter em NFC-e" : v.status === "REJEITADA" ? "Reenviar NFC-e" : "Consultar / enviar NFC-e"}
+									</Acao>
+								)}
+								{podeNfe(v) && (
+									<Acao tecla="E" onClick={() => emitirNfe(v)} disabled={ocupado} title="Nota fiscal modelo 55 (empresa, entrega, outro estado)">
+										Emitir NF-e
 									</Acao>
 								)}
 								{(v.status === "AUTORIZADA" || v.status === "GERENCIAL_CONCLUIDA" || v.status === "CANCELANDO") && (

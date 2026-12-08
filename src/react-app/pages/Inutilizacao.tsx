@@ -14,7 +14,7 @@ const STATUS: Record<Registro["status"], string> = {
 	INUTILIZADA: "bg-emerald-100 text-emerald-800",
 	RECUSADA: "bg-red-100 text-red-800",
 };
-const JUSTIFICATIVA_PADRAO = "Numeracao nao utilizada por falha ou rejeicao na emissao da NFC-e";
+const justificativaPadrao = (doc: string) => `Numeracao nao utilizada por falha ou rejeicao na emissao da ${doc}`;
 const campo = "block rounded border border-slate-300 px-3 py-2 focus:border-slate-900 focus:outline-none";
 
 /**
@@ -22,17 +22,20 @@ const campo = "block rounded border border-slate-300 px-3 py-2 focus:border-slat
  * (rejeição não reenviada, falha, salto na numeração) precisam ser inutilizados na SEFAZ.
  * Fica dentro do formulário de Configurações: nenhum botão aqui é submit.
  */
-export default function Inutilizacao() {
+/** `nfe`: numeração da NF-e (adicional de notas) em vez da NFC-e. */
+export default function Inutilizacao({ nfe = false }: { nfe?: boolean } = {}) {
+	const doc = nfe ? "NF-e" : "NFC-e";
+	const base = nfe ? "/nfe" : "/tenant/numeracao";
 	const [info, setInfo] = useState<Info | null>(null);
 	const [ini, setIni] = useState("");
 	const [fim, setFim] = useState("");
-	const [just, setJust] = useState(JUSTIFICATIVA_PADRAO);
+	const [just, setJust] = useState(justificativaPadrao(nfe ? "NF-e" : "NFC-e"));
 	const [confirmar, setConfirmar] = useState(false);
 	const [ocupado, setOcupado] = useState(false);
 	const [msg, setMsg] = useState<{ ok: boolean; texto: string } | null>(null);
 	const [aberto, setAberto] = useState(false);
 
-	const carregar = () => api<Info>("/tenant/numeracao/inutilizacoes").then(setInfo);
+	const carregar = () => api<Info>(`${base}/inutilizacoes`).then(setInfo);
 	useEffect(() => {
 		carregar().catch((e) => setMsg({ ok: false, texto: (e as Error).message }));
 	}, []);
@@ -58,7 +61,7 @@ export default function Inutilizacao() {
 		setOcupado(true);
 		setMsg(null);
 		try {
-			const r = await api<{ mensagem: string }>("/tenant/numeracao/inutilizar", {
+			const r = await api<{ mensagem: string }>(`${base}/inutilizar`, {
 				body: { serie: info!.serie, numeroInicial: a, numeroFinal: b, justificativa: just.trim() },
 			});
 			setMsg({ ok: true, texto: r.mensagem });
@@ -79,7 +82,7 @@ export default function Inutilizacao() {
 				<div>
 					<h3 className="font-semibold">Inutilizar numeração (série {info.serie})</h3>
 					<p className="text-xs text-slate-500">
-						Número que ficou sem NFC-e autorizada precisa ser inutilizado na SEFAZ. Ambiente: {info.ambiente.toLowerCase()}.
+						Número que ficou sem {doc} autorizada precisa ser inutilizado na SEFAZ. Ambiente: {info.ambiente.toLowerCase()}.
 					</p>
 				</div>
 				{!aberto && (

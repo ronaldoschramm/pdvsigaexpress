@@ -75,6 +75,11 @@ export interface NfePayload {
 	volumes?: { quantidade?: number | null; especie?: string | null; pesoLiquido?: number | null; pesoBruto?: number | null } | null;
 	pagamento: { tipo: "AVISTA" | "PRAZO" | "SEM_PAGAMENTO"; forma: string; duplicatas: { numero: string; vencimento: string; valor: number }[] };
 	informacoesComplementares?: string | null;
+	/**
+	 * DIFAL (EC 87/2015): venda a consumidor final não contribuinte de outro estado, regime normal.
+	 * Alíquota interna da UF de destino, FCP de lá e se o estado usa base dupla (LC 190/2022).
+	 */
+	difal?: { pICMSUFDest: number; pFCPUFDest: number; baseDupla: boolean } | null;
 }
 
 export type EmissaoResultado =

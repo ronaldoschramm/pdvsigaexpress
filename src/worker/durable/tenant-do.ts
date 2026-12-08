@@ -3,7 +3,7 @@ import { dadosQrDoXml } from "../fiscal/danfce";
 import { uuid } from "../lib/crypto";
 import { credenciaisDevNota } from "../fiscal/devnota-admin";
 import { TenantDb } from "../lib/tenant-db";
-import { ACBR_ESCOPO_NFE, acbrAdmin, AcbrProvider, ambienteAcbr, cacheD1, ClienteAcbr, credenciaisAcbr, montarNfeAcbr } from "../fiscal/acbr";
+import { ACBR_ESCOPO_NFE, ACBR_ESCOPO_NFSE, acbrAdmin, AcbrNfseProvider, AcbrProvider, ambienteAcbr, cacheD1, ClienteAcbr, credenciaisAcbr, MockNfseProvider, montarDpsAcbr, montarNfeAcbr, opSimpNac, type NfsePayload, type NfseResultado } from "../fiscal/acbr";
 import { DevNotaProvider, MockProvider, type Ambiente, type CancelResultado, type EmissaoResultado, type FiscalProvider, type InutilizacaoResultado, type NfcePayload, type NfePayload } from "../fiscal/provider";
 import { traduzirRejeicao } from "../fiscal/mensagens";
 import { CRT, type Regime } from "../lib/fiscal-templates";
@@ -13,12 +13,18 @@ import { consumirNota, cotaNfce, MSG_SEM_NOTAS } from "../lib/cota-nfce";
 import { carregarPlanos } from "../lib/planos";
 import { itensNfe, MSG_SEM_NOTAS_NFE, nfeDadosSchema, payloadNfe, podeCancelarNfe, PRAZO_CANCELAMENTO_NFE_H, totalNfeCent, type NfeDados, type ProdutoNfe } from "../lib/nfe";
 import { modulosDaLoja } from "../lib/modulos";
+import { MSG_SEM_NOTAS_NFSE, nfseDadosSchema, payloadNfse, totalNfseCent, type ServicoRow } from "../lib/nfse";
 import { cancelarCobrancas } from "../routes/financeiro";
 
 interface NfeDocRow {
 	id: string; ambiente: string; serie: number; numero: number | null; status: string; emissor: string | null; customer_id: string | null;
 	dados_json: string; chave: string | null; provider_ref: string | null; autorizado_em: string | null; criado_em: string;
 	pdf_r2_key: string | null; cce_seq: number;
+}
+
+interface NfseDocRow {
+	id: string; ambiente: string; status: string; emissor: string | null; customer_id: string | null; dados_json: string;
+	provider_ref: string | null; autorizado_em: string | null; criado_em: string; pdf_r2_key: string | null;
 }
 
 interface TenantFiscal {
@@ -32,6 +38,8 @@ interface TenantFiscal {
 	serie_nfce: number;
 	serie_nfe: number;
 	acbr_nfe_cfg: string | null;
+	acbr_nfse_cfg: string | null;
+	im: string | null;
 	endereco_json: string | null;
 	devnota_token_enc: string | null;
 	devnota_company_uuid: string | null;
@@ -468,22 +476,26 @@ export class TenantDO extends DurableObject<Env> {
 	 * Números da série que sobraram sem nota no ambiente atual (buracos na sequência e notas rejeitadas
 	 * que ninguém reenviou), já descontadas as faixas inutilizadas ou em processamento, e o histórico.
 	 */
-	async inutilizacaoInfo(tenantId: string, serie: number) {
+	async inutilizacaoInfo(tenantId: string, serie: number, modelo: 55 | 65 = 65) {
 		const tdb = new TenantDb(this.env.DB, tenantId);
 		const t = await tdb.tenant<{ ambiente: Ambiente }>("ambiente");
 		const ambiente = t!.ambiente;
 		const [docs, inut] = await Promise.all([
-			tdb.all<{ numero: number; status: string }>(
-				"SELECT numero, status FROM fiscal_docs WHERE tenant_id = ?1 AND serie = ?2 AND ambiente = ?3 ORDER BY numero", serie, ambiente,
-			),
+			modelo === 65
+				? tdb.all<{ numero: number; status: string }>(
+						"SELECT numero, status FROM fiscal_docs WHERE tenant_id = ?1 AND serie = ?2 AND ambiente = ?3 ORDER BY numero", serie, ambiente,
+					)
+				: tdb.all<{ numero: number; status: string }>(
+						"SELECT numero, status FROM nfe_docs WHERE tenant_id = ?1 AND serie = ?2 AND ambiente = ?3 AND numero IS NOT NULL ORDER BY numero", serie, ambiente,
+					),
 			tdb.all<{ id: string; serie: number; numero_inicial: number; numero_final: number; justificativa: string; status: string; protocolo_sefaz: string | null; motivo: string | null; criado_em: string; usuario: string | null }>(
 				`SELECT i.id, i.serie, i.numero_inicial, i.numero_final, i.justificativa, i.status, i.protocolo_sefaz, i.motivo, i.criado_em, u.nome AS usuario
 				   FROM nfce_inutilizacoes i LEFT JOIN users u ON u.tenant_id = i.tenant_id AND u.id = i.user_id
-				  WHERE i.tenant_id = ?1 AND i.ambiente = ?2 ORDER BY i.criado_em DESC LIMIT 50`,
-				ambiente,
+				  WHERE i.tenant_id = ?1 AND i.ambiente = ?2 AND i.modelo = ?3 ORDER BY i.criado_em DESC LIMIT 50`,
+				ambiente, modelo,
 			),
 		]);
-		const { proximo } = await this.numeracaoInfo(tenantId, serie);
+		const proximo = modelo === 65 ? (await this.numeracaoInfo(tenantId, serie)).proximo : await this.proximoNfeSemReservar(tdb, ambiente, serie);
 		const ultimo = proximo - 1;
 		const usados = new Set(docs.filter((d) => d.status !== "REJEITADA" && d.status !== "INUTILIZADA").map((d) => d.numero));
 		const rejeitados = new Set(docs.filter((d) => d.status === "REJEITADA").map((d) => d.numero));
@@ -507,34 +519,35 @@ export class TenantDO extends DurableObject<Env> {
 	 * Notas rejeitadas da faixa ficam INUTILIZADA: se a venda for reenviada, recebe um número novo.
 	 * Faixa à frente da numeração atual: o próximo número pula para depois dela.
 	 */
-	async inutilizar(tenantId: string, userId: string, p: { serie: number; numeroInicial: number; numeroFinal: number; justificativa: string }) {
+	async inutilizar(tenantId: string, userId: string, p: { serie: number; numeroInicial: number; numeroFinal: number; justificativa: string }, modelo: 55 | 65 = 65) {
 		const tdb = new TenantDb(this.env.DB, tenantId);
 		const t = await tdb.tenant<TenantFiscal>();
 		if (!t) return { ok: false as const, mensagem: "Loja não encontrada" };
 		if (p.numeroFinal < p.numeroInicial) return { ok: false as const, mensagem: "O número final precisa ser igual ou maior que o inicial" };
 		if (p.numeroFinal - p.numeroInicial + 1 > 1000) return { ok: false as const, mensagem: "Inutilize no máximo 1000 números por vez" };
 
+		const nome = modelo === 65 ? "NFC-e" : "NF-e";
 		const ocupado = await tdb.first<{ numero: number; status: string }>(
-			`SELECT numero, status FROM fiscal_docs WHERE tenant_id = ?1 AND serie = ?2 AND ambiente = ?3 AND numero BETWEEN ?4 AND ?5
-			    AND status NOT IN ('REJEITADA','INUTILIZADA') ORDER BY numero LIMIT 1`,
+			`SELECT numero, status FROM ${modelo === 65 ? "fiscal_docs" : "nfe_docs"} WHERE tenant_id = ?1 AND serie = ?2 AND ambiente = ?3 AND numero BETWEEN ?4 AND ?5
+			    AND status NOT IN ('REJEITADA','INUTILIZADA','RASCUNHO','DESCARTADA') ORDER BY numero LIMIT 1`,
 			p.serie, t.ambiente, p.numeroInicial, p.numeroFinal,
 		);
 		if (ocupado) {
 			const st = ocupado.status === "PROCESSANDO" ? "está em processamento" : "já tem nota emitida";
-			return { ok: false as const, mensagem: `A NFC-e nº ${ocupado.numero} ${st}. Inutilize só os números sem nota.` };
+			return { ok: false as const, mensagem: `A ${nome} nº ${ocupado.numero} ${st}. Inutilize só os números sem nota.` };
 		}
 		const sobrepoe = await tdb.first<{ numero_inicial: number; numero_final: number }>(
 			`SELECT numero_inicial, numero_final FROM nfce_inutilizacoes WHERE tenant_id = ?1 AND serie = ?2 AND ambiente = ?3 AND status <> 'RECUSADA'
-			    AND numero_inicial <= ?5 AND numero_final >= ?4 LIMIT 1`,
-			p.serie, t.ambiente, p.numeroInicial, p.numeroFinal,
+			    AND numero_inicial <= ?5 AND numero_final >= ?4 AND modelo = ?6 LIMIT 1`,
+			p.serie, t.ambiente, p.numeroInicial, p.numeroFinal, modelo,
 		);
 		if (sobrepoe) return { ok: false as const, mensagem: `A faixa ${sobrepoe.numero_inicial} a ${sobrepoe.numero_final} já foi inutilizada (ou está em processamento).` };
 
 		let r: InutilizacaoResultado;
 		let emissorInut: string;
 		try {
-			const prov = await this.provider(t);
-			emissorInut = codigoEmissor(prov);
+			const prov = modelo === 65 ? await this.provider(t) : await this.providerNfe(tenantId, t, t.emissor);
+			emissorInut = prov instanceof AcbrProvider ? "ACBR" : codigoEmissor(prov);
 			r = await prov.inutilizar({ ambiente: t.ambiente, ...p });
 		} catch (e) {
 			return { ok: false as const, mensagem: (e as Error).message };
@@ -544,25 +557,34 @@ export class TenantDO extends DurableObject<Env> {
 		const id = uuid();
 		await tdb.batch([
 			tdb.prepare(
-				`INSERT INTO nfce_inutilizacoes (tenant_id, id, ambiente, serie, numero_inicial, numero_final, justificativa, status, protocolo, protocolo_sefaz, user_id, concluido_em, emissor)
-				 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)`,
+				`INSERT INTO nfce_inutilizacoes (tenant_id, id, ambiente, serie, numero_inicial, numero_final, justificativa, status, protocolo, protocolo_sefaz, user_id, concluido_em, emissor, modelo)
+				 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)`,
 				id, t.ambiente, p.serie, p.numeroInicial, p.numeroFinal, p.justificativa, r.status,
 				r.status === "PROCESSANDO" ? r.protocolo : null, r.status === "INUTILIZADA" ? (r.protocoloSefaz ?? null) : null, userId,
-				r.status === "INUTILIZADA" ? new Date().toISOString() : null, emissorInut,
+				r.status === "INUTILIZADA" ? new Date().toISOString() : null, emissorInut, modelo,
 			),
+			modelo === 65
+				? tdb.prepare(
+						"UPDATE fiscal_docs SET status = 'INUTILIZADA' WHERE tenant_id = ?1 AND serie = ?2 AND ambiente = ?3 AND numero BETWEEN ?4 AND ?5 AND status = 'REJEITADA'",
+						p.serie, t.ambiente, p.numeroInicial, p.numeroFinal,
+					)
+				: // NF-e rejeitada da faixa perde o número: se for reenviada, recebe um novo
+					tdb.prepare(
+						"UPDATE nfe_docs SET numero = NULL WHERE tenant_id = ?1 AND serie = ?2 AND ambiente = ?3 AND numero BETWEEN ?4 AND ?5 AND status IN ('REJEITADA','RASCUNHO')",
+						p.serie, t.ambiente, p.numeroInicial, p.numeroFinal,
+					),
 			tdb.prepare(
-				"UPDATE fiscal_docs SET status = 'INUTILIZADA' WHERE tenant_id = ?1 AND serie = ?2 AND ambiente = ?3 AND numero BETWEEN ?4 AND ?5 AND status = 'REJEITADA'",
-				p.serie, t.ambiente, p.numeroInicial, p.numeroFinal,
-			),
-			tdb.prepare(
-				"INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, 'NFCE_INUTILIZADA', ?4, ?5)",
+				`INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, '${modelo === 65 ? "NFCE" : "NFE"}_INUTILIZADA', ?4, ?5)`,
 				uuid(), userId, id, JSON.stringify({ ...p, ambiente: t.ambiente, status: r.status }),
 			),
 		]);
 		// Faixa que alcança a numeração atual: o próximo número vem depois dela.
-		if (p.serie === t.serie_nfce) {
+		if (modelo === 65 && p.serie === t.serie_nfce) {
 			const { proximo } = await this.numeracaoInfo(tenantId, p.serie);
 			if (p.numeroFinal >= proximo) this.ctx.storage.sql.exec("INSERT OR REPLACE INTO numeracao (serie, ultimo) VALUES (?, ?)", p.serie, p.numeroFinal);
+		}
+		if (modelo === 55 && p.numeroFinal >= (await this.proximoNfeSemReservar(tdb, t.ambiente, p.serie))) {
+			this.ctx.storage.sql.exec("INSERT OR REPLACE INTO numeracao_nfe (chave, ultimo) VALUES (?, ?)", `${t.ambiente}:${p.serie}`, p.numeroFinal);
 		}
 		const faixa = p.numeroInicial === p.numeroFinal ? `nº ${p.numeroInicial}` : `nº ${p.numeroInicial} a ${p.numeroFinal}`;
 		return r.status === "INUTILIZADA"
@@ -573,16 +595,19 @@ export class TenantDO extends DurableObject<Env> {
 	/** Consulta as inutilizações que ficaram aguardando a SEFAZ (tela e cron). Recusada libera os números de novo. */
 	async consultarInutilizacoes(tenantId: string) {
 		const tdb = new TenantDb(this.env.DB, tenantId);
-		const pend = await tdb.all<{ id: string; protocolo: string | null; serie: number; ambiente: string; numero_inicial: number; numero_final: number; emissor: string | null }>(
-			"SELECT id, protocolo, serie, ambiente, numero_inicial, numero_final, emissor FROM nfce_inutilizacoes WHERE tenant_id = ?1 AND status = 'PROCESSANDO' LIMIT 10",
+		const pend = await tdb.all<{ id: string; protocolo: string | null; serie: number; ambiente: string; numero_inicial: number; numero_final: number; emissor: string | null; modelo: number }>(
+			"SELECT id, protocolo, serie, ambiente, numero_inicial, numero_final, emissor, modelo FROM nfce_inutilizacoes WHERE tenant_id = ?1 AND status = 'PROCESSANDO' LIMIT 10",
 		);
 		if (!pend.length) return { pendentes: 0 };
 		const t = await tdb.tenant<TenantFiscal>();
-		const provs = new Map<string, FiscalProvider | null>();
+		const provs = new Map<string, FiscalProvider | AcbrProvider | MockProvider | null>();
 		let restam = 0;
 		for (const i of pend) {
-			const qual = i.emissor ?? "DEVNOTA";
-			if (!provs.has(qual)) provs.set(qual, await this.provider(t!, qual).catch(() => null));
+			const qual = `${i.modelo}:${i.emissor ?? "DEVNOTA"}`;
+			if (!provs.has(qual)) {
+				const ambT = { ...t!, ambiente: i.ambiente as Ambiente };
+				provs.set(qual, await (i.modelo === 55 ? this.providerNfe(tenantId, ambT, i.emissor) : this.provider(ambT, i.emissor ?? "DEVNOTA")).catch(() => null));
+			}
 			const prov = provs.get(qual);
 			const r = i.protocolo && prov ? await prov.consultarInutilizacao(i.protocolo).catch(() => null) : null;
 			if (!r || r.status === "PROCESSANDO") {
@@ -595,6 +620,13 @@ export class TenantDO extends DurableObject<Env> {
 					i.id, r.protocoloSefaz ?? null,
 				);
 			} else {
+				if (i.modelo === 55) {
+					await tdb.run(
+						"UPDATE nfce_inutilizacoes SET status = 'RECUSADA', motivo = ?3, concluido_em = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE tenant_id = ?1 AND id = ?2",
+						i.id, r.motivo,
+					);
+					continue;
+				}
 				await tdb.batch([
 					tdb.prepare(
 						"UPDATE nfce_inutilizacoes SET status = 'RECUSADA', motivo = ?3, concluido_em = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE tenant_id = ?1 AND id = ?2",
@@ -625,6 +657,16 @@ export class TenantDO extends DurableObject<Env> {
 			ultimo = max?.m ?? 0;
 		}
 		this.ctx.storage.sql.exec("INSERT OR REPLACE INTO numeracao_nfe (chave, ultimo) VALUES (?, ?)", chave, ultimo + 1);
+		return ultimo + 1;
+	}
+
+	/** Próximo número da NF-e sem reservar (conferência e inutilização). */
+	private async proximoNfeSemReservar(tdb: TenantDb, ambiente: string, serie: number): Promise<number> {
+		let ultimo = this.ultimoNfe(ambiente, serie);
+		if (ultimo === null) {
+			const max = await tdb.first<{ m: number | null }>("SELECT MAX(numero) AS m FROM nfe_docs WHERE tenant_id = ?1 AND ambiente = ?2 AND serie = ?3", ambiente, serie);
+			ultimo = max?.m ?? 0;
+		}
 		return ultimo + 1;
 	}
 
@@ -992,6 +1034,206 @@ export class TenantDO extends DurableObject<Env> {
 		await this.env.FILES.put(key, pdf, { httpMetadata: { contentType: "application/pdf" } });
 		await tdb.run("UPDATE nfe_docs SET pdf_r2_key = ?3 WHERE tenant_id = ?1 AND id = ?2", id, key);
 		return key;
+	}
+
+	// =====================================================================================
+	// NFS-e (adicional de notas) — DPS do padrão nacional; a numeração é da ACBr/prefeitura
+	// =====================================================================================
+
+	private async providerNfse(tenantId: string, t: TenantFiscal, emissor: string | null): Promise<AcbrNfseProvider | MockNfseProvider> {
+		if (emissor === "SIMULADO" || t.ambiente === "SANDBOX" || (this.env.FISCAL_PROVIDER as string) === "mock") return new MockNfseProvider();
+		if (emissor !== "ACBR") throw new Error("A NFS-e é emitida pelo ambiente criptografado (ACBr) e esta loja usa outro emissor. Fale com o suporte para mudar o emissor da loja.");
+		const amb = ambienteAcbr(t.ambiente);
+		if (!amb) return new MockNfseProvider();
+		const cred = credenciaisAcbr(this.env, amb);
+		if (!cred) throw new Error(`Ambiente criptografado sem credencial de ${amb === "prod" ? "produção" : "homologação"} na plataforma. Avise o suporte`);
+		const api = new ClienteAcbr(cred, cacheD1(this.env.DB), ACBR_ESCOPO_NFSE);
+		const op = opSimpNac(t.regime);
+		const marca = `${amb}:${op}`;
+		const feitos = (t.acbr_nfse_cfg ?? "").split(",").filter(Boolean);
+		if (!feitos.includes(marca)) {
+			await acbrAdmin.configurarNfse(api, t.cnpj, op);
+			const novo = [...feitos.filter((f) => !f.startsWith(`${amb}:`)), marca].join(",");
+			await this.env.DB.prepare("UPDATE tenants SET acbr_nfse_cfg = ?2 WHERE id = ?1").bind(tenantId, novo).run();
+		}
+		return new AcbrNfseProvider(api, t.cnpj);
+	}
+
+	/** Emite (ou reconsulta) uma NFS-e. Mesmas regras da NF-e: valida e confere a cota antes de enviar. */
+	async emitirNfse(tenantId: string, id: string) {
+		const tdb = new TenantDb(this.env.DB, tenantId);
+		const doc = await tdb.first<NfseDocRow>("SELECT * FROM nfse_docs WHERE tenant_id = ?1 AND id = ?2", id);
+		if (!doc) return { ok: false as const, mensagem: "NFS-e não encontrada" };
+		if (doc.status === "AUTORIZADA") return { ok: true as const, status: "AUTORIZADA" };
+		if (!["RASCUNHO", "REJEITADA", "PROCESSANDO"].includes(doc.status)) return { ok: false as const, status: doc.status, mensagem: "Esta NFS-e não pode mais ser emitida" };
+		const tenant = await tdb.tenant<TenantFiscal>();
+		if (!tenant) return { ok: false as const, mensagem: "Loja não encontrada" };
+		const consultando = doc.status === "PROCESSANDO" && !!doc.provider_ref;
+		const ambiente = consultando ? doc.ambiente : tenant.ambiente;
+		const dados = nfseDadosSchema.parse(JSON.parse(doc.dados_json));
+		const agoraIso = () => new Date().toISOString();
+
+		let payload: NfsePayload | null = null;
+		if (!consultando) {
+			const falhar = async (mensagem: string) => {
+				await tdb.run("UPDATE nfse_docs SET status = 'REJEITADA', motivo_rejeicao = ?3, atualizado_em = ?4 WHERE tenant_id = ?1 AND id = ?2", id, `PDV: ${mensagem}`, agoraIso());
+				return { ok: false as const, status: "REJEITADA", mensagem };
+			};
+			if (!dados.servicoId) return { ok: false as const, status: doc.status, mensagem: "Escolha o serviço prestado" };
+			const serv = await tdb.first<ServicoRow>("SELECT id, descricao, ctrib_nac, ctrib_mun, cnae, cnbs, aliquota_iss FROM servicos WHERE tenant_id = ?1 AND id = ?2", dados.servicoId);
+			if (!serv) return falhar("Serviço não encontrado (foi excluído?)");
+			payload = payloadNfse(dados, serv, {
+				referencia: id,
+				emitente: {
+					cnpj: tenant.cnpj, uf: tenant.uf, im: tenant.im,
+					// Modo treino: a loja pode ainda não ter o código IBGE
+					codigoMunicipio: tenant.codigo_ibge || (ambiente === "SANDBOX" ? "3550308" : null),
+				},
+			});
+			const teste = montarDpsAcbr(payload, ambiente === "PRODUCAO" ? "prod" : "hom");
+			if ("erro" in teste) return falhar(teste.erro!);
+			if (ambiente === "PRODUCAO") {
+				await carregarPlanos(this.env.DB);
+				const cota = await cotaNfce(this.env.DB, tenantId, id);
+				if (cota.disponivel <= 0) return { ok: false as const, status: "SEM_NOTAS", mensagem: MSG_SEM_NOTAS_NFSE };
+			}
+		}
+
+		let prov: AcbrNfseProvider | MockNfseProvider;
+		try {
+			prov = await this.providerNfse(tenantId, tenant, consultando ? doc.emissor : tenant.emissor);
+		} catch (e) {
+			return { ok: false as const, status: doc.status, mensagem: (e as Error).message };
+		}
+		if (!consultando) {
+			await tdb.run(
+				`UPDATE nfse_docs SET status = 'PROCESSANDO', ambiente = ?3, emissor = ?4, motivo_rejeicao = NULL, provider_ref = NULL, total_cent = ?5, atualizado_em = ?6
+				  WHERE tenant_id = ?1 AND id = ?2`,
+				id, ambiente, prov instanceof AcbrNfseProvider ? "ACBR" : "SIMULADO", totalNfseCent(dados), agoraIso(),
+			);
+		}
+		let r: NfseResultado;
+		try {
+			r = consultando ? await prov.consultar(doc.provider_ref!) : await prov.emitir(payload!);
+		} catch (e) {
+			return { ok: false as const, status: "PROCESSANDO", mensagem: `Sem resposta do emissor: ${(e as Error).message}. A nota será consultada de novo em instantes.` };
+		}
+
+		if (r.status === "AUTORIZADA") {
+			const mes = agoraIso().slice(0, 7);
+			// Simulado: numeração sequencial da loja no modo treino
+			let numero = r.numero;
+			if (!numero && prov instanceof MockNfseProvider) {
+				const n = await tdb.first<{ n: number }>("SELECT COUNT(*) AS n FROM nfse_docs WHERE tenant_id = ?1 AND ambiente = ?2 AND status IN ('AUTORIZADA','CANCELANDO','CANCELADA')", ambiente);
+				numero = String((n?.n ?? 0) + 1);
+			}
+			let xmlKey: string | null = null;
+			let pdfKey: string | null = null;
+			if (r.xml) {
+				xmlKey = `${tenantId}/nfse/${mes}/${r.id}.xml`;
+				await this.env.FILES.put(xmlKey, r.xml, { httpMetadata: { contentType: "application/xml" } });
+			}
+			const pdf = r.id ? await prov.obterPdf(r.id).catch(() => null) : null;
+			if (pdf) {
+				pdfKey = `${tenantId}/nfse/${mes}/${r.id}.pdf`;
+				await this.env.FILES.put(pdfKey, pdf, { httpMetadata: { contentType: "application/pdf" } });
+			}
+			const creditoId = ambiente === "PRODUCAO" ? await consumirNota(this.env.DB, tenantId, id) : null;
+			const autorizadoEm = agoraIso();
+			await tdb.run(
+				`UPDATE nfse_docs SET status = 'AUTORIZADA', numero = ?3, codigo_verificacao = ?4, link_url = ?5, provider_ref = ?6, xml_r2_key = ?7, pdf_r2_key = ?8,
+				        autorizado_em = ?9, credito_id = ?10, atualizado_em = ?9 WHERE tenant_id = ?1 AND id = ?2`,
+				id, numero, r.codigoVerificacao, r.link, r.id || null, xmlKey, pdfKey, autorizadoEm, creditoId,
+			);
+			if (dados.vencimento && dados.lancarFinanceiro && (await modulosDaLoja(this.env.DB, tenantId)).includes("FINANCEIRO")) {
+				const t = dados.tomador;
+				await tdb.run(
+					`INSERT OR IGNORE INTO fin_titulos (tenant_id, id, tipo, descricao, pessoa_nome, pessoa_doc, pessoa_email, pessoa_telefone, customer_id, valor_cent, vencimento, origem, origem_ref)
+					 VALUES (?1, ?2, 'RECEBER', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'NFSE', ?11)`,
+					uuid(), `NFS-e ${numero ?? ""}`.trim(), t.nome || null, t.documento.replace(/\D/g, "") || null, t.email || null,
+					(t.telefone ?? "").replace(/\D/g, "") || null, doc.customer_id, totalNfseCent(dados), dados.vencimento, id,
+				);
+			}
+			return { ok: true as const, status: "AUTORIZADA", numero };
+		}
+		if (r.status === "REJEITADA") {
+			await tdb.run("UPDATE nfse_docs SET status = 'REJEITADA', motivo_rejeicao = ?3, atualizado_em = ?4 WHERE tenant_id = ?1 AND id = ?2", id, `${r.codigo}: ${r.motivo}`, agoraIso());
+			return { ok: false as const, status: "REJEITADA", mensagem: r.motivo };
+		}
+		await tdb.run("UPDATE nfse_docs SET provider_ref = COALESCE(?3, provider_ref) WHERE tenant_id = ?1 AND id = ?2", id, r.id ?? null);
+		return { ok: false as const, status: "PROCESSANDO", mensagem: "NFS-e em processamento na prefeitura. O resultado aparece em instantes." };
+	}
+
+	/** Cancela uma NFS-e autorizada (CANCELANDO: só consulta). Cancela a parcela em aberto no Financeiro. */
+	async cancelarNfse(tenantId: string, id: string, codigo: string, motivo: string) {
+		const tdb = new TenantDb(this.env.DB, tenantId);
+		const doc = await tdb.first<NfseDocRow>("SELECT * FROM nfse_docs WHERE tenant_id = ?1 AND id = ?2", id);
+		if (!doc) return { ok: false as const, mensagem: "NFS-e não encontrada" };
+		if (doc.status === "CANCELADA") return { ok: true as const, status: "CANCELADA" };
+		if (doc.status !== "AUTORIZADA" && doc.status !== "CANCELANDO") return { ok: false as const, mensagem: "Só uma NFS-e autorizada pode ser cancelada" };
+		const consultando = doc.status === "CANCELANDO";
+		if (!consultando && motivo.trim().length < 15) return { ok: false as const, mensagem: "O motivo precisa ter pelo menos 15 letras" };
+		const tenant = await tdb.tenant<TenantFiscal>();
+		if (!tenant) return { ok: false as const, mensagem: "Loja não encontrada" };
+		let prov: AcbrNfseProvider | MockNfseProvider;
+		try {
+			prov = await this.providerNfse(tenantId, { ...tenant, ambiente: doc.ambiente as Ambiente }, doc.emissor);
+		} catch (e) {
+			return { ok: false as const, mensagem: (e as Error).message };
+		}
+		if (!consultando) {
+			await tdb.run("UPDATE nfse_docs SET status = 'CANCELANDO', cancel_motivo = ?3, atualizado_em = ?4 WHERE tenant_id = ?1 AND id = ?2", id, motivo.trim(), new Date().toISOString());
+		}
+		let r: CancelResultado;
+		try {
+			r = consultando ? await prov.consultarCancelamento(doc.provider_ref ?? "") : await prov.cancelar(doc.provider_ref ?? "", codigo, motivo.trim());
+		} catch (e) {
+			return { ok: false as const, status: "CANCELANDO", mensagem: `Sem resposta do emissor: ${(e as Error).message}. O cancelamento será consultado de novo.` };
+		}
+		if (r.status === "CANCELADA") {
+			const agora = new Date().toISOString();
+			await tdb.run("UPDATE nfse_docs SET status = 'CANCELADA', cancelado_em = ?3, atualizado_em = ?3 WHERE tenant_id = ?1 AND id = ?2", id, agora);
+			const abertos = await tdb.all<{ id: string }>("SELECT id FROM fin_titulos WHERE tenant_id = ?1 AND origem = 'NFSE' AND origem_ref = ?2 AND status = 'ABERTO'", id);
+			for (const t of abertos) {
+				await cancelarCobrancas(this.env, tdb, t.id).catch((e) => console.error("nfse cancelar cobrança", t.id, e));
+				await tdb.run("UPDATE fin_titulos SET status = 'CANCELADO', atualizado_em = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE tenant_id = ?1 AND id = ?2", t.id);
+			}
+			return { ok: true as const, status: "CANCELADA" };
+		}
+		if (r.status === "RECUSADO") {
+			await tdb.run("UPDATE nfse_docs SET status = 'AUTORIZADA', atualizado_em = ?3 WHERE tenant_id = ?1 AND id = ?2", id, new Date().toISOString());
+			return { ok: false as const, status: "AUTORIZADA", mensagem: r.motivo };
+		}
+		return { ok: false as const, status: "CANCELANDO", mensagem: "Cancelamento em processamento na prefeitura. O resultado aparece em instantes." };
+	}
+
+	/** PDF da NFS-e: do R2 ou baixado agora da ACBr (e guardado). */
+	async pdfNfse(tenantId: string, id: string): Promise<string | null> {
+		const tdb = new TenantDb(this.env.DB, tenantId);
+		const doc = await tdb.first<NfseDocRow>("SELECT * FROM nfse_docs WHERE tenant_id = ?1 AND id = ?2", id);
+		if (!doc || !["AUTORIZADA", "CANCELANDO", "CANCELADA"].includes(doc.status)) return null;
+		if (doc.pdf_r2_key) return doc.pdf_r2_key;
+		if (doc.emissor !== "ACBR" || !doc.provider_ref) return null;
+		const tenant = await tdb.tenant<TenantFiscal>();
+		if (!tenant) return null;
+		const prov = await this.providerNfse(tenantId, { ...tenant, ambiente: doc.ambiente as Ambiente }, doc.emissor);
+		const pdf = await prov.obterPdf(doc.provider_ref).catch(() => null);
+		if (!pdf) return null;
+		const key = `${tenantId}/nfse/${(doc.autorizado_em ?? doc.criado_em).slice(0, 7)}/${doc.provider_ref}.pdf`;
+		await this.env.FILES.put(key, pdf, { httpMetadata: { contentType: "application/pdf" } });
+		await tdb.run("UPDATE nfse_docs SET pdf_r2_key = ?3 WHERE tenant_id = ?1 AND id = ?2", id, key);
+		return key;
+	}
+
+	/** Cidade da loja na ACBr: provedor da prefeitura e se exige login próprio (tela de configuração). */
+	async cidadeNfse(tenantId: string) {
+		const tdb = new TenantDb(this.env.DB, tenantId);
+		const t = await tdb.tenant<TenantFiscal>();
+		if (!t?.codigo_ibge || t.ambiente === "SANDBOX" || t.emissor !== "ACBR") return null;
+		const amb = ambienteAcbr(t.ambiente);
+		const cred = amb ? credenciaisAcbr(this.env, amb) : null;
+		if (!cred) return null;
+		return acbrAdmin.cidadeNfse(new ClienteAcbr(cred, cacheD1(this.env.DB), ACBR_ESCOPO_NFSE), t.codigo_ibge).catch(() => null);
 	}
 
 	/** Diagnóstico da conexão com o emissor da loja (tela de configurações). */

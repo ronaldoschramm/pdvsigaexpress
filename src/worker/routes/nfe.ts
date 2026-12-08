@@ -35,9 +35,14 @@ const publica = (n: Record<string, unknown> & { dados_json: string; autorizado_e
 	return { ...resto, dados: JSON.parse(n.dados_json), podeCancelar: n.status === "AUTORIZADA" && podeCancelarNfe(n.autorizado_em as string | null) };
 };
 
+/** Destinatário/tomador como guardado no cadastro de clientes. */
+export interface PessoaNota {
+	customerId?: string | null; documento: string; nome: string; ie?: string | null; email?: string | null; telefone?: string | null;
+	cep: string; logradouro: string; numero: string; complemento?: string | null; bairro: string; municipio: string; codigoIbge: string; uf: string;
+}
+
 /** Guarda o destinatário no cadastro de clientes (cria pelo CPF/CNPJ ou atualiza o endereço). Devolve o id. */
-async function salvarCliente(tdb: TenantDb, d: NfeDados): Promise<string | null> {
-	const x = d.destinatario;
+export async function salvarCliente(tdb: TenantDb, x: PessoaNota): Promise<string | null> {
 	const doc = so(x.documento);
 	if ((doc.length !== 11 && doc.length !== 14) || x.nome.trim().length < 2) return x.customerId ?? null;
 	const campos = [
@@ -47,8 +52,10 @@ async function salvarCliente(tdb: TenantDb, d: NfeDados): Promise<string | null>
 	const existente = await tdb.first<{ id: string }>("SELECT id FROM customers WHERE tenant_id = ?1 AND documento = ?2", doc);
 	if (existente) {
 		await tdb.run(
-			`UPDATE customers SET ie = ?3, email = ?4, cep = ?5, logradouro = ?6, numero = ?7, complemento = ?8, bairro = ?9, municipio = ?10,
-			        codigo_ibge = ?11, uf = ?12, telefone = COALESCE(?13, telefone), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+			// Campo vazio não apaga o que já está no cadastro (ex.: NFS-e sem endereço)
+			`UPDATE customers SET ie = COALESCE(?3, ie), email = COALESCE(?4, email), cep = COALESCE(?5, cep), logradouro = COALESCE(?6, logradouro),
+			        numero = COALESCE(?7, numero), complemento = COALESCE(?8, complemento), bairro = COALESCE(?9, bairro), municipio = COALESCE(?10, municipio),
+			        codigo_ibge = COALESCE(?11, codigo_ibge), uf = COALESCE(?12, uf), telefone = COALESCE(?13, telefone), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 			  WHERE tenant_id = ?1 AND id = ?2`,
 			existente.id, ...campos,
 		);
@@ -64,7 +71,7 @@ async function salvarCliente(tdb: TenantDb, d: NfeDados): Promise<string | null>
 }
 
 async function gravar(tdb: TenantDb, d: NfeDados, id: string | null, userId: string, extra: { ambiente?: string; serie?: number; saleId?: string | null } = {}) {
-	const customerId = await salvarCliente(tdb, d).catch(() => d.destinatario.customerId ?? null);
+	const customerId = await salvarCliente(tdb, d.destinatario).catch(() => d.destinatario.customerId ?? null);
 	const dados = { ...d, destinatario: { ...d.destinatario, customerId } };
 	const comum = [customerId, d.destinatario.nome || null, so(d.destinatario.documento) || null, d.natureza || "VENDA DE MERCADORIA", totalNfeCent(d), JSON.stringify(dados)];
 	if (id) {
@@ -113,13 +120,13 @@ export const nfeRoutes = new Hono<AppEnv>()
 	/** Situação para o topo da tela: ambiente, série/próximo número e notas do plano (NFC-e + NF-e). */
 	.get("/config", async (c) => {
 		const tdb = c.get("tdb");
-		const t = await tdb.tenant<{ ambiente: string; emissor: string; serie_nfe: number; ie: string | null; codigo_ibge: string | null }>("ambiente, emissor, serie_nfe, ie, codigo_ibge");
+		const t = await tdb.tenant<{ ambiente: string; emissor: string; serie_nfe: number; ie: string | null; codigo_ibge: string | null; uf: string; regime: string }>("ambiente, emissor, serie_nfe, ie, codigo_ibge, uf, regime");
 		await carregarPlanos(c.env.DB);
 		const [num, cota] = await Promise.all([stub(c.env, tdb.tenantId).numeracaoNfe(tdb.tenantId), cotaNfce(c.env.DB, tdb.tenantId)]);
 		const avisos: string[] = [];
 		if (!t?.ie || !t.codigo_ibge) avisos.push("Complete o Cadastro fiscal da loja (Inscrição Estadual e endereço com código IBGE).");
 		if (t && t.ambiente !== "SANDBOX" && t.emissor !== "ACBR") avisos.push("A NF-e é emitida pelo ambiente criptografado (ACBr). Fale com o suporte para mudar o emissor da loja.");
-		return c.json({ ambiente: t?.ambiente, emissor: t?.emissor, numeracao: num, cota, avisos });
+		return c.json({ ambiente: t?.ambiente, emissor: t?.emissor, uf: t?.uf, regime: t?.regime, numeracao: num, cota, avisos });
 	})
 
 	/** Série da NF-e e próximo número (loja que já emitia NF-e em outro sistema). */
@@ -144,6 +151,31 @@ export const nfeRoutes = new Hono<AppEnv>()
 			q, so(q) || "#",
 		);
 		return c.json({ clientes });
+	})
+
+	/** Números da série da NF-e sem nota (para inutilizar) e o histórico. Consulta as pendentes antes. */
+	.get("/inutilizacoes", async (c) => {
+		const tdb = c.get("tdb");
+		const s = stub(c.env, tdb.tenantId);
+		await s.consultarInutilizacoes(tdb.tenantId).catch(() => null);
+		const t = await tdb.tenant<{ serie_nfe: number }>("serie_nfe");
+		const serie = Number(c.req.query("serie")) || t?.serie_nfe || 1;
+		return c.json(await s.inutilizacaoInfo(tdb.tenantId, serie, 55));
+	})
+
+	.post("/inutilizar", async (c) => {
+		const d = z
+			.object({
+				serie: z.number().int().min(0).max(999),
+				numeroInicial: z.number().int().min(1).max(999_999_999),
+				numeroFinal: z.number().int().min(1).max(999_999_999),
+				justificativa: z.string().trim().min(15, "Justificativa com pelo menos 15 caracteres").max(255),
+			})
+			.parse(await c.req.json());
+		const tdb = c.get("tdb");
+		const r = await stub(c.env, tdb.tenantId).inutilizar(tdb.tenantId, c.get("auth").userId, d, 55);
+		if (!r.ok) throw new HTTPException(422, { message: r.mensagem });
+		return c.json(r);
 	})
 
 	.get("/:id", async (c) => c.json({ nota: publica(await nota(c.get("tdb"), c.req.param("id"))) }))

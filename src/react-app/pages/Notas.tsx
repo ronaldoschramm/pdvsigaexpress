@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, brl, parseCent, type Product } from "../lib/api";
+import Inutilizacao from "./Inutilizacao";
+import NotasServico from "./NotasServico";
 
 /** Adicional de notas: NF-e modelo 55 (venda para empresa, entrega, venda a prazo com duplicatas). */
 
@@ -17,6 +19,7 @@ interface Dados {
 	volumes?: { quantidade?: number | null; especie?: string | null; pesoLiquido?: number | null; pesoBruto?: number | null } | null;
 	pagamento: { tipo: "AVISTA" | "PRAZO" | "SEM_PAGAMENTO"; forma: string; parcelas: Parcela[] };
 	informacoes?: string | null; baixarEstoque: boolean; lancarFinanceiro: boolean;
+	difal?: { pICMSUFDest: number; pFCPUFDest: number; baseDupla: boolean } | null;
 }
 interface Nota {
 	id: string; ambiente: string; serie: number; numero: number | null; status: string; emissor: string | null; dest_nome: string | null; dest_doc: string | null;
@@ -25,7 +28,7 @@ interface Nota {
 	dados?: Dados; podeCancelar?: boolean;
 }
 interface Config {
-	ambiente: string; emissor: string; numeracao: { serie: number; proximo: number } | null;
+	ambiente: string; emissor: string; uf: string; regime: string; numeracao: { serie: number; proximo: number } | null;
 	cota: { franquia: number; usadas: number; saldo: number; disponivel: number }; avisos: string[];
 }
 interface Cliente {
@@ -64,6 +67,12 @@ const FORMAS: [string, string][] = [
 	["DEBITO", "Cartão de débito"], ["CREDITO_LOJA", "Crediário da loja"], ["OUTROS", "Outros"],
 ];
 const UFS = "AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO".split(" ");
+/** Alíquota interna padrão (modal) do ICMS por UF e FCP, só como sugestão para o DIFAL: confira com o contador. */
+const ALIQ_INTERNA: Record<string, [number, number]> = {
+	AC: [19, 0], AL: [19, 1], AP: [18, 0], AM: [20, 0], BA: [20.5, 0], CE: [20, 0], DF: [20, 0], ES: [17, 0], GO: [19, 0], MA: [23, 0], MT: [17, 0],
+	MS: [17, 0], MG: [18, 0], PA: [19, 0], PB: [20, 0], PR: [19.5, 0], PE: [20.5, 0], PI: [22.5, 0], RJ: [20, 2], RN: [20, 0], RS: [17, 0], RO: [19.5, 0],
+	RR: [20, 0], SC: [17, 0], SP: [18, 0], SE: [19, 1], TO: [20, 0],
+};
 
 const novaNota = (): Dados => ({
 	natureza: "VENDA DE MERCADORIA", consumidorFinal: true, presenca: "PRESENCIAL",
@@ -89,11 +98,25 @@ function CampoQtd({ valor, onChange }: { valor: number; onChange: (q: number) =>
 	);
 }
 
-export default function Notas({ temFinanceiro }: { temFinanceiro: boolean }) {
+/** Tela Notas do adicional: NF-e (mercadoria) e NFS-e (serviço). */
+export default function Notas({ temFinanceiro, abrir = null }: { temFinanceiro: boolean; abrir?: string | null }) {
+	const [tipo, setTipo] = useState<"nfe" | "nfse">("nfe");
+	return (
+		<div className="mx-auto max-w-6xl space-y-4 p-4">
+			<div className="flex gap-1 rounded-xl bg-slate-100 p-1 text-sm font-semibold sm:w-fit">
+				<button onClick={() => setTipo("nfe")} className={`rounded-lg px-4 py-1.5 ${tipo === "nfe" ? "bg-white shadow" : "text-slate-600"}`}>NF-e · mercadoria</button>
+				<button onClick={() => setTipo("nfse")} className={`rounded-lg px-4 py-1.5 ${tipo === "nfse" ? "bg-white shadow" : "text-slate-600"}`}>NFS-e · serviço</button>
+			</div>
+			{tipo === "nfe" ? <NotasNfe temFinanceiro={temFinanceiro} abrir={abrir} /> : <NotasServico temFinanceiro={temFinanceiro} />}
+		</div>
+	);
+}
+
+function NotasNfe({ temFinanceiro, abrir = null }: { temFinanceiro: boolean; abrir?: string | null }) {
 	const [cfg, setCfg] = useState<Config | null>(null);
 	const [notas, setNotas] = useState<Nota[]>([]);
 	const [filtro, setFiltro] = useState({ status: "", q: "" });
-	const [aberta, setAberta] = useState<string | "nova" | null>(null);
+	const [aberta, setAberta] = useState<string | "nova" | null>(abrir);
 	const [erro, setErro] = useState("");
 	const [mostrarCfg, setMostrarCfg] = useState(false);
 
@@ -146,11 +169,16 @@ export default function Notas({ temFinanceiro }: { temFinanceiro: boolean }) {
 					<div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
 						<p className="text-xs text-slate-500">Próxima NF-e</p>
 						<p className="text-xl font-bold">{cfg.numeracao ? `Série ${cfg.numeracao.serie} · nº ${cfg.numeracao.proximo}` : "—"}</p>
-						<button onClick={() => setMostrarCfg((x) => !x)} className="text-xs font-semibold text-emerald-700 underline">Alterar série ou número</button>
+						<button onClick={() => setMostrarCfg((x) => !x)} className="text-xs font-semibold text-emerald-700 underline">Série, número e inutilização</button>
 					</div>
 				</div>
 			)}
-			{mostrarCfg && cfg?.numeracao && <ConfigNumeracao atual={cfg.numeracao} onSalvo={() => { setMostrarCfg(false); carregar(); }} />}
+			{mostrarCfg && cfg?.numeracao && (
+				<>
+					<ConfigNumeracao atual={cfg.numeracao} onSalvo={() => { setMostrarCfg(false); carregar(); }} />
+					<div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200"><Inutilizacao nfe /></div>
+				</>
+			)}
 
 			<div className="flex flex-wrap gap-2">
 				<input placeholder="Buscar por cliente, CPF/CNPJ ou número" defaultValue={filtro.q} onKeyDown={(e) => e.key === "Enter" && setFiltro({ ...filtro, q: e.currentTarget.value })}
@@ -236,14 +264,23 @@ function Editor({ id, cfg, temFinanceiro, onFechar, onAbrir }: { id: string | nu
 	const up = (x: Partial<Dados>) => setD((v) => ({ ...v, ...x }));
 	const upDest = (x: Partial<Dest>) => setD((v) => ({ ...v, destinatario: { ...v.destinatario, ...x } }));
 
+	/** DIFAL sem valores digitados: usa a sugestão da UF (o usuário vê os valores na tela). */
+	const corpo = (): Dados => {
+		const x = d.destinatario;
+		const naoContrib = so(x.documento).length === 11 || x.contribuinte === "NAO_CONTRIBUINTE";
+		if (d.difal || !cfg || cfg.regime !== "NORMAL" || !x.uf || x.uf === cfg.uf || !naoContrib || !d.consumidorFinal) return d;
+		const sug = ALIQ_INTERNA[x.uf] ?? [18, 0];
+		return { ...d, difal: { pICMSUFDest: sug[0], pFCPUFDest: sug[1], baseDupla: false } };
+	};
+
 	async function salvar(): Promise<string | null> {
 		setErro("");
 		try {
 			if (notaId) {
-				await api(`/nfe/${notaId}`, { method: "PUT", body: d });
+				await api(`/nfe/${notaId}`, { method: "PUT", body: corpo() });
 				return notaId;
 			}
-			const r = await api<{ id: string }>("/nfe", { body: d });
+			const r = await api<{ id: string }>("/nfe", { body: corpo() });
 			setNotaId(r.id);
 			return r.id;
 		} catch (e) {
@@ -320,6 +357,31 @@ function Editor({ id, cfg, temFinanceiro, onFechar, onAbrir }: { id: string | nu
 					</label>
 				</div>
 			</section>
+
+			{/* DIFAL: consumidor final de outro estado */}
+			{(() => {
+				const x = d.destinatario;
+				const naoContrib = so(x.documento).length === 11 || x.contribuinte === "NAO_CONTRIBUINTE";
+				if (!cfg || !x.uf || x.uf === cfg.uf || !naoContrib || !d.consumidorFinal) return null;
+				if (cfg.regime !== "NORMAL") {
+					return <p className="rounded-xl bg-sky-50 p-3 text-sm text-sky-900">Venda para consumidor final de {x.uf}: no Simples Nacional a nota sai sem o grupo do DIFAL. Se {x.uf} cobra o DIFAL do Simples, ele é pago por guia (GNRE). Confira com o contador.</p>;
+				}
+				const sug = ALIQ_INTERNA[x.uf] ?? [18, 0];
+				const dif = d.difal ?? { pICMSUFDest: sug[0], pFCPUFDest: sug[1], baseDupla: false };
+				const pct = (v: string) => Number(v.replace(",", ".")) || 0;
+				return (
+					<section className="space-y-2 rounded-2xl bg-sky-50 p-4 ring-1 ring-sky-200">
+						<h2 className="font-semibold text-sky-950">DIFAL · consumidor final de {x.uf}</h2>
+						<p className="text-sm text-sky-900">A loja paga a diferença entre a alíquota interna de {x.uf} e a interestadual. Os valores abaixo são sugestões: confira com o contador.</p>
+						<div className="flex flex-wrap items-end gap-3">
+							<label className="text-sm">ICMS interno {x.uf} (%)<input defaultValue={String(dif.pICMSUFDest).replace(".", ",")} key={`a${x.uf}`} onBlur={(e) => up({ difal: { ...dif, pICMSUFDest: pct(e.target.value) } })} className={`${inp} w-28`} /></label>
+							<label className="text-sm">FCP (%)<input defaultValue={String(dif.pFCPUFDest).replace(".", ",")} key={`f${x.uf}`} onBlur={(e) => up({ difal: { ...dif, pFCPUFDest: pct(e.target.value) } })} className={`${inp} w-24`} /></label>
+							<label className="flex items-center gap-2 pb-2 text-sm"><input type="checkbox" checked={dif.baseDupla} onChange={(e) => up({ difal: { ...dif, baseDupla: e.target.checked } })} />Base dupla (o estado exige; LC 190/2022)</label>
+							{!d.difal && <button onClick={() => up({ difal: dif })} className={`${btn} bg-white`}>Usar estes valores</button>}
+						</div>
+					</section>
+				);
+			})()}
 
 			{/* Itens */}
 			<section className="space-y-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
@@ -414,7 +476,7 @@ function Editor({ id, cfg, temFinanceiro, onFechar, onAbrir }: { id: string | nu
 				{aviso && <p className="w-full text-sm text-emerald-700 sm:order-last">{aviso}</p>}
 				<div className="ml-auto flex gap-2">
 					{notaId && (
-						<button disabled={ocupado} onClick={() => acao(async () => { if (confirm("Descartar esta nota?")) { await api(`/nfe/${notaId}/descartar`, { method: "POST" }); onFechar(); } })} className={`${btn} text-red-700`}>Descartar</button>
+						<button disabled={ocupado} onClick={() => acao(async () => { if (confirm("Descartar esta nota?")) { const r = await api<{ lacuna: number | null }>(`/nfe/${notaId}/descartar`, { method: "POST" }); if (r.lacuna) alert(`O nº ${r.lacuna} ficou sem nota: inutilize-o em NF-e › Série, número e inutilização.`); onFechar(); } })} className={`${btn} text-red-700`}>Descartar</button>
 					)}
 					<button disabled={ocupado} onClick={() => acao(async () => { if (await salvar()) setAviso("Rascunho salvo."); })} className={`${btn} bg-slate-100`}>Salvar rascunho</button>
 					<button disabled={ocupado || !d.itens.length} onClick={emitir} className={`${btn} bg-emerald-600 text-white`}>{ocupado ? "Enviando…" : "Emitir NF-e"}</button>

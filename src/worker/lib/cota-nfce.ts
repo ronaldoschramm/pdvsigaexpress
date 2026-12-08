@@ -7,7 +7,7 @@
  */
 import { franquiaNfce, mesBrasilia } from "./planos";
 
-/** Franquia usada no mês: notas de produção (NFC-e e NF-e) sem nota avulsa, inclusive as ainda em processamento. */
+/** Franquia usada no mês: notas de produção (NFC-e, NF-e e NFS-e) sem nota avulsa, inclusive as ainda em processamento. */
 const SQL_FRANQUIA_USADA = `SELECT COUNT(*) AS n FROM notas_fiscais
   WHERE tenant_id = ?1 AND ambiente = 'PRODUCAO' AND credito_id IS NULL AND id <> ?4
     AND status IN ('AUTORIZADA','CANCELANDO','CANCELADA','CONTINGENCIA','PROCESSANDO')

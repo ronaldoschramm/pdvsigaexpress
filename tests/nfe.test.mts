@@ -1,5 +1,5 @@
 // NF-e modelo 55: montagem do pedido (ACBr), regras da tela e provider contra servidor falso. Rodar: node tests/nfe.test.mts
-import { AcbrProvider, ClienteAcbr, cfopInterestadual, montarNfeAcbr, ratear, TEXTO_SIMPLES, type CacheToken } from "../src/worker/fiscal/acbr.ts";
+import { AcbrProvider, aliquotaInterestadual, calcularDifal, ClienteAcbr, cfopInterestadual, montarNfeAcbr, ratear, TEXTO_SIMPLES, type CacheToken } from "../src/worker/fiscal/acbr.ts";
 import { itensNfe, nfeDadosSchema, payloadNfe, podeCancelarNfe, totalNfeCent, type ProdutoNfe } from "../src/worker/lib/nfe.ts";
 
 let falhas = 0;
@@ -48,9 +48,30 @@ ok(inf.infAdic?.infCpl.startsWith(TEXTO_SIMPLES) && inf.infAdic.infCpl.endsWith(
 // Interestadual para contribuinte: CFOP 6xxx
 const inter = montarNfeAcbr(payload({ destinatario: { ...payload().destinatario, endereco: { ...endereco, uf: "MG", codigoIbge: "3106200" } } }), "hom", agora);
 ok(!("erro" in inter) && inter.pedido.infNFe.ide.idDest === 2 && inter.pedido.infNFe.det[0].prod.CFOP === "6102", "venda para contribuinte de outro estado: idDest 2 e CFOP 6102");
-// Consumidor final não contribuinte de outro estado: DIFAL ainda não suportado
-const difal = montarNfeAcbr(payload({ indFinal: 1, destinatario: { ...payload().destinatario, documento: "52998224725", indIEDest: 9, endereco: { ...endereco, uf: "MG", codigoIbge: "3106200" } } }), "hom", agora);
-ok("erro" in difal && /DIFAL/.test(difal.erro!), "consumidor final de outro estado: recusa com aviso do DIFAL");
+// --- DIFAL e ICMS interestadual -------------------------------------------------------
+ok(aliquotaInterestadual("SP", "BA", 0) === 7 && aliquotaInterestadual("SP", "MG", 0) === 12 && aliquotaInterestadual("BA", "SP", 0) === 12 && aliquotaInterestadual("SP", "ES", 0) === 7 && aliquotaInterestadual("SP", "BA", 1) === 4, "alíquota interestadual 4/7/12");
+ok(JSON.stringify(calcularDifal(10000, 7, 20.5, 0, false)) === JSON.stringify({ vBC: 10000, vICMSUFDest: 1350, vFCP: 0 }), "DIFAL base única: 100 × (20,5% − 7%) = 13,50");
+ok(calcularDifal(10000, 7, 20.5, 0, true).vICMSUFDest === 1698 && calcularDifal(10000, 7, 20.5, 0, true).vBC === 11698, "DIFAL base dupla: 16,98 sobre base 116,98");
+ok(calcularDifal(10000, 12, 20, 2, false).vFCP === 200, "FCP do destino");
+ok(cfopInterestadual("5102", true) === "6108" && cfopInterestadual("5101", true) === "6107", "não contribuinte de outro estado: CFOP 6108/6107");
+const consumidorBA = { ...payload().destinatario, documento: "52998224725", indIEDest: 9 as const, endereco: { ...endereco, uf: "BA", codigoIbge: "2927408" } };
+// Simples: sai sem o grupo do DIFAL
+const difalSimples = montarNfeAcbr(payload({ indFinal: 1, destinatario: consumidorBA }), "hom", agora);
+ok(!("erro" in difalSimples) && !difalSimples.pedido.infNFe.det[0].imposto.ICMSUFDest && difalSimples.pedido.infNFe.det[0].prod.CFOP === "6108" && difalSimples.difalCent === 0, "Simples para consumidor de outro estado: sem grupo DIFAL, CFOP 6108");
+// Regime normal: grupo ICMSUFDest e ICMS próprio pela alíquota interestadual
+const emitNormal = { ...emitente, crt: 3 as const, regime: "NORMAL", pisPct: 0.65, cofinsPct: 3 };
+const itemNormal = item({ csosnCst: "00", icmsPct: 18, pisCofinsCst: "01", ibsCbs: { situacaoTributaria: "000", classificacaoTributaria: "000001" }, desconto: 0, quantidade: 1, valorUnitario: 100 });
+const semDifal = montarNfeAcbr(payload({ emitente: emitNormal, indFinal: 1, destinatario: consumidorBA, itens: [itemNormal], frete: 0, modFrete: 9, pagamento: { tipo: "AVISTA", forma: "PIX", duplicatas: [] } }), "hom", agora);
+ok("erro" in semDifal && /alíquota interna/.test(semDifal.erro!), "regime normal sem alíquota do destino: pede o dado do DIFAL");
+const comDifal = montarNfeAcbr(payload({ emitente: emitNormal, indFinal: 1, destinatario: consumidorBA, itens: [itemNormal], frete: 0, modFrete: 9, pagamento: { tipo: "AVISTA", forma: "PIX", duplicatas: [] }, difal: { pICMSUFDest: 20.5, pFCPUFDest: 0, baseDupla: false } }), "hom", agora);
+if ("erro" in comDifal) throw new Error(comDifal.erro);
+const g = comDifal.pedido.infNFe.det[0].imposto;
+ok(g.ICMS.ICMS00.pICMS === 7 && g.ICMS.ICMS00.vICMS === 7, `ICMS próprio pela interestadual de 7% (${JSON.stringify(g.ICMS)})`);
+ok(g.ICMSUFDest?.vICMSUFDest === 13.5 && g.ICMSUFDest.pICMSInter === 7 && g.ICMSUFDest.pICMSInterPart === 100 && g.ICMSUFDest.vICMSUFRemet === 0, `grupo ICMSUFDest (${JSON.stringify(g.ICMSUFDest)})`);
+const tot = comDifal.pedido.infNFe.total.ICMSTot;
+ok(tot.vICMSUFDest === 13.5 && tot.vNF === 100 && comDifal.difalCent === 1350, "DIFAL nos totais, fora do valor da nota");
+const interNormal = montarNfeAcbr(payload({ emitente: emitNormal, itens: [itemNormal], frete: 0, modFrete: 9, pagamento: { tipo: "AVISTA", forma: "PIX", duplicatas: [] }, destinatario: { ...payload().destinatario, endereco: { ...endereco, uf: "MG", codigoIbge: "3106200" } } }), "hom", agora);
+ok(!("erro" in interNormal) && interNormal.pedido.infNFe.det[0].imposto.ICMS.ICMS00.pICMS === 12 && !interNormal.pedido.infNFe.det[0].imposto.ICMSUFDest, "contribuinte de outro estado (regime normal): ICMS 12%, sem DIFAL");
 // CPF vira não contribuinte e consumidor final
 const cpf = montarNfeAcbr(payload({ destinatario: { ...payload().destinatario, documento: "529.982.247-25", indIEDest: 1 } }), "prod", agora);
 ok(!("erro" in cpf) && cpf.pedido.infNFe.dest.CPF === "52998224725" && cpf.pedido.infNFe.dest.indIEDest === 9 && cpf.pedido.infNFe.ide.indFinal === 1 && !cpf.pedido.infNFe.dest.IE, "CPF: não contribuinte e consumidor final");

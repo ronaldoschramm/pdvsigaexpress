@@ -44,6 +44,16 @@ export default function App() {
 function AppLogado() {
 	const [me, setMe] = useState<Me | null | undefined>(undefined);
 	const [tela, setTela] = useState<Tela>("pdv");
+	// Caixa › Últimas vendas › Emitir NF-e: abre o rascunho na tela NF-e
+	const [nfeAbrir, setNfeAbrir] = useState<string | null>(null);
+	useEffect(() => {
+		const abrir = (e: Event) => {
+			setNfeAbrir((e as CustomEvent<string>).detail);
+			setTela("notas");
+		};
+		window.addEventListener("abrir-nfe", abrir);
+		return () => window.removeEventListener("abrir-nfe", abrir);
+	}, []);
 	const [trocando, setTrocando] = useState(false);
 
 	const online = useOnline();
@@ -132,7 +142,7 @@ function AppLogado() {
 							["operadores", "Operadores", me.user.papel === "GERENTE"],
 							["relatorios", "Relatórios", me.user.papel === "GERENTE"],
 							["financeiro", "Financeiro", me.user.papel === "GERENTE" && !!me.modulos?.includes("FINANCEIRO")],
-							["notas", "NF-e", me.user.papel === "GERENTE" && !!me.modulos?.includes("NOTAS")],
+							["notas", "Notas", me.user.papel === "GERENTE" && !!me.modulos?.includes("NOTAS")],
 							["config", "Configurações", me.user.papel === "GERENTE"],
 							["lojas", "Lojas", me.user.papel === "GERENTE" && !!me.user.admin],
 							["planos", "Planos", me.user.papel === "GERENTE" && !!me.user.admin],
@@ -241,7 +251,7 @@ function AppLogado() {
 				) : tela === "financeiro" && me.modulos?.includes("FINANCEIRO") ? (
 					<Financeiro />
 				) : tela === "notas" && me.modulos?.includes("NOTAS") ? (
-					<Notas temFinanceiro={!!me.modulos?.includes("FINANCEIRO")} />
+					<Notas key={nfeAbrir ?? ""} abrir={nfeAbrir} temFinanceiro={!!me.modulos?.includes("FINANCEIRO")} />
 				) : tela === "lojas" && me.user.admin ? (
 					<AdminLojas />
 				) : tela === "planos" && me.user.admin ? (

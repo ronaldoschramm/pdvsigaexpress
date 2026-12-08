@@ -17,13 +17,14 @@ const TEXTO: Record<string, { titulo: string; itens: string[] }> = {
 		],
 	},
 	NOTAS: {
-		titulo: "Nota fiscal NF-e",
+		titulo: "Notas fiscais NF-e e NFS-e",
 		itens: [
 			"NF-e (modelo 55) para empresas, entregas e vendas para outros estados",
 			"Destinatário com endereço, frete, transportadora e volumes",
 			"Venda a prazo com parcelas (duplicatas) que entram no Financeiro",
 			"DANFE em PDF, XML, cancelamento e carta de correção",
-			"Usa as notas do seu plano: NFC-e e NF-e somam na mesma franquia do mês",
+			"NFS-e (nota de serviço) pelo padrão nacional, enviada à sua prefeitura",
+			"Usa as notas do seu plano: NFC-e, NF-e e NFS-e somam na mesma franquia do mês",
 		],
 	},
 };

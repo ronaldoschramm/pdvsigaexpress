@@ -31,8 +31,9 @@ sq.exec(`CREATE TABLE tenants (id TEXT PRIMARY KEY, plano TEXT, nfce_mes_custom 
 const mig = readFileSync(new URL("../migrations/0019_nfce_creditos.sql", import.meta.url), "utf8");
 sq.exec(mig);
 {
-	const m25 = readFileSync(new URL("../migrations/0025_nfe.sql", import.meta.url), "utf8");
-	sq.exec(m25.slice(m25.indexOf("CREATE VIEW")));
+	sq.exec(`CREATE TABLE nfse_docs (id TEXT PRIMARY KEY, tenant_id TEXT, status TEXT, ambiente TEXT, autorizado_em TEXT, credito_id TEXT, criado_em TEXT)`);
+	const m27 = readFileSync(new URL("../migrations/0027_nfse.sql", import.meta.url), "utf8");
+	sq.exec(m27.slice(m27.indexOf("CREATE VIEW")));
 }
 
 // D1 mínimo sobre node:sqlite

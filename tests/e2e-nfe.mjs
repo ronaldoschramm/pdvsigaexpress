@@ -41,7 +41,7 @@ const tid = (await L("/auth/me")).json.tenant.id;
 ok((await L("/nfe")).status === 404, "sem o adicional, a NF-e nem existe (404)");
 let r = await L("/tenant/modulos");
 const notas = r.json.modulos.find((m) => m.modulo === "NOTAS");
-ok(notas?.precoCent === 2900 && notas.testeDias === 7 && notas.podeTestar && notas.nome === "Nota fiscal NF-e", `oferta: NF-e R$ 29/mês com 7 dias grátis (${JSON.stringify(notas)})`);
+ok(notas?.precoCent === 2900 && notas.testeDias === 7 && notas.podeTestar && notas.nome === "Notas fiscais NF-e e NFS-e", `oferta: NF-e R$ 29/mês com 7 dias grátis (${JSON.stringify(notas)})`);
 ok((await L("/tenant/modulos/notas/experimentar", { method: "POST" })).status === 200, "teste grátis da NF-e");
 ok((await L("/tenant/modulos/financeiro/experimentar", { method: "POST" })).status === 200, "teste grátis do Financeiro (parcelas da NF-e)");
 ok((await L("/auth/me")).json.modulos.includes("NOTAS"), "/auth/me libera o menu NF-e");
@@ -150,7 +150,62 @@ ok((await L(`/nfe/de-venda/${saleId}`, { method: "POST" })).json.id === nv, "con
 ok((await L(`/nfe/${nv}`, { method: "PUT", body: { ...rv.dados, destinatario: dest } })).status === 200 && (await L(`/nfe/${nv}/emitir`, { method: "POST" })).json.ok, "completou o destinatário e emitiu");
 ok((await estoque()) === 7000, "estoque não baixou duas vezes");
 
-// Operador não acessa
+// Consumidor final de outro estado (loja do Simples): sai sem o grupo do DIFAL
+r = await L("/nfe", { body: { ...nota1, consumidorFinal: true, destinatario: { ...dest, documento: "529.982.247-25", nome: "Maria Souza", contribuinte: "NAO_CONTRIBUINTE", ie: "", uf: "BA", municipio: "Salvador", codigoIbge: "2927408", cep: "40020-000" }, pagamento: { tipo: "AVISTA", forma: "PIX", parcelas: [] } } });
+r = await L(`/nfe/${r.json.id}/emitir`, { method: "POST" });
+ok(r.json.ok, `venda para consumidor final da BA autorizada (${r.json.mensagem ?? "ok"})`);
+
+// Inutilização da numeração da NF-e (o salto de 3 a 99 ficou sem nota)
+r = await L("/nfe/inutilizacoes");
+ok(r.status === 200 && r.json.sobras.some((x) => x.inicial === 3 && x.final === 99), `números sem NF-e listados (${JSON.stringify(r.json.sobras)})`);
+r = await L("/nfe/inutilizar", { body: { serie: 1, numeroInicial: 1, numeroFinal: 5, justificativa: "Numeracao nao utilizada por falha no sistema" } });
+ok(r.status === 422 && /NF-e nº 1/.test(r.json.erro ?? ""), `não inutiliza faixa com NF-e emitida (${r.json?.erro})`);
+r = await L("/nfe/inutilizar", { body: { serie: 1, numeroInicial: 3, numeroFinal: 99, justificativa: "Numeracao nao utilizada por falha no sistema" } });
+ok(r.status === 200 && r.json.status === "INUTILIZADA", "faixa 3 a 99 inutilizada");
+r = await L("/nfe/inutilizacoes");
+ok(!r.json.sobras.some((x) => x.inicial <= 99) && r.json.historico.length === 1 && r.json.historico[0].numero_final === 99, "sem sobras e com histórico");
+ok((await L("/tenant/numeracao/inutilizacoes")).json.historico.length === 0, "inutilização da NF-e não aparece na da NFC-e");
+
+// ----- NFS-e (nota de serviço) -----
+r = await L("/nfse/config");
+ok(r.status === 200 && r.json.avisos.some((a) => /inscrição municipal/.test(a)) && r.json.motivos["2"] === "Serviço não prestado", "config da NFS-e pede a inscrição municipal");
+ok((await L("/nfse/config", { method: "PUT", body: { im: "1.234.567-8" } })).status === 200 && (await L("/nfse/config")).json.im === "12345678", "inscrição municipal salva");
+ok((await L("/nfse/servicos", { body: { descricao: "Conserto", ctribNac: "1401" } })).status === 400, "serviço com código de 4 dígitos recusado");
+const serv = (await L("/nfse/servicos", { body: { descricao: "Manutenção de computadores", ctribNac: "14.01.01", valorCent: 25000, aliquotaIss: 2 } })).json.id;
+const servRuim = (await L("/nfse/servicos", { body: { descricao: "Serviço código inexistente", ctribNac: "000000" } })).json.id;
+ok(serv && (await L("/nfse/servicos")).json.servicos.find((x) => x.id === serv)?.ctrib_nac === "140101", "serviço cadastrado (código normalizado)");
+const toma = { documento: "11222333000181", nome: "Cliente Atacado Ltda", email: "compras@cliente.test", cep: "01001-000", logradouro: "Praça da Sé", numero: "100", bairro: "Sé", municipio: "São Paulo", codigoIbge: "3550308", uf: "SP" };
+r = await L("/nfse", { body: { tomador: toma, valorCent: 30000 } });
+const s0 = r.json.id;
+r = await L(`/nfse/${s0}/emitir`, { method: "POST" });
+ok(!r.json.ok && /Escolha o serviço/.test(r.json.mensagem), "sem serviço escolhido: não emite");
+r = await L("/nfse", { body: { tomador: toma, servicoId: serv, descricao: "Formatação e limpeza de 3 computadores", valorCent: 30000, descontoCent: 1000, issRetido: true, pedido: "OS-77", vencimento: dia(15) } });
+const s1 = r.json.id;
+r = await L(`/nfse/${s1}/emitir`, { method: "POST" });
+ok(r.json.ok && r.json.nota.status === "AUTORIZADA" && r.json.nota.numero === "1" && r.json.nota.codigo_verificacao && r.json.nota.total_cent === 29000, `NFS-e nº 1 autorizada (treino), R$ 290 (${r.json.mensagem ?? ""})`);
+let tn = (await L("/financeiro/titulos?tipo=RECEBER")).json.titulos.filter((t) => t.origem === "NFSE");
+ok(tn.length === 1 && tn[0].valor_cent === 29000 && tn[0].vencimento === dia(15) && tn[0].descricao === "NFS-e 1", "NFS-e a prazo lançada em Contas a receber");
+ok((await L(`/nfse/${s1}/xml`)).status === 200 && (await L(`/nfse/${s1}/pdf`)).status === 404, "XML disponível; sem PDF no modo treino");
+ok((await L(`/nfse/${s1}`, { method: "PUT", body: { tomador: toma } })).status === 409, "NFS-e autorizada não pode ser alterada");
+ok((await L(`/nfse/${s1}/cancelar`, { body: { codigo: "1", motivo: "curto" } })).status === 400, "motivo curto recusado");
+r = await L(`/nfse/${s1}/cancelar`, { body: { codigo: "2", motivo: "Serviço não foi realizado, cliente desistiu" } });
+ok(r.json.ok && r.json.nota.status === "CANCELADA", "NFS-e cancelada");
+tn = (await L("/financeiro/titulos?tipo=RECEBER&status=TODOS")).json.titulos.filter((t) => t.origem === "NFSE");
+ok(tn.length === 0 || tn.every((t) => t.status === "CANCELADO"), "cancelada: parcela cancelada no Financeiro");
+r = await L("/nfse", { body: { tomador: toma, servicoId: servRuim, valorCent: 5000 } });
+const s2 = r.json.id;
+r = await L(`/nfse/${s2}/emitir`, { method: "POST" });
+ok(!r.json.ok && r.json.status === "REJEITADA" && /inexistente/.test(r.json.mensagem), "rejeitada (simulada) pela prefeitura");
+ok((await L(`/nfse/${s2}`, { method: "PUT", body: { tomador: toma, servicoId: serv, valorCent: 5000 } })).status === 200 && (await L(`/nfse/${s2}/emitir`, { method: "POST" })).json.nota.numero === "2", "corrigida e emitida como nº 2");
+r = await L("/nfse", { body: { servicoId: serv, valorCent: 8000 } });
+r = await L(`/nfse/${r.json.id}/emitir`, { method: "POST" });
+ok(r.json.ok && !r.json.nota.toma_doc, "NFS-e para consumidor não identificado");
+r = await L("/nfse", { body: { tomador: { ...toma, logradouro: "", cep: "" }, servicoId: serv, valorCent: 8000 } });
+r = await L(`/nfse/${r.json.id}/emitir`, { method: "POST" });
+ok(!r.json.ok && /endereço/.test(r.json.mensagem), "tomador CNPJ sem endereço: recusada pelo PDV");
+ok((await L("/nfse?q=Atacado")).json.notas.length >= 3 && (await L(`/nfse/${s0}/descartar`, { method: "POST" })).json.ok, "busca e descarte");
+ok((await L("/nfe/clientes?q=Atacado")).json.clientes[0]?.codigo_ibge === "3550308", "tomador continua com o endereço no cadastro");
+
 // Produção: NF-e soma com a NFC-e na franquia do plano
 ok((await L("/tenant", { method: "PUT", body: { ie: "123456789", devnotaCompanyUuid: crypto.randomUUID(), ambiente: "PRODUCAO" } })).status === 200, "loja em produção (plano Básico: 0 notas no mês)");
 d1Local([
@@ -158,15 +213,19 @@ d1Local([
 	`INSERT INTO nfe_docs (tenant_id, id, ambiente, serie, numero, status, natureza, total_cent, dados_json, autorizado_em) VALUES ('${tid}', 'nfe-p1-${sfx}', 'PRODUCAO', 1, 1, 'AUTORIZADA', 'VENDA', 100, '{}', strftime('%Y-%m-%dT%H:%M:%fZ','now'));`,
 	`INSERT INTO nfe_docs (tenant_id, id, ambiente, serie, numero, status, natureza, total_cent, dados_json, autorizado_em) VALUES ('${tid}', 'nfe-p2-${sfx}', 'PRODUCAO', 1, 2, 'CANCELADA', 'VENDA', 100, '{}', strftime('%Y-%m-%dT%H:%M:%fZ','now'));`,
 	`INSERT INTO nfe_docs (tenant_id, id, ambiente, serie, numero, status, natureza, total_cent, dados_json) VALUES ('${tid}', 'nfe-p3-${sfx}', 'HOMOLOGACAO', 1, 3, 'AUTORIZADA', 'VENDA', 100, '{}');`,
+	`INSERT INTO nfse_docs (tenant_id, id, ambiente, status, descricao, total_cent, dados_json, autorizado_em) VALUES ('${tid}', 'nfse-p1-${sfx}', 'PRODUCAO', 'AUTORIZADA', 'x', 100, '{}', strftime('%Y-%m-%dT%H:%M:%fZ','now'));`,
 ].join("\n"));
 r = await L("/tenant/nfce-creditos");
-ok(r.json.cota.usadas === 2, `NF-e de produção (autorizada e cancelada) contam na franquia; homologação não (${JSON.stringify(r.json.cota)})`);
+ok(r.json.cota.usadas === 3, `NF-e (autorizada e cancelada) e NFS-e de produção contam na franquia; homologação não (${JSON.stringify(r.json.cota)})`);
 r = await L("/nfe/config");
-ok(r.json.cota.usadas === 2 && r.json.cota.disponivel === 0 && r.json.avisos.some((a) => /ACBr/.test(a)), "tela da NF-e mostra a cota única e o aviso do emissor");
+ok(r.json.cota.usadas === 3 && r.json.cota.disponivel === 0 && r.json.avisos.some((a) => /ACBr/.test(a)), "tela da NF-e mostra a cota única e o aviso do emissor");
 r = await L("/nfe", { body: { ...nota1, pagamento: { tipo: "AVISTA", forma: "PIX", parcelas: [] } } });
 const np = r.json.id;
 r = await L(`/nfe/${np}/emitir`, { method: "POST" });
-ok(!r.json.ok && r.json.status === "SEM_NOTAS" && /NFC-e e NF-e somam/.test(r.json.mensagem) && r.json.nota.numero === null, `sem notas no plano: NF-e bloqueada antes de gastar número (${r.json.status})`);
+ok(!r.json.ok && r.json.status === "SEM_NOTAS" && /NFC-e, NF-e e NFS-e somam/.test(r.json.mensagem) && r.json.nota.numero === null, `sem notas no plano: NF-e bloqueada antes de gastar número (${r.json.status})`);
+r = await L("/nfse", { body: { servicoId: serv, valorCent: 8000 } });
+r = await L(`/nfse/${r.json.id}/emitir`, { method: "POST" });
+ok(!r.json.ok && r.json.status === "SEM_NOTAS", "sem notas no plano: NFS-e bloqueada também");
 d1Local(`INSERT INTO nfce_creditos (id, tenant_id, origem, quantidade, usados, valor_cent, validade_dias, status, criado_em, ativado_em, expira_em) VALUES ('cr-${sfx}', '${tid}', 'CORTESIA', 1, 0, 0, 90, 'ATIVO', strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now','+90 days'));`);
 r = await L(`/nfe/${np}/emitir`, { method: "POST" });
 ok(!r.json.ok && r.json.status !== "SEM_NOTAS" && /ACBr|emissor/.test(r.json.mensagem), `com nota avulsa passa da cota e esbarra no emissor DevNota (${r.json.mensagem})`);

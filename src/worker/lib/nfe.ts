@@ -61,6 +61,8 @@ export const nfeDadosSchema = z.object({
 		})
 		.default({ tipo: "AVISTA", forma: "DINHEIRO", parcelas: [] }),
 	informacoes: z.string().trim().max(2000).nullish(),
+	/** DIFAL (consumidor final de outro estado, regime normal): alíquota interna e FCP da UF de destino. */
+	difal: z.object({ pICMSUFDest: z.number().min(0).max(40), pFCPUFDest: z.number().min(0).max(5).default(0), baseDupla: z.boolean().default(false) }).nullish(),
 	/** Baixa os produtos do estoque quando a nota é autorizada (devolve se cancelar). */
 	baixarEstoque: z.boolean().default(true),
 	/** Venda a prazo: lança as parcelas em Contas a receber (adicional Financeiro). */
@@ -148,6 +150,7 @@ export function payloadNfe(
 			duplicatas: d.pagamento.parcelas.map((p, k) => ({ numero: String(k + 1).padStart(3, "0"), vencimento: p.vencimento, valor: p.valorCent / 100 })),
 		},
 		informacoesComplementares: d.informacoes ?? null,
+		difal: d.difal ?? null,
 	};
 }
 
@@ -157,4 +160,4 @@ export const podeCancelarNfe = (autorizadoEm: string | null, agora = Date.now())
 	!!autorizadoEm && agora - Date.parse(autorizadoEm) <= PRAZO_CANCELAMENTO_NFE_H * 3600e3;
 
 export const MSG_SEM_NOTAS_NFE =
-	"As notas do plano deste mês acabaram (NFC-e e NF-e somam na mesma franquia) e não há notas avulsas. O gerente compra mais notas em Configurações › Plano (Pix, liberação na hora) e depois emite esta NF-e.";
+	"As notas do plano deste mês acabaram (NFC-e, NF-e e NFS-e somam na mesma franquia) e não há notas avulsas. O gerente compra mais notas em Configurações › Plano (Pix, liberação na hora) e depois emite esta NF-e.";

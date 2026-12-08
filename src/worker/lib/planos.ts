@@ -29,7 +29,7 @@ export interface TabelaPlanos {
 
 export type CodigoModulo = "FINANCEIRO" | "NOTAS";
 export const CODIGOS_MODULO: CodigoModulo[] = ["FINANCEIRO", "NOTAS"];
-export const NOME_MODULO: Record<CodigoModulo, string> = { FINANCEIRO: "Financeiro", NOTAS: "Nota fiscal NF-e" };
+export const NOME_MODULO: Record<CodigoModulo, string> = { FINANCEIRO: "Financeiro", NOTAS: "Notas fiscais NF-e e NFS-e" };
 /** Adicionais já disponíveis para contratar. */
 export const MODULOS_DISPONIVEIS: CodigoModulo[] = ["FINANCEIRO", "NOTAS"];
 

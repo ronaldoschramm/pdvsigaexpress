@@ -507,10 +507,37 @@ const TPAG_NFE: Record<string, string> = {
 /** Texto obrigatório no DANFE das empresas do Simples Nacional (ME/EPP). */
 export const TEXTO_SIMPLES = "DOCUMENTO EMITIDO POR ME OU EPP OPTANTE PELO SIMPLES NACIONAL. NAO GERA DIREITO A CREDITO FISCAL DE IPI.";
 
-/** CFOP da venda dentro do estado (5xxx) → para outro estado (6xxx). 5405 (ST já retido) vira 6404. */
-export function cfopInterestadual(cfop: string): string {
+/**
+ * CFOP da venda dentro do estado (5xxx) → para outro estado (6xxx). 5405 (ST já retido) vira 6404.
+ * Não contribuinte de outro estado: 6107 (produção própria) ou 6108 (revenda).
+ */
+export function cfopInterestadual(cfop: string, naoContribuinte = false): string {
+	if (naoContribuinte) return cfop === "5101" || cfop === "6101" ? "6107" : "6108";
 	if (cfop === "5405") return "6404";
 	return /^5\d{3}$/.test(cfop) ? `6${cfop.slice(1)}` : cfop;
+}
+
+const SUL_SUDESTE_SEM_ES = new Set(["PR", "SC", "RS", "SP", "RJ", "MG"]);
+/**
+ * Alíquota interestadual do ICMS: 4% para importados (origem 1, 2, 3 e 8; Res. Senado 13/2012);
+ * 7% do Sul/Sudeste (menos ES) para Norte, Nordeste, Centro-Oeste e ES; 12% nos demais casos.
+ */
+export function aliquotaInterestadual(ufOrigem: string, ufDestino: string, origem: number): number {
+	if ([1, 2, 3, 8].includes(origem)) return 4;
+	return SUL_SUDESTE_SEM_ES.has(ufOrigem) && !SUL_SUDESTE_SEM_ES.has(ufDestino) ? 7 : 12;
+}
+
+/**
+ * DIFAL do item (centavos). Base única: (base) × (interna − interestadual). Base dupla (LC 190/2022):
+ * tira o ICMS da origem, "põe por dentro" a alíquota do destino e desconta o ICMS da origem.
+ */
+export function calcularDifal(baseCent: number, pInter: number, pDest: number, pFcp: number, baseDupla: boolean) {
+	const icmsOrigem = sobre(baseCent, pInter);
+	if (!baseDupla) {
+		return { vBC: baseCent, vICMSUFDest: Math.max(sobre(baseCent, pDest - pInter), 0), vFCP: sobre(baseCent, pFcp) };
+	}
+	const base = Math.round((baseCent - icmsOrigem) / (1 - (pDest + pFcp) / 100));
+	return { vBC: base, vICMSUFDest: Math.max(sobre(base, pDest) - icmsOrigem, 0), vFCP: sobre(base, pFcp) };
 }
 
 /** Divide um valor (centavos) entre os itens, proporcional ao valor de cada um; os centavos que sobram vão para os maiores. */
@@ -556,8 +583,11 @@ export function montarNfeAcbr(p: NfePayload, ambiente: AmbienteAcbr, agora = new
 	if (indIEDest === 1 && !ie) return { erro: "Destinatário contribuinte do ICMS: informe a Inscrição Estadual (ou marque isento/não contribuinte)" };
 	const indFinal = indIEDest === 9 ? 1 : p.indFinal;
 	const interestadual = e.uf !== p.emitente.uf;
-	if (interestadual && indFinal === 1 && indIEDest === 9) {
-		return { erro: "Venda para consumidor final (não contribuinte) de outro estado exige o cálculo do DIFAL, que o PDV ainda não faz. Fale com o contador." };
+	// Não contribuinte de outro estado: DIFAL. Regime normal destaca o grupo ICMSUFDest em cada item;
+	// Simples/MEI não informam o grupo (recolhem o DIFAL por guia, quando o estado cobra).
+	const temDifal = interestadual && indFinal === 1 && indIEDest === 9 && crt === 3;
+	if (temDifal && !(p.difal && p.difal.pICMSUFDest > 0)) {
+		return { erro: `Venda para consumidor final de outro estado (${e.uf}): informe a alíquota interna do ICMS de lá para o cálculo do DIFAL (confira com o contador)` };
 	}
 
 	// Frete rateado nos itens (entra no vNF e nas bases)
@@ -569,16 +599,35 @@ export function montarNfeAcbr(p: NfePayload, ambiente: AmbienteAcbr, agora = new
 	const det = [];
 	let vProd = 0;
 	let vDesc = 0;
-	const t = { vBC: 0, vICMS: 0, vPIS: 0, vCOFINS: 0, vBCIBSCBS: 0, vIBSUF: 0, vIBSMun: 0, vCBS: 0 };
+	const t = { vBC: 0, vICMS: 0, vPIS: 0, vCOFINS: 0, vBCIBSCBS: 0, vIBSUF: 0, vIBSMun: 0, vCBS: 0, vICMSUFDest: 0, vFCPUFDest: 0 };
 	let temIbsCbs = false;
 	for (const [k, i] of p.itens.entries()) {
 		const bruto = brutos[k];
+		// Para outro estado o ICMS próprio usa a alíquota interestadual, não a interna do perfil
+		const pInter = interestadual ? aliquotaInterestadual(p.emitente.uf, e.uf, i.origem) : null;
 		const desc = cent(i.desconto);
 		if (desc > bruto) return { erro: `Item ${i.seq} (${i.descricao}): desconto maior que o valor do item` };
 		const frete = fretes[k];
 		const falha = (x: string) => ({ erro: `Item ${i.seq} (${i.descricao}): ${x}` });
-		const icms = grupoIcms(crt, i.csosnCst, i.origem, bruto - desc + frete, i.icmsPct);
+		const icms = grupoIcms(crt, i.csosnCst, i.origem, bruto - desc + frete, pInter ?? i.icmsPct);
 		if ("erro" in icms) return falha(icms.erro);
+		let icmsUfDest: Record<string, unknown> | null = null;
+		if (temDifal) {
+			const dif = p.difal!;
+			const c = calcularDifal(bruto - desc + frete, pInter!, dif.pICMSUFDest, dif.pFCPUFDest || 0, dif.baseDupla);
+			icmsUfDest = {
+				vBCUFDest: reais(c.vBC),
+				...(dif.pFCPUFDest > 0 ? { vBCFCPUFDest: reais(c.vBC), pFCPUFDest: pct4(dif.pFCPUFDest) } : {}),
+				pICMSUFDest: pct4(dif.pICMSUFDest),
+				pICMSInter: pInter,
+				pICMSInterPart: 100,
+				...(dif.pFCPUFDest > 0 ? { vFCPUFDest: reais(c.vFCP) } : {}),
+				vICMSUFDest: reais(c.vICMSUFDest),
+				vICMSUFRemet: 0,
+			};
+			t.vICMSUFDest += c.vICMSUFDest;
+			if (dif.pFCPUFDest > 0) t.vFCPUFDest += c.vFCP;
+		}
 		const basePis = bruto - desc + frete - icms.vICMS;
 		const pis = grupoPisCofins(i.pisCofinsCst, "PIS", crt, basePis, p.emitente.pisPct);
 		if ("erro" in pis) return falha(pis.erro);
@@ -604,7 +653,7 @@ export function montarNfeAcbr(p: NfePayload, ambiente: AmbienteAcbr, agora = new
 		vProd += bruto;
 		vDesc += desc;
 		const gtin = gtinValido(i.ean) ? i.ean!.trim() : "SEM GTIN";
-		const cfop = interestadual ? cfopInterestadual(i.cfop) : i.cfop;
+		const cfop = interestadual ? cfopInterestadual(i.cfop, indFinal === 1 && indIEDest === 9) : i.cfop;
 		det.push({
 			nItem: k + 1,
 			prod: {
@@ -626,7 +675,7 @@ export function montarNfeAcbr(p: NfePayload, ambiente: AmbienteAcbr, agora = new
 				...(desc > 0 ? { vDesc: reais(desc) } : {}),
 				indTot: 1,
 			},
-			imposto: { ICMS: icms.grupo, PIS: pis.grupo, COFINS: cofins.grupo, ...(ibsCbs ? { IBSCBS: ibsCbs } : {}) },
+			imposto: { ICMS: icms.grupo, ...(icmsUfDest ? { ICMSUFDest: icmsUfDest } : {}), PIS: pis.grupo, COFINS: cofins.grupo, ...(ibsCbs ? { IBSCBS: ibsCbs } : {}) },
 		});
 	}
 	const vNF = vProd - vDesc + freteCent;
@@ -725,7 +774,10 @@ export function montarNfeAcbr(p: NfePayload, ambiente: AmbienteAcbr, agora = new
 				det,
 				total: {
 					ICMSTot: {
-						vBC: reais(t.vBC), vICMS: reais(t.vICMS), vICMSDeson: 0, vFCP: 0, vBCST: 0, vST: 0, vFCPST: 0, vFCPSTRet: 0,
+						vBC: reais(t.vBC), vICMS: reais(t.vICMS), vICMSDeson: 0,
+						// DIFAL: pago pela loja à UF de destino, não entra no total da nota
+						...(temDifal ? { vFCPUFDest: reais(t.vFCPUFDest), vICMSUFDest: reais(t.vICMSUFDest), vICMSUFRemet: 0 } : {}),
+						vFCP: 0, vBCST: 0, vST: 0, vFCPST: 0, vFCPSTRet: 0,
 						vProd: reais(vProd), vFrete: reais(freteCent), vSeg: 0, vDesc: reais(vDesc), vII: 0, vIPI: 0, vIPIDevol: 0,
 						vPIS: reais(t.vPIS), vCOFINS: reais(t.vCOFINS), vOutro: 0, vNF: reais(vNF),
 					},
@@ -752,6 +804,7 @@ export function montarNfeAcbr(p: NfePayload, ambiente: AmbienteAcbr, agora = new
 			},
 		},
 		totalCent: vNF,
+		difalCent: temDifal ? t.vICMSUFDest + t.vFCPUFDest : 0,
 	};
 }
 
@@ -991,6 +1044,246 @@ export class AcbrProvider implements FiscalProvider {
 }
 
 // ---------------------------------------------------------------------------
+// NFS-e (DPS do padrão nacional) — adicional de notas
+// ---------------------------------------------------------------------------
+
+/** NFS-e: token separado (escopo "nfse"). */
+export const ACBR_ESCOPO_NFSE = "empresa nfse";
+
+/** Situação perante o Simples para a configuração da NFS-e: 1 não optante, 2 MEI, 3 ME/EPP. */
+export const opSimpNac = (regime: string) => (regime === "MEI" ? 2 : regime === "SIMPLES" ? 3 : 1);
+
+export interface NfsePayload {
+	referencia: string;
+	emitente: { cnpj: string; uf: string; codigoMunicipio: string | null; im?: string | null };
+	tomador: {
+		documento: string; nome: string; email?: string | null; fone?: string | null; im?: string | null;
+		endereco?: { logradouro: string; numero: string; complemento?: string | null; bairro: string; codigoIbge: string; cep: string } | null;
+	} | null;
+	servico: { descricao: string; cTribNac: string; cTribMun?: string | null; cnae?: string | null; cnbs?: string | null; aliquotaIss?: number | null };
+	/** Valores em reais. */
+	valor: number;
+	desconto: number;
+	issRetido: boolean;
+	/** Município onde o serviço foi prestado (padrão: o da loja). */
+	municipioPrestacao?: string | null;
+	pedido?: string | null;
+	informacoesComplementares?: string | null;
+}
+
+/** Pedido de emissão da DPS (POST /nfse/dps). Sem chamar ninguém: testável no Node. */
+export function montarDpsAcbr(p: NfsePayload, ambiente: AmbienteAcbr, agora = new Date()) {
+	const cMun = p.emitente.codigoMunicipio ?? "";
+	if (!/^\d{7}$/.test(cMun)) return { erro: "Falta o código IBGE do município da loja: preencha o Cadastro fiscal" };
+	const s = p.servico;
+	if (!/^\d{6}$/.test(s.cTribNac)) return { erro: "Código de tributação nacional do serviço precisa ter 6 números (item, subitem e desdobro da LC 116; ex.: 140101)" };
+	if (!s.descricao.trim()) return { erro: "Descreva o serviço prestado" };
+	const valor = cent(p.valor);
+	const desconto = cent(p.desconto || 0);
+	if (!(valor > 0)) return { erro: "Informe o valor do serviço" };
+	if (desconto < 0 || desconto >= valor) return { erro: "Desconto precisa ser menor que o valor do serviço" };
+	const t = p.tomador;
+	const doc = (t?.documento ?? "").replace(/\D/g, "");
+	if (t && doc && doc.length !== 11 && doc.length !== 14) return { erro: "CPF ou CNPJ do tomador inválido" };
+	if (t && doc && !t.nome.trim()) return { erro: "Informe o nome do tomador" };
+	if (doc.length === 14 && !t?.endereco) return { erro: "Tomador com CNPJ: informe o endereço" };
+	if (p.issRetido && doc.length !== 14) return { erro: "ISS retido só quando o tomador é empresa (CNPJ)" };
+	const e = t?.endereco;
+	if (e && (!/^\d{7}$/.test(e.codigoIbge) || e.cep.replace(/\D/g, "").length !== 8 || !e.logradouro.trim() || !e.numero.trim() || !e.bairro.trim())) {
+		return { erro: "Endereço do tomador incompleto (CEP, rua, número, bairro e cidade)" };
+	}
+	const fone = (t?.fone ?? "").replace(/\D/g, "");
+	const compl = [p.informacoesComplementares?.trim()].filter(Boolean).join(" ").slice(0, 2000);
+	return {
+		pedido: {
+			provedor: "padrao",
+			ambiente: tpAmbTexto(ambiente),
+			referencia: p.referencia,
+			infDPS: {
+				tpAmb: ambiente === "prod" ? 1 : 2,
+				dhEmi: dataHoraSefaz(p.emitente.uf, agora),
+				verAplic: "PDV SigaExpress",
+				prest: { CNPJ: p.emitente.cnpj },
+				...(doc
+					? {
+							toma: {
+								...(doc.length === 11 ? { CPF: doc } : { CNPJ: doc }),
+								xNome: t!.nome.trim().slice(0, 150),
+								...(t!.im ? { IM: t!.im.replace(/\D/g, "") } : {}),
+								...(e
+									? { end: { endNac: { cMun: e.codigoIbge, CEP: e.cep.replace(/\D/g, "") }, xLgr: e.logradouro.trim().slice(0, 255), nro: e.numero.trim().slice(0, 60), ...(e.complemento?.trim() ? { xCpl: e.complemento.trim().slice(0, 156) } : {}), xBairro: e.bairro.trim().slice(0, 60) } }
+									: {}),
+								...(fone.length >= 10 ? { fone } : {}),
+								...(t!.email?.trim() ? { email: t!.email.trim().slice(0, 80) } : {}),
+							},
+						}
+					: {}),
+				serv: {
+					locPrest: { cLocPrestacao: p.municipioPrestacao && /^\d{7}$/.test(p.municipioPrestacao) ? p.municipioPrestacao : cMun },
+					cServ: {
+						cTribNac: s.cTribNac,
+						...(s.cTribMun ? { cTribMun: s.cTribMun } : {}),
+						...(s.cnae ? { CNAE: s.cnae.replace(/\D/g, "") } : {}),
+						...(s.cnbs ? { cNBS: s.cnbs.replace(/\D/g, "") } : {}),
+						xDescServ: s.descricao.trim().slice(0, 2000),
+					},
+					...(compl || p.pedido ? { infoCompl: { ...(p.pedido ? { xPed: p.pedido.slice(0, 15) } : {}), ...(compl ? { xInfComp: compl } : {}) } } : {}),
+				},
+				valores: {
+					vServPrest: { vServ: reais(valor) },
+					...(desconto > 0 ? { vDescCondIncond: { vDescIncond: reais(desconto) } } : {}),
+					trib: {
+						tribMun: {
+							tribISSQN: 1,
+							tpRetISSQN: p.issRetido ? 2 : 1,
+							...(s.aliquotaIss != null && s.aliquotaIss > 0 ? { pAliq: pct4(s.aliquotaIss) } : {}),
+						},
+						// Decreto 8.264/2014: sem valor estimado de tributos
+						totTrib: { indTotTrib: 0 },
+					},
+				},
+			},
+		},
+		totalCent: valor - desconto,
+	};
+}
+
+interface NfseAcbr {
+	id?: string;
+	status?: string; // processando | autorizada | negada | cancelada | substituida | erro
+	numero?: string;
+	codigo_verificacao?: string;
+	link_url?: string;
+	mensagens?: { codigo?: string; descricao?: string; correcao?: string }[];
+	cancelamento?: { status?: string; mensagens?: { codigo?: string; descricao?: string }[] };
+}
+
+export type NfseResultado =
+	| { status: "AUTORIZADA"; id: string; numero: string | null; codigoVerificacao: string | null; link: string | null; xml?: string }
+	| { status: "PROCESSANDO"; id?: string }
+	| { status: "REJEITADA"; codigo: string; motivo: string };
+
+const msgs = (m: NfseAcbr["mensagens"]) => (m ?? []).map((x) => [x.codigo, x.descricao, x.correcao ? `Como corrigir: ${x.correcao}` : ""].filter(Boolean).join(" - ")).join("\n");
+
+export class AcbrNfseProvider {
+	readonly nome = "ACBr";
+	private readonly api: ClienteAcbr;
+	private readonly cnpj: string;
+	private readonly esperas: number[];
+	constructor(api: ClienteAcbr, cnpj: string, esperas = ESPERAS) {
+		this.api = api;
+		this.cnpj = cnpj;
+		this.esperas = esperas;
+	}
+
+	private async resultado(d: NfseAcbr): Promise<NfseResultado> {
+		if (d.status === "processando" || !d.status) return { status: "PROCESSANDO", id: d.id };
+		if (d.status === "autorizada") {
+			const xml = d.id ? await this.obterXml(d.id).catch(() => null) : null;
+			return { status: "AUTORIZADA", id: d.id ?? "", numero: d.numero ?? null, codigoVerificacao: d.codigo_verificacao ?? null, link: d.link_url ?? null, ...(xml ? { xml } : {}) };
+		}
+		return { status: "REJEITADA", codigo: d.mensagens?.[0]?.codigo ?? d.status, motivo: msgs(d.mensagens) || (d.status === "negada" ? "NFS-e negada pela prefeitura" : "Erro na emissão da NFS-e") };
+	}
+
+	async emitir(p: NfsePayload): Promise<NfseResultado> {
+		const m = montarDpsAcbr(p, this.api.creds.ambiente);
+		if ("erro" in m) return { status: "REJEITADA", codigo: "PDV", motivo: m.erro! };
+		let r = await this.api.call("POST", "/nfse/dps", m.pedido);
+		if (r.status >= 500) throw new Error(`Ambiente criptografado indisponível (HTTP ${r.status})`);
+		if (r.status >= 400) {
+			// Mesma nota já enviada (referência repetida): continua pela que está viva
+			const q = new URLSearchParams({ cpf_cnpj: this.cnpj, ambiente: tpAmbTexto(this.api.creds.ambiente), referencia: p.referencia, $top: "10" });
+			const l = await this.api.call("GET", `/nfse?${q}`);
+			const lista = l.status === 200 && Array.isArray(l.json.data) ? (l.json.data as NfseAcbr[]) : [];
+			const viva = lista.find((d) => d.status === "autorizada" || d.status === "processando");
+			if (viva) return this.aguardar(await this.resultado(viva));
+			if (lista.length) r = await this.api.call("POST", "/nfse/dps", { ...m.pedido, referencia: `${p.referencia}-${Date.now().toString(36)}` });
+			if (r.status >= 500) throw new Error(`Ambiente criptografado indisponível (HTTP ${r.status})`);
+			if (r.status >= 400) return { status: "REJEITADA", codigo: codigoErro(r) ?? String(r.status), motivo: mensagemErro(r) };
+		}
+		return this.aguardar(await this.resultado(r.json as NfseAcbr));
+	}
+
+	private async aguardar(r: NfseResultado): Promise<NfseResultado> {
+		for (const espera of this.esperas) {
+			if (r.status !== "PROCESSANDO" || !r.id) break;
+			await sleep(espera);
+			r = await this.consultar(r.id);
+		}
+		return r;
+	}
+
+	async consultar(id: string): Promise<NfseResultado> {
+		const r = await this.api.call("GET", `/nfse/${encodeURIComponent(id)}`);
+		if (r.status >= 500 || r.status === 429) return { status: "PROCESSANDO", id };
+		if (r.status >= 400) return { status: "REJEITADA", codigo: String(r.status), motivo: mensagemErro(r) };
+		return this.resultado(r.json as NfseAcbr);
+	}
+
+	async obterXml(id: string): Promise<string | null> {
+		const r = await this.api.call("GET", `/nfse/${encodeURIComponent(id)}/xml`, undefined, "application/xml");
+		const t = r.texto.trim();
+		return r.status === 200 && t.startsWith("<") ? t : null;
+	}
+
+	async obterPdf(id: string): Promise<ArrayBuffer | null> {
+		return this.api.binario(`/nfse/${encodeURIComponent(id)}/pdf`);
+	}
+
+	/** Cancelamento: código do motivo do padrão nacional (1 erro na emissão, 2 serviço não prestado, 4 duplicidade, 9 outros). */
+	async cancelar(id: string, codigo: string, motivo: string): Promise<CancelResultado> {
+		const r = await this.api.call("POST", `/nfse/${encodeURIComponent(id)}/cancelamento`, { codigo, motivo });
+		if (r.status >= 500) throw new Error(`Ambiente criptografado indisponível (HTTP ${r.status})`);
+		if (r.status >= 400) return { status: "RECUSADO", motivo: mensagemErro(r) };
+		let c = r.json as { status?: string; mensagens?: { codigo?: string; descricao?: string }[] };
+		for (const espera of this.esperas) {
+			if (c.status !== "pendente") break;
+			await sleep(espera);
+			const g = await this.api.call("GET", `/nfse/${encodeURIComponent(id)}/cancelamento`);
+			if (g.status === 200) c = g.json as typeof c;
+		}
+		return this.cancelamento(c, id);
+	}
+
+	async consultarCancelamento(id: string): Promise<CancelResultado> {
+		const g = await this.api.call("GET", `/nfse/${encodeURIComponent(id)}/cancelamento`);
+		if (g.status >= 500 || g.status === 429) return { status: "PROCESSANDO", protocolo: id };
+		if (g.status >= 400) return { status: "RECUSADO", motivo: mensagemErro(g) };
+		return this.cancelamento(g.json as { status?: string; mensagens?: { codigo?: string; descricao?: string }[] }, id);
+	}
+
+	private cancelamento(c: { status?: string; mensagens?: { codigo?: string; descricao?: string }[] }, id: string): CancelResultado {
+		if (c.status === "concluido") return { status: "CANCELADA", protocolo: id };
+		if (c.status === "pendente") return { status: "PROCESSANDO", protocolo: id };
+		return { status: "RECUSADO", motivo: msgs(c.mensagens) || "Cancelamento recusado pela prefeitura" };
+	}
+}
+
+/** NFS-e do modo treino: autoriza na hora. Código 000000 simula uma rejeição. */
+export class MockNfseProvider {
+	readonly nome = "simulado";
+	async emitir(p: NfsePayload): Promise<NfseResultado> {
+		const m = montarDpsAcbr(p, "hom");
+		if ("erro" in m) return { status: "REJEITADA", codigo: "PDV", motivo: m.erro! };
+		if (p.servico.cTribNac === "000000") return { status: "REJEITADA", codigo: "E0310", motivo: "Código de tributação nacional inexistente" };
+		const id = `sim_${Date.now().toString(36)}`;
+		return { status: "AUTORIZADA", id, numero: null, codigoVerificacao: id.slice(-8).toUpperCase(), link: null, xml: `<?xml version="1.0" encoding="UTF-8"?>\n<!-- NFS-e SIMULADA (modo treino): sem valor fiscal -->\n<NFSe simulado="true"><id>${id}</id></NFSe>` };
+	}
+	async consultar(): Promise<NfseResultado> {
+		return { status: "PROCESSANDO" };
+	}
+	async cancelar(): Promise<CancelResultado> {
+		return { status: "CANCELADA", protocolo: `MOCKCANC${Date.now()}` };
+	}
+	async consultarCancelamento(id: string): Promise<CancelResultado> {
+		return { status: "CANCELADA", protocolo: id };
+	}
+	async obterPdf(): Promise<ArrayBuffer | null> {
+		return null;
+	}
+}
+
+// ---------------------------------------------------------------------------
 // Cadastro da empresa, configuração da NFC-e (CSC) e certificado
 // ---------------------------------------------------------------------------
 
@@ -1041,6 +1334,23 @@ export const acbrAdmin = {
 	/** Liga a NF-e da empresa neste ambiente (regime tributário). Não precisa de CSC. */
 	async configurarNfe(api: ClienteAcbr, cnpj: string, crt: 1 | 3 | 4) {
 		await api.exigir("PUT", `/empresas/${cnpj}/nfe`, { CRT: crt, ambiente: tpAmbTexto(api.creds.ambiente) });
+	},
+
+	/** Liga a NFS-e da empresa neste ambiente (situação no Simples), com numeração automática pela ACBr. */
+	async configurarNfse(api: ClienteAcbr, cnpj: string, opSimp: number) {
+		await api.exigir("PUT", `/empresas/${cnpj}/nfse`, {
+			ambiente: tpAmbTexto(api.creds.ambiente),
+			numeracao_automatica: true,
+			regTrib: { opSimpNac: opSimp, ...(opSimp === 3 ? { regApTribSN: 1 } : {}), regEspTrib: 0 },
+		});
+	},
+
+	/** A prefeitura da cidade: provedor e se exige login próprio. */
+	async cidadeNfse(api: ClienteAcbr, codigoIbge: string) {
+		const r = await api.call("GET", `/nfse/cidades/${codigoIbge}`);
+		if (r.status !== 200) return null;
+		const j = r.json as { municipio?: string; provedor?: string; ambientes?: string[]; credenciais?: unknown[] };
+		return { municipio: j.municipio ?? "", provedor: j.provedor ?? "", ambientes: j.ambientes ?? [], credenciais: (j.credenciais ?? []).map((c) => (typeof c === "string" ? c : JSON.stringify(c))) };
 	},
 
 	/** Envia o certificado A1 (base64 + senha). Devolve a validade (AAAA-MM-DD). */
