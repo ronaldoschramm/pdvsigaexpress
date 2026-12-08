@@ -86,9 +86,10 @@ async function clienteAsaas(cli: ClienteAsaasLoja, p: { nome: string; doc: strin
  */
 export async function emitirCobrancaAsaas(
 	cli: ClienteAsaasLoja,
-	t: { id: string; descricao: string; valorCent: number; vencimento: string; nome: string; doc: string; email?: string | null; telefone?: string | null; multaPct: number; jurosMesPct: number },
+	t: { id: string; descricao: string; valorCent: number; vencimento: string; nome: string; doc: string; email?: string | null; telefone?: string | null; multaPct: number; jurosMesPct: number; customerId?: string },
 ) {
-	const customer = await clienteAsaas(cli, t);
+	// no carnê o cliente é o mesmo em todas as parcelas: busca uma vez só
+	const customer = t.customerId ?? (await clienteAsaas(cli, t));
 	const c = await chamarAsaas<CobrancaAsaas>(cli, "POST", "/payments", {
 		customer, billingType: "UNDEFINED", value: t.valorCent / 100, dueDate: t.vencimento, description: t.descricao.slice(0, 500),
 		externalReference: `fin:${t.id}`, fine: { value: t.multaPct }, interest: { value: t.jurosMesPct },
@@ -98,7 +99,7 @@ export async function emitirCobrancaAsaas(
 		chamarAsaas<{ payload?: string }>(cli, "GET", `/payments/${encodeURIComponent(c.id)}/pixQrCode`).catch(() => null),
 		chamarAsaas<{ identificationField?: string }>(cli, "GET", `/payments/${encodeURIComponent(c.id)}/identificationField`).catch(() => null),
 	]);
-	return { cobranca: c, pix: pix?.payload ?? null, linha: linha?.identificationField ?? null };
+	return { cobranca: c, pix: pix?.payload ?? null, linha: linha?.identificationField ?? null, customerId: customer };
 }
 
 /** Cadastra no Asaas da loja o aviso de pagamento (webhook) apontando para o PDV. */

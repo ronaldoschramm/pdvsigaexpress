@@ -63,14 +63,14 @@ const baixaSchema = z.object({
 	restanteEmAberto: z.boolean().default(false),
 });
 
-type Titulo = {
+export type Titulo = {
 	id: string; tipo: string; descricao: string; pessoa_nome: string | null; pessoa_doc: string | null; pessoa_email: string | null; pessoa_telefone: string | null;
 	customer_id: string | null; categoria_id: string | null; conta_id: string | null; valor_cent: number; vencimento: string; parcela: number; parcelas: number;
 	grupo_id: string | null; origem: string; origem_ref: string | null; status: string; pago_cent: number | null; pago_em: string | null;
 	multa_pct: number | null; juros_mes_pct: number | null; obs: string | null; criado_em: string;
 };
 
-const COLS_TITULO =
+export const COLS_TITULO =
 	"id, tipo, descricao, pessoa_nome, pessoa_doc, pessoa_email, pessoa_telefone, customer_id, categoria_id, conta_id, valor_cent, vencimento, parcela, parcelas, grupo_id, origem, origem_ref, status, pago_cent, pago_em, multa_pct, juros_mes_pct, obs, criado_em";
 
 async function config(tdb: TenantDb) {
@@ -81,7 +81,7 @@ async function config(tdb: TenantDb) {
 	);
 }
 
-async function titulo(tdb: TenantDb, id: string) {
+export async function titulo(tdb: TenantDb, id: string) {
 	const t = await tdb.first<Titulo>(`SELECT ${COLS_TITULO} FROM fin_titulos WHERE tenant_id = ?1 AND id = ?2`, id);
 	if (!t) throw new HTTPException(404, { message: "Conta não encontrada" });
 	return t;
@@ -169,7 +169,7 @@ async function inicioVendas(tdb: TenantDb, hoje: string) {
 }
 
 /** Registra a baixa: título pago, dinheiro na conta e, no fiado, a dívida do cliente diminui. */
-async function baixar(
+export async function baixar(
 	tdb: TenantDb,
 	t: Titulo,
 	b: { contaId: string; valorCent: number; data: string; forma: string; restanteEmAberto?: boolean },
@@ -249,6 +249,28 @@ async function contaDoAsaas(tdb: TenantDb, escolhida: string | null) {
 	const id = uuid();
 	await tdb.run("INSERT INTO fin_contas (tenant_id, id, nome, tipo) VALUES (?1, ?2, 'Asaas', 'CARTEIRA')", id);
 	return id;
+}
+
+/** Emite boleto/Pix de um título no Asaas da loja e guarda a cobrança. */
+async function emitirETravar(
+	tdb: TenantDb,
+	cli: NonNullable<Awaited<ReturnType<typeof asaasDaLoja>>>,
+	t: Titulo,
+	cfg: { multa_pct: number; juros_mes_pct: number },
+	customerId?: string,
+) {
+	const r = await emitirCobrancaAsaas(cli, {
+		id: t.id, descricao: `${t.descricao}${t.parcelas > 1 ? ` (${t.parcela}/${t.parcelas})` : ""}`, valorCent: t.valor_cent, vencimento: t.vencimento,
+		nome: t.pessoa_nome!, doc: t.pessoa_doc!, email: t.pessoa_email, telefone: t.pessoa_telefone,
+		multaPct: t.multa_pct ?? cfg.multa_pct, jurosMesPct: t.juros_mes_pct ?? cfg.juros_mes_pct, customerId,
+	});
+	const id = uuid();
+	await tdb.run(
+		`INSERT INTO fin_cobrancas (tenant_id, id, titulo_id, provedor, externo_id, valor_cent, vencimento, link, boleto_url, linha_digitavel, pix_copia_cola)
+		 VALUES (?1, ?2, ?3, 'ASAAS', ?4, ?5, ?6, ?7, ?8, ?9, ?10)`,
+		id, t.id, r.cobranca.id, t.valor_cent, t.vencimento, r.cobranca.invoiceUrl ?? null, r.cobranca.bankSlipUrl ?? null, r.linha, r.pix,
+	);
+	return { id, link: r.cobranca.invoiceUrl ?? null, boletoUrl: r.cobranca.bankSlipUrl ?? null, linha: r.linha, pix: r.pix, customerId: r.customerId };
 }
 
 /** Usado pelo webhook: baixa o título de uma cobrança paga (idempotente). */
@@ -486,19 +508,8 @@ export const financeiroRoutes = new Hono<AppEnv>()
 		if (ja) throw new HTTPException(409, { message: "Esta conta já tem boleto/Pix emitido" });
 		const cli = await asaasDaLoja(c.env, c.env.DB, tdb.tenantId);
 		if (!cli) throw new HTTPException(409, { message: "Ligue o Asaas da loja em Financeiro › Configurar para emitir boleto e Pix." });
-		const cfg = await config(tdb);
-		const r = await emitirCobrancaAsaas(cli, {
-			id: t.id, descricao: `${t.descricao}${t.parcelas > 1 ? ` (${t.parcela}/${t.parcelas})` : ""}`, valorCent: t.valor_cent, vencimento: t.vencimento,
-			nome: t.pessoa_nome, doc: t.pessoa_doc, email: t.pessoa_email, telefone: t.pessoa_telefone,
-			multaPct: t.multa_pct ?? cfg.multa_pct, jurosMesPct: t.juros_mes_pct ?? cfg.juros_mes_pct,
-		});
-		const id = uuid();
-		await tdb.run(
-			`INSERT INTO fin_cobrancas (tenant_id, id, titulo_id, provedor, externo_id, valor_cent, vencimento, link, boleto_url, linha_digitavel, pix_copia_cola)
-			 VALUES (?1, ?2, ?3, 'ASAAS', ?4, ?5, ?6, ?7, ?8, ?9, ?10)`,
-			id, t.id, r.cobranca.id, t.valor_cent, t.vencimento, r.cobranca.invoiceUrl ?? null, r.cobranca.bankSlipUrl ?? null, r.linha, r.pix,
-		);
-		return c.json({ ok: true, cobranca: { id, link: r.cobranca.invoiceUrl ?? null, boletoUrl: r.cobranca.bankSlipUrl ?? null, linha: r.linha, pix: r.pix } }, 201);
+		const r = await emitirETravar(tdb, cli, t, await config(tdb));
+		return c.json({ ok: true, cobranca: r }, 201);
 	})
 
 	/**
@@ -538,6 +549,118 @@ export const financeiroRoutes = new Hono<AppEnv>()
 		const t = await titulo(tdb, c.req.param("id"));
 		await cancelarCobrancas(c.env, tdb, t.id);
 		return c.json({ ok: true });
+	})
+
+	// ----- Carnê (todas as parcelas de uma venda parcelada) ------------------------------------
+	/** Parcelas do grupo com o boleto/Pix de cada uma, para imprimir o carnê. */
+	.get("/grupos/:grupoId", async (c) => {
+		const tdb = c.get("tdb");
+		const titulos = await tdb.all<Titulo>(`SELECT ${COLS_TITULO} FROM fin_titulos WHERE tenant_id = ?1 AND grupo_id = ?2 AND status <> 'CANCELADO' ORDER BY parcela, vencimento`, c.req.param("grupoId"));
+		if (!titulos.length) throw new HTTPException(404, { message: "Parcelamento não encontrado" });
+		const cobs = await tdb.all<{ titulo_id: string; link: string | null; boleto_url: string | null; linha_digitavel: string | null; pix_copia_cola: string | null }>(
+			"SELECT titulo_id, link, boleto_url, linha_digitavel, pix_copia_cola FROM fin_cobrancas WHERE tenant_id = ?1 AND status = 'PENDENTE' AND titulo_id IN (SELECT value FROM json_each(?2))",
+			JSON.stringify(titulos.map((t) => t.id)),
+		);
+		const loja = await tdb.tenant<{ razao_social: string; nome_fantasia: string | null; cnpj: string; telefone: string | null }>("razao_social, nome_fantasia, cnpj, telefone");
+		return c.json({ loja, titulos: titulos.map((t) => ({ ...t, cobranca: cobs.find((x) => x.titulo_id === t.id) ?? null })) });
+	})
+
+	/** Emite o boleto/Pix de todas as parcelas em aberto que ainda não têm (o carnê). */
+	.post("/grupos/:grupoId/cobrancas", async (c) => {
+		const tdb = c.get("tdb");
+		const titulos = await tdb.all<Titulo>(
+			`SELECT ${COLS_TITULO} FROM fin_titulos t WHERE tenant_id = ?1 AND grupo_id = ?2 AND tipo = 'RECEBER' AND status = 'ABERTO'
+			    AND NOT EXISTS (SELECT 1 FROM fin_cobrancas b WHERE b.tenant_id = t.tenant_id AND b.titulo_id = t.id AND b.status = 'PENDENTE')
+			  ORDER BY parcela`,
+			c.req.param("grupoId"),
+		);
+		if (!titulos.length) return c.json({ ok: true, emitidas: 0, puladas: [] });
+		const sem = titulos.find((t) => !t.pessoa_nome || !t.pessoa_doc);
+		if (sem) throw new HTTPException(422, { message: "Para emitir o carnê informe o nome e o CPF/CNPJ do cliente nas parcelas (Editar)." });
+		const cli = await asaasDaLoja(c.env, c.env.DB, tdb.tenantId);
+		if (!cli) throw new HTTPException(409, { message: "Ligue o Asaas da loja em Financeiro › Configurar para emitir boleto e Pix." });
+		const cfg = await config(tdb);
+		const hoje = hojeBrasilia();
+		let customerId: string | undefined;
+		let emitidas = 0;
+		const puladas: { parcela: number; motivo: string }[] = [];
+		for (const t of titulos) {
+			if (t.vencimento < hoje) {
+				puladas.push({ parcela: t.parcela, motivo: "vencida (mude o vencimento para emitir)" });
+				continue;
+			}
+			try {
+				customerId = (await emitirETravar(tdb, cli, t, cfg, customerId)).customerId;
+				emitidas++;
+			} catch (e) {
+				puladas.push({ parcela: t.parcela, motivo: (e as Error).message });
+			}
+		}
+		return c.json({ ok: true, emitidas, puladas });
+	})
+
+	// ----- Resultado (DRE simples, pelo caixa) ----------------------------------------------
+	/**
+	 * Receitas e despesas por categoria, mês a mês (o que efetivamente entrou e saiu; transferências fora).
+	 * À parte, a margem das vendas pelo custo cadastrado nos produtos (estimativa).
+	 */
+	.get("/dre", async (c) => {
+		const tdb = c.get("tdb");
+		const hoje = hojeBrasilia();
+		const ate = /^\d{4}-\d{2}$/.test(c.req.query("ate") ?? "") ? c.req.query("ate")! : hoje.slice(0, 7);
+		const n = Math.min(12, Math.max(1, Number(c.req.query("meses")) || 6));
+		const meses: string[] = [];
+		for (let k = n - 1; k >= 0; k--) {
+			const [a, m] = ate.split("-").map(Number);
+			const d = new Date(Date.UTC(a, m - 1 - k, 1));
+			meses.push(d.toISOString().slice(0, 7));
+		}
+		const ini = `${meses[0]}-01`;
+		const fim = `${ate}-31`;
+		await sincronizarVendas(tdb, await inicioVendas(tdb, hoje), hoje);
+		const [movs, vendas] = await Promise.all([
+			tdb.all<{ mes: string; tipo: string; nome: string; total: number }>(
+				`SELECT substr(m.data, 1, 7) AS mes, m.tipo, COALESCE(cat.nome, 'Sem categoria') AS nome, SUM(m.valor_cent) AS total
+				   FROM fin_movimentos m LEFT JOIN fin_categorias cat ON cat.tenant_id = m.tenant_id AND cat.id = m.categoria_id
+				  WHERE m.tenant_id = ?1 AND m.transferencia_id IS NULL AND m.data BETWEEN ?2 AND ?3 GROUP BY 1, 2, 3`,
+				ini, fim,
+			),
+			tdb.all<{ mes: string; vendido: number; custo: number; sem_custo: number }>(
+				`SELECT substr(date(s.criado_em, '-3 hours'), 1, 7) AS mes,
+				        SUM(i.qtd_milesimos * i.preco_cent / 1000.0 - i.desconto_cent) AS vendido,
+				        SUM(CASE WHEN p.custo_cent IS NOT NULL THEN i.qtd_milesimos * p.custo_cent / 1000.0 ELSE 0 END) AS custo,
+				        SUM(CASE WHEN p.custo_cent IS NULL THEN i.qtd_milesimos * i.preco_cent / 1000.0 - i.desconto_cent ELSE 0 END) AS sem_custo
+				   FROM sales s JOIN sale_items i ON i.tenant_id = s.tenant_id AND i.sale_id = s.id
+				   LEFT JOIN products p ON p.tenant_id = i.tenant_id AND p.id = i.product_id
+				  WHERE s.tenant_id = ?1 AND s.status <> 'CANCELADA' AND s.criado_em >= ?2 AND s.criado_em < ?3
+				  GROUP BY 1`,
+				`${ini}T03:00:00.000Z`, `${somaDias(`${ate}-28`, 5).slice(0, 7)}-01T03:00:00.000Z`,
+			),
+		]);
+		const grupo = (tipo: string) => {
+			const nomes = [...new Set(movs.filter((m) => m.tipo === tipo).map((m) => m.nome))];
+			return nomes
+				.map((nome) => {
+					const valores = Object.fromEntries(meses.map((mes) => [mes, movs.find((m) => m.tipo === tipo && m.nome === nome && m.mes === mes)?.total ?? 0]));
+					return { nome, valores, total: Object.values(valores).reduce((a, b) => a + b, 0) };
+				})
+				.sort((a, b) => b.total - a.total);
+		};
+		const receitas = grupo("ENTRADA");
+		const despesas = grupo("SAIDA");
+		const soma = (g: typeof receitas) => Object.fromEntries(meses.map((mes) => [mes, g.reduce((s, x) => s + x.valores[mes], 0)]));
+		const totalReceitas = soma(receitas);
+		const totalDespesas = soma(despesas);
+		return c.json({
+			meses, receitas, despesas, totalReceitas, totalDespesas,
+			resultado: Object.fromEntries(meses.map((mes) => [mes, totalReceitas[mes] - totalDespesas[mes]])),
+			margem: Object.fromEntries(
+				meses.map((mes) => {
+					const v = vendas.find((x) => x.mes === mes);
+					return [mes, { vendidoCent: Math.round(v?.vendido ?? 0), custoCent: Math.round(v?.custo ?? 0), semCustoCent: Math.round(v?.sem_custo ?? 0) }];
+				}),
+			),
+		});
 	})
 
 	// ----- Fiado --------------------------------------------------------------------
@@ -796,7 +919,7 @@ export const financeiroRoutes = new Hono<AppEnv>()
 	});
 
 /** Saldo de cada conta (até a data, inclusive; sem data = hoje). */
-async function saldosDasContas(tdb: TenantDb, ate = "9999-12-31") {
+export async function saldosDasContas(tdb: TenantDb, ate = "9999-12-31") {
 	return tdb.all<{ id: string; nome: string; tipo: string; ativo: number; saldo_inicial_cent: number; saldo_inicial_em: string | null; saldo_cent: number }>(
 		`SELECT c.id, c.nome, c.tipo, c.ativo, c.saldo_inicial_cent, c.saldo_inicial_em,
 		        c.saldo_inicial_cent + COALESCE((SELECT SUM(CASE WHEN m.tipo = 'ENTRADA' THEN m.valor_cent ELSE -m.valor_cent END)
@@ -807,7 +930,7 @@ async function saldosDasContas(tdb: TenantDb, ate = "9999-12-31") {
 }
 
 /** Cancela no Asaas (e aqui) as cobranças pendentes de um título. */
-async function cancelarCobrancas(env: Env, tdb: TenantDb, tituloId: string) {
+export async function cancelarCobrancas(env: Env, tdb: TenantDb, tituloId: string) {
 	const cobs = await tdb.all<{ id: string; externo_id: string; provedor: string }>(
 		"SELECT id, externo_id, provedor FROM fin_cobrancas WHERE tenant_id = ?1 AND titulo_id = ?2 AND status = 'PENDENTE'", tituloId,
 	);

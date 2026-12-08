@@ -5,6 +5,7 @@ import { webhookAsaas } from "./routes/webhook-asaas";
 import { webhookFinanceiro } from "./routes/webhook-financeiro";
 import { financeiroRoutes } from "./routes/financeiro";
 import { adminModulos, modulosRoutes } from "./routes/modulos";
+import { conciliacaoRoutes } from "./routes/conciliacao";
 import { enviarLembretes } from "./lib/lembretes";
 import { cobrarNotasExtras } from "./lib/extras";
 import { carregarPlanos, CODIGOS_PLANO, resumoPlano, tabelaPlanos } from "./lib/planos";
@@ -86,6 +87,7 @@ app.route("/tenant/cupom", cupomRoutes);
 app.route("/tenant/numeracao", numeracaoRoutes);
 app.route("/tenant/plano", planoRoutes);
 app.route("/tenant/modulos", modulosRoutes);
+app.route("/financeiro/conciliacao", conciliacaoRoutes);
 app.route("/financeiro", financeiroRoutes);
 app.route("/tenant/nfce-creditos", creditosRoutes);
 // adicionais pela administração (montado aqui: planos.ts e modulos.ts se importam)

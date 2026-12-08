@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import qrcode from "qrcode-generator";
 import { api, brl, parseCent } from "../lib/api";
 
 /** Adicional Financeiro: painel, contas a receber e a pagar, fluxo de caixa, extrato e configuração. */
 
-type Aba = "painel" | "receber" | "pagar" | "fluxo" | "extrato" | "config";
+type Aba = "painel" | "receber" | "pagar" | "fluxo" | "dre" | "extrato" | "conciliacao" | "config";
 interface Conta { id: string; nome: string; tipo: string; ativo: number; saldo_inicial_cent: number; saldo_cent: number }
 interface Categoria { id: string; nome: string; tipo: "RECEITA" | "DESPESA"; ativo: number }
 interface Titulo {
 	id: string; tipo: "RECEBER" | "PAGAR"; descricao: string; pessoa_nome: string | null; pessoa_doc: string | null; pessoa_email: string | null; pessoa_telefone: string | null;
 	customer_id: string | null; categoria_id: string | null; conta_id: string | null; valor_cent: number; vencimento: string; parcela: number; parcelas: number;
-	origem: string; status: string; pago_cent: number | null; pago_em: string | null; obs: string | null;
+	grupo_id: string | null; origem: string; status: string; pago_cent: number | null; pago_em: string | null; obs: string | null;
 	situacao: string; atualizado: { totalCent: number; multaCent: number; jurosCent: number; diasAtraso: number } | null;
 	cobranca?: { status: string; link: string | null } | null;
 }
@@ -19,6 +20,19 @@ const dataBr = (d: string | null) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${
 const centStr = (c: number) => (c / 100).toFixed(2).replace(".", ",");
 const inp = "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm";
 const btn = "rounded-xl px-4 py-2 text-sm font-semibold disabled:opacity-50";
+const reais = (c: number | null | undefined) => (c == null ? "" : (c / 100).toFixed(2).replace(".", ","));
+
+/** Planilha CSV no padrão do Excel em português (";" e acentos), como os outros relatórios do PDV. */
+function baixarCsv(nome: string, linhas: (string | number | null | undefined)[][]) {
+	const cel = (v: string | number | null | undefined) => (v == null ? "" : /[";\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+	const blob = new Blob(["\ufeff" + linhas.map((l) => l.map(cel).join(";")).join("\r\n")], { type: "text/csv;charset=utf-8" });
+	const a = document.createElement("a");
+	a.href = URL.createObjectURL(blob);
+	a.download = nome;
+	a.click();
+	setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+const SIT: Record<string, string> = { VENCIDO: "Vencida", VENCE_HOJE: "Vence hoje", PAGO: "Paga", CANCELADO: "Cancelada" };
 
 /**
  * Abre o WhatsApp do lojista com o lembrete pronto. A aba é aberta já no clique
@@ -80,7 +94,7 @@ function useDados() {
 export default function Financeiro() {
 	const [aba, setAba] = useState<Aba>("painel");
 	const dados = useDados();
-	const abas: [Aba, string][] = [["painel", "Painel"], ["receber", "A receber"], ["pagar", "A pagar"], ["fluxo", "Fluxo de caixa"], ["extrato", "Extrato"], ["config", "Configurar"]];
+	const abas: [Aba, string][] = [["painel", "Painel"], ["receber", "A receber"], ["pagar", "A pagar"], ["fluxo", "Fluxo de caixa"], ["dre", "Resultado"], ["extrato", "Extrato"], ["conciliacao", "Conciliação"], ["config", "Configurar"]];
 	return (
 		<div className="h-full overflow-auto p-2 sm:p-4">
 			<div className="mx-auto max-w-5xl space-y-3">
@@ -94,7 +108,9 @@ export default function Financeiro() {
 				{aba === "painel" && <Painel onIr={setAba} />}
 				{(aba === "receber" || aba === "pagar") && <Titulos key={aba} tipo={aba === "receber" ? "RECEBER" : "PAGAR"} {...dados} />}
 				{aba === "fluxo" && <Fluxo />}
+				{aba === "dre" && <Resultado />}
 				{aba === "extrato" && <Extrato {...dados} />}
+				{aba === "conciliacao" && <Conciliacao {...dados} />}
 				{aba === "config" && <Config {...dados} />}
 			</div>
 		</div>
@@ -257,7 +273,24 @@ function Titulos({ tipo, contas, categorias }: { tipo: "RECEBER" | "PAGAR"; cont
 						</ul>
 					)}
 					<div className="flex justify-between border-t border-slate-100 bg-slate-50 px-3 py-2 text-sm">
-						<span className="text-slate-500">{lista.titulos.length} conta(s)</span>
+						<span className="text-slate-500">
+							{lista.titulos.length} conta(s) ·{" "}
+							<button
+								onClick={() =>
+									baixarCsv(`contas-a-${rec ? "receber" : "pagar"}-${hojeBr()}.csv`, [
+										["Descrição", "Parcela", rec ? "Cliente" : "Fornecedor", "CPF/CNPJ", "Vencimento", "Valor (R$)", "Situação", rec ? "Recebido em" : "Pago em", rec ? "Valor recebido (R$)" : "Valor pago (R$)", "Origem", "Observação"],
+										...lista.titulos.map((t) => [
+											t.descricao, t.parcelas > 1 ? `${t.parcela}/${t.parcelas}` : "", t.pessoa_nome, t.pessoa_doc ? `'${t.pessoa_doc}` : "", dataBr(t.vencimento), reais(t.valor_cent),
+											SIT[t.status === "ABERTO" ? t.situacao : t.status] ?? "Em aberto", dataBr(t.pago_em), reais(t.pago_cent),
+											t.origem === "FIADO" ? "Fiado" : t.origem === "NFE_COMPRA" ? "NF-e de compra" : "Manual", t.obs,
+										]),
+									])
+								}
+								className="text-sky-700 hover:underline"
+							>
+								exportar planilha
+							</button>
+						</span>
 						<b className="tabular-nums">{brl(lista.total)}</b>
 					</div>
 				</div>
@@ -437,6 +470,7 @@ function Detalhe({ id, onFechar }: { id: string; contas: Conta[]; onFechar: () =
 	const [erro, setErro] = useState("");
 	const [ocupado, setOcupado] = useState(false);
 	const [editando, setEditando] = useState(false);
+	const [carne, setCarne] = useState<string | null>(null);
 	const carregar = useCallback(() => api<DetalheResp>(`/financeiro/titulos/${id}`).then(setD).catch((e) => setErro((e as Error).message)), [id]);
 	useEffect(() => {
 		carregar();
@@ -458,6 +492,7 @@ function Detalhe({ id, onFechar }: { id: string; contas: Conta[]; onFechar: () =
 	const t = d.titulo;
 	const cob = d.cobrancas.find((c) => c.status === "PENDENTE");
 	const copiar = (s: string) => navigator.clipboard?.writeText(s);
+	if (carne) return <Carne grupoId={carne} onFechar={() => { setCarne(null); carregar(); }} />;
 	return (
 		<Janela titulo={t.tipo === "RECEBER" ? "Conta a receber" : "Conta a pagar"} onFechar={onFechar}>
 			{editando ? (
@@ -504,6 +539,9 @@ function Detalhe({ id, onFechar }: { id: string; contas: Conta[]; onFechar: () =
 						)}
 						{t.status === "ABERTO" && t.tipo === "RECEBER" && !cob && (
 							<button disabled={ocupado} onClick={() => acao("/cobranca")} className={`${btn} bg-sky-600 text-white`}>Emitir boleto/Pix</button>
+						)}
+						{t.tipo === "RECEBER" && t.grupo_id && t.parcelas > 1 && (
+							<button disabled={ocupado} onClick={() => setCarne(t.grupo_id)} className={`${btn} bg-white text-sky-700 ring-1 ring-slate-300`}>Carnê ({t.parcelas} parcelas)</button>
 						)}
 						{cob && <button disabled={ocupado} onClick={() => acao("/cobranca/cancelar", "Cancelar o boleto/Pix emitido?")} className={`${btn} bg-white ring-1 ring-slate-300`}>Cancelar boleto/Pix</button>}
 						{t.status === "PAGO" && <button disabled={ocupado} onClick={() => acao("/estornar", "Desfazer este pagamento? A conta volta a ficar em aberto.")} className={`${btn} bg-white ring-1 ring-slate-300`}>Estornar</button>}
@@ -638,6 +676,20 @@ function Fluxo() {
 				</select>
 				<label className="flex items-center gap-1">a partir de <input type="date" value={de} onChange={(e) => e.target.value && setDe(e.target.value)} className="rounded-lg border border-slate-300 px-2 py-1.5" /></label>
 				{agrupar === "dia" && <label className="flex items-center gap-1"><input type="checkbox" checked={soMov} onChange={(e) => setSoMov(e.target.checked)} /> só dias com movimento</label>}
+				{r && (
+					<button
+						onClick={() =>
+							baixarCsv(`fluxo-de-caixa-${de}.csv`, [
+								[agrupar === "mes" ? "Mês" : "Dia", "Entrou (R$)", "Saiu (R$)", "A receber (R$)", "A pagar (R$)", "Saldo (R$)"],
+								["Saldo anterior", "", "", "", "", reais(r.saldoInicial)],
+								...linhas.map((l) => [l.periodo.length === 7 ? l.periodo : dataBr(l.periodo), reais(l.entradas), reais(l.saidas), reais(l.aReceber), reais(l.aPagar), reais(l.saldo)]),
+							])
+						}
+						className="ml-auto text-sky-700 hover:underline"
+					>
+						Exportar planilha
+					</button>
+				)}
 			</div>
 			<Erro msg={erro} />
 			{r && (
@@ -724,6 +776,19 @@ function Extrato({ contas, categorias, recarregar }: { contas: Conta[]; categori
 					{contas.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}
 				</select>
 				<div className="ml-auto flex gap-2">
+					{movs && movs.length > 0 && (
+						<button
+							onClick={() =>
+								baixarCsv(`extrato-${de}-a-${ate}.csv`, [
+									["Data", "Conta", "Descrição", "Entrada (R$)", "Saída (R$)", "Forma"],
+									...movs.slice().reverse().map((m) => [dataBr(m.data), nomeConta(m.conta_id), m.descricao, m.tipo === "ENTRADA" ? reais(m.valor_cent) : "", m.tipo === "SAIDA" ? reais(m.valor_cent) : "", m.forma]),
+								])
+							}
+							className={`${btn} bg-white text-sky-700 ring-1 ring-slate-300`}
+						>
+							Exportar
+						</button>
+					)}
 					<button onClick={() => setNovo("transf")} className={`${btn} bg-white ring-1 ring-slate-300`}>Transferir</button>
 					<button onClick={() => setNovo("mov")} className={`${btn} bg-slate-900 text-white`}>+ Lançamento</button>
 				</div>
@@ -962,5 +1027,358 @@ function Config({ contas, categorias, recarregar }: { contas: Conta[]; categoria
 				</div>
 			</section>
 		</div>
+	);
+}
+
+// ----- Carnê ----------------------------------------------------------------------------
+interface CarneResp {
+	loja: { razao_social: string; nome_fantasia: string | null; cnpj: string; telefone: string | null } | null;
+	titulos: (Titulo & { cobranca: { link: string | null; boleto_url: string | null; linha_digitavel: string | null; pix_copia_cola: string | null } | null })[];
+}
+
+const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+const qrSvg = (texto: string) => {
+	const qr = qrcode(0, "M");
+	qr.addData(texto);
+	qr.make();
+	return qr.createSvgTag({ cellSize: 3, margin: 2, scalable: true });
+};
+
+/** Folha do carnê para imprimir: uma parcela por bloco, com linha digitável, Pix (QR) e link. */
+function imprimirCarne(d: CarneResp) {
+	const loja = d.loja?.nome_fantasia || d.loja?.razao_social || "";
+	const blocos = d.titulos
+		.map((t) => {
+			const c = t.cobranca;
+			return `<section>
+  <div class="topo"><b>${esc(loja)}</b><span>Parcela ${t.parcela}/${t.parcelas}</span></div>
+  <div class="corpo">
+    <div class="dados">
+      <div><small>Cliente</small><br>${esc(t.pessoa_nome ?? "")}</div>
+      <div class="lado"><div><small>Vencimento</small><br><b>${dataBr(t.vencimento)}</b></div><div><small>Valor</small><br><b>${esc(brl(t.valor_cent))}</b></div></div>
+      <div><small>Referente a</small><br>${esc(t.descricao)}</div>
+      ${t.status === "PAGO" ? `<div class="pago">PAGO em ${dataBr(t.pago_em)}</div>` : ""}
+      ${c?.linha_digitavel ? `<div class="linha"><small>Linha digitável</small><br>${esc(c.linha_digitavel)}</div>` : ""}
+      ${c?.link ? `<div class="link">${esc(c.link)}</div>` : t.status !== "PAGO" ? `<div class="link">Pagamento direto na loja.</div>` : ""}
+    </div>
+    ${c?.pix_copia_cola && t.status !== "PAGO" ? `<div class="qr">${qrSvg(c.pix_copia_cola)}<small>Pague com Pix</small></div>` : ""}
+  </div>
+</section>`;
+		})
+		.join("");
+	const w = window.open("", "_blank");
+	if (!w) return alert("O navegador bloqueou a janela de impressão. Permita pop-ups para este site.");
+	w.document.write(`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Carnê · ${esc(d.titulos[0]?.pessoa_nome ?? "")}</title>
+<style>
+  body{font-family:Arial,sans-serif;color:#0f172a;margin:0;padding:12px}
+  section{border:1px dashed #94a3b8;border-radius:6px;padding:10px 12px;margin-bottom:10px;page-break-inside:avoid}
+  .topo{display:flex;justify-content:space-between;border-bottom:1px solid #e2e8f0;padding-bottom:4px;margin-bottom:6px;font-size:14px}
+  .corpo{display:flex;gap:12px}.dados{flex:1;display:grid;gap:5px;font-size:13px}.lado{display:flex;gap:30px}
+  small{color:#64748b;font-size:10px;text-transform:uppercase}.linha{font-family:monospace;font-size:12px}.link{font-size:11px;color:#334155;word-break:break-all}
+  .qr{width:120px;text-align:center}.qr svg{width:120px;height:120px}.pago{color:#047857;font-weight:bold}
+  @media print{body{padding:0}}
+</style></head><body>${blocos}<script>window.onload=()=>setTimeout(()=>window.print(),300)</script></body></html>`);
+	w.document.close();
+}
+
+function Carne({ grupoId, onFechar }: { grupoId: string; onFechar: () => void }) {
+	const [d, setD] = useState<CarneResp | null>(null);
+	const [erro, setErro] = useState("");
+	const [msg, setMsg] = useState("");
+	const [ocupado, setOcupado] = useState(false);
+	const carregar = useCallback(() => api<CarneResp>(`/financeiro/grupos/${grupoId}`).then(setD).catch((e) => setErro((e as Error).message)), [grupoId]);
+	useEffect(() => {
+		carregar();
+	}, [carregar]);
+	async function emitir() {
+		setOcupado(true);
+		setErro("");
+		setMsg("");
+		try {
+			const r = await api<{ emitidas: number; puladas: { parcela: number; motivo: string }[] }>(`/financeiro/grupos/${grupoId}/cobrancas`, { method: "POST" });
+			setMsg(`${r.emitidas} boleto(s)/Pix emitido(s).${r.puladas.length ? `\nNão emitidas: ${r.puladas.map((p) => `parcela ${p.parcela} (${p.motivo})`).join("; ")}` : ""}`);
+			await carregar();
+		} catch (e) {
+			setErro((e as Error).message);
+		} finally {
+			setOcupado(false);
+		}
+	}
+	const faltam = d?.titulos.filter((t) => t.status === "ABERTO" && !t.cobranca).length ?? 0;
+	return (
+		<Janela titulo="Carnê" onFechar={onFechar}>
+			{d && (
+				<div className="space-y-3 text-sm">
+					<p className="text-slate-600">{d.titulos[0]?.pessoa_nome} · {d.titulos.length} parcelas</p>
+					<ul className="divide-y divide-slate-100 rounded-xl ring-1 ring-slate-200">
+						{d.titulos.map((t) => (
+							<li key={t.id} className="flex items-center justify-between gap-2 px-3 py-2">
+								<span>{t.parcela}/{t.parcelas} · {dataBr(t.vencimento)}</span>
+								<span className="text-xs text-slate-500">{t.status === "PAGO" ? "paga" : t.cobranca ? "boleto/Pix emitido" : "sem boleto"}</span>
+								<b className="tabular-nums">{brl(t.valor_cent)}</b>
+							</li>
+						))}
+					</ul>
+					{msg && <p className="whitespace-pre-line rounded-lg bg-emerald-50 px-3 py-2 text-emerald-800">{msg}</p>}
+					<Erro msg={erro} />
+					<div className="flex flex-wrap gap-2">
+						{faltam > 0 && <button disabled={ocupado} onClick={emitir} className={`${btn} bg-sky-600 text-white`}>{ocupado ? "Emitindo…" : `Emitir boleto/Pix de ${faltam} parcela(s)`}</button>}
+						<button onClick={() => imprimirCarne(d)} className={`${btn} bg-slate-900 text-white`}>Imprimir carnê</button>
+					</div>
+					<p className="text-xs text-slate-500">Sem boleto emitido, o carnê sai só com os vencimentos e valores, para pagar na loja.</p>
+				</div>
+			)}
+			{!d && <Erro msg={erro} />}
+		</Janela>
+	);
+}
+
+// ----- Resultado (DRE) ----------------------------------------------------------------------
+interface DreResp {
+	meses: string[];
+	receitas: { nome: string; valores: Record<string, number>; total: number }[];
+	despesas: { nome: string; valores: Record<string, number>; total: number }[];
+	totalReceitas: Record<string, number>; totalDespesas: Record<string, number>; resultado: Record<string, number>;
+	margem: Record<string, { vendidoCent: number; custoCent: number; semCustoCent: number }>;
+}
+
+const nomeMesCurto = (m: string) => new Date(`${m}-15T12:00:00Z`).toLocaleDateString("pt-BR", { month: "short", year: "2-digit", timeZone: "UTC" });
+
+function Resultado() {
+	const [meses, setMeses] = useState(6);
+	const [r, setR] = useState<DreResp | null>(null);
+	const [erro, setErro] = useState("");
+	useEffect(() => {
+		api<DreResp>(`/financeiro/dre?meses=${meses}`).then(setR).catch((e) => setErro((e as Error).message));
+	}, [meses]);
+	if (!r) return <Erro msg={erro} />;
+	const soma = (v: Record<string, number>) => Object.values(v).reduce((a, b) => a + b, 0);
+	const linha = (nome: string, valores: Record<string, number>, cls = "", sinal = "") => (
+		<tr key={nome} className={cls}>
+			<td className="sticky left-0 bg-inherit px-3 py-1.5 text-left">{nome}</td>
+			{r.meses.map((m) => <td key={m} className={`px-3 py-1.5 text-right ${valores[m] < 0 ? "text-red-700" : ""}`}>{valores[m] ? `${sinal}${brl(valores[m])}` : "—"}</td>)}
+			<td className={`px-3 py-1.5 text-right font-semibold ${soma(valores) < 0 ? "text-red-700" : ""}`}>{soma(valores) ? `${sinal}${brl(soma(valores))}` : "—"}</td>
+		</tr>
+	);
+	const margemV = Object.fromEntries(r.meses.map((m) => [m, r.margem[m].vendidoCent - r.margem[m].custoCent - r.margem[m].semCustoCent]));
+	const semCusto = r.meses.some((m) => r.margem[m].semCustoCent > 0);
+	function exportar() {
+		const L = (nome: string, v: Record<string, number>) => [nome, ...r!.meses.map((m) => reais(v[m])), reais(soma(v))];
+		baixarCsv(`resultado-${r!.meses[0]}-a-${r!.meses[r!.meses.length - 1]}.csv`, [
+			["", ...r!.meses, "Total"],
+			["RECEITAS"], ...r!.receitas.map((x) => L(x.nome, x.valores)), L("Total de receitas", r!.totalReceitas),
+			["DESPESAS"], ...r!.despesas.map((x) => L(x.nome, x.valores)), L("Total de despesas", r!.totalDespesas),
+			L("RESULTADO", r!.resultado),
+			[],
+			["MARGEM DAS VENDAS (pelo custo cadastrado)"],
+			L("Vendido", Object.fromEntries(r!.meses.map((m) => [m, r!.margem[m].vendidoCent]))),
+			L("Custo das mercadorias", Object.fromEntries(r!.meses.map((m) => [m, r!.margem[m].custoCent]))),
+			L("Vendido sem custo cadastrado", Object.fromEntries(r!.meses.map((m) => [m, r!.margem[m].semCustoCent]))),
+		]);
+	}
+	return (
+		<div className="space-y-3">
+			<div className="flex flex-wrap items-center gap-2 text-sm">
+				<select value={meses} onChange={(e) => setMeses(Number(e.target.value))} className="rounded-lg border border-slate-300 px-2 py-2">
+					<option value={1}>Este mês</option>
+					<option value={3}>Últimos 3 meses</option>
+					<option value={6}>Últimos 6 meses</option>
+					<option value={12}>Últimos 12 meses</option>
+				</select>
+				<button onClick={exportar} className="ml-auto text-sky-700 hover:underline">Exportar planilha</button>
+			</div>
+			<div className="overflow-x-auto rounded-xl bg-white shadow-sm ring-1 ring-slate-200">
+				<table className="w-full text-sm tabular-nums">
+					<thead className="bg-slate-50 text-xs text-slate-500">
+						<tr><th className="sticky left-0 bg-slate-50 px-3 py-2 text-left"> </th>{r.meses.map((m) => <th key={m} className="px-3 py-2 text-right capitalize">{nomeMesCurto(m)}</th>)}<th className="px-3 py-2 text-right">Total</th></tr>
+					</thead>
+					<tbody className="divide-y divide-slate-100 bg-white">
+						<tr className="bg-emerald-50/60 text-xs font-semibold uppercase text-emerald-800"><td className="sticky left-0 bg-inherit px-3 py-1.5" colSpan={r.meses.length + 2}>Receitas</td></tr>
+						{r.receitas.map((x) => linha(x.nome, x.valores))}
+						{linha("Total de receitas", r.totalReceitas, "bg-white font-semibold text-emerald-700")}
+						<tr className="bg-red-50/60 text-xs font-semibold uppercase text-red-800"><td className="sticky left-0 bg-inherit px-3 py-1.5" colSpan={r.meses.length + 2}>Despesas</td></tr>
+						{r.despesas.map((x) => linha(x.nome, x.valores))}
+						{linha("Total de despesas", r.totalDespesas, "bg-white font-semibold text-red-700")}
+						{linha("Resultado (lucro ou prejuízo)", r.resultado, "bg-slate-100 text-base font-bold")}
+					</tbody>
+				</table>
+			</div>
+			<p className="text-xs text-slate-500">Pelo caixa: o que efetivamente entrou e saiu em cada mês, por categoria (vendas do PDV, contas pagas e recebidas, lançamentos). Transferências entre contas não entram.</p>
+			<section className="overflow-x-auto rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+				<h3 className="font-semibold">Margem das vendas</h3>
+				<p className="text-xs text-slate-500">Quanto sobra das vendas depois do custo das mercadorias, pelo custo cadastrado em cada produto (o da última NF-e de compra importada).</p>
+				<table className="mt-2 w-full text-sm tabular-nums">
+					<tbody className="divide-y divide-slate-100">
+						{linha("Vendido", Object.fromEntries(r.meses.map((m) => [m, r.margem[m].vendidoCent])))}
+						{linha("(−) Custo das mercadorias", Object.fromEntries(r.meses.map((m) => [m, r.margem[m].custoCent])))}
+						{semCusto && linha("(−) Vendido sem custo cadastrado", Object.fromEntries(r.meses.map((m) => [m, r.margem[m].semCustoCent])), "text-amber-700")}
+						{linha("Margem bruta", margemV, "font-semibold")}
+					</tbody>
+				</table>
+				{semCusto && <p className="mt-2 text-xs text-amber-700">Há vendas de produtos sem custo cadastrado: elas foram descontadas inteiras, para não inflar a margem. Cadastre o custo em Produtos ou importe a NF-e de compra.</p>}
+			</section>
+		</div>
+	);
+}
+
+// ----- Conciliação bancária ---------------------------------------------------------------
+interface LinhaExt {
+	id: string; data: string; valor_cent: number; descricao: string; status: "PENDENTE" | "CONCILIADO" | "IGNORADO"; criou_movimento: number;
+	vinculo: { descricao: string; data: string; titulo_id: string | null } | null;
+	sugestoes: {
+		lancamentos: { id: string; data: string; descricao: string; valorCent: number }[];
+		titulos: { id: string; descricao: string; pessoa_nome: string | null; vencimento: string; valor_cent: number }[];
+	} | null;
+}
+interface ConcResp { conta: string; banco: { saldoCent: number; em: string; sistemaCent: number } | null; contagem: Record<string, number>; linhas: LinhaExt[] }
+
+/** OFX vem em Windows-1252 (bancos brasileiros) ou UTF-8: decide pelo cabeçalho. */
+async function lerArquivoOfx(f: File) {
+	const buf = await f.arrayBuffer();
+	const cab = new TextDecoder("ascii").decode(buf.slice(0, 400));
+	const utf8 = /encoding\s*=\s*"?utf-?8|CHARSET:\s*UTF-?8/i.test(cab) && !/CHARSET:\s*1252/i.test(cab);
+	return new TextDecoder(utf8 ? "utf-8" : "windows-1252").decode(buf);
+}
+
+function Conciliacao({ contas, categorias, recarregar }: { contas: Conta[]; categorias: Categoria[]; recarregar: () => Promise<void> }) {
+	const bancos = contas.filter((c) => c.ativo && c.tipo !== "CAIXA");
+	const [conta, setConta] = useState(() => bancos[0]?.id ?? contas[0]?.id ?? "");
+	const [sit, setSit] = useState("pendentes");
+	const [r, setR] = useState<ConcResp | null>(null);
+	const [erro, setErro] = useState("");
+	const [msg, setMsg] = useState("");
+	const [ocupado, setOcupado] = useState(false);
+	const [lancando, setLancando] = useState<LinhaExt | null>(null);
+	const carregar = useCallback(() => {
+		if (!conta) return Promise.resolve();
+		return api<ConcResp>(`/financeiro/conciliacao?conta=${conta}&situacao=${sit}`).then(setR).catch((e) => setErro((e as Error).message));
+	}, [conta, sit]);
+	useEffect(() => {
+		carregar();
+	}, [carregar]);
+	async function fazer(fn: () => Promise<unknown>, ok = "") {
+		setOcupado(true);
+		setErro("");
+		setMsg(ok);
+		try {
+			await fn();
+			await carregar();
+			await recarregar();
+		} catch (e) {
+			setErro((e as Error).message);
+			setMsg("");
+		} finally {
+			setOcupado(false);
+		}
+	}
+	async function importar(f: File | undefined) {
+		if (!f) return;
+		await fazer(async () => {
+			const texto = await lerArquivoOfx(f);
+			const x = await api<{ lidas: number; novas: number; repetidas: number; conciliadas: number; inicio: string | null; fim: string | null }>("/financeiro/conciliacao/importar", { body: { contaId: conta, texto } });
+			setMsg(`Extrato ${x.inicio ? `de ${dataBr(x.inicio)} a ${dataBr(x.fim)}` : ""}: ${x.novas} lançamento(s) novo(s)${x.repetidas ? `, ${x.repetidas} já importado(s) antes` : ""}. ${x.conciliadas} conciliado(s) automaticamente.`);
+		});
+	}
+	if (!contas.length) return null;
+	const acao = (id: string, caminho: string, body: unknown = {}) => fazer(() => api(`/financeiro/conciliacao/${id}/${caminho}`, { body }));
+	const dif = r?.banco ? r.banco.saldoCent - r.banco.sistemaCent : 0;
+	return (
+		<div className="space-y-3">
+			<div className="flex flex-wrap items-center gap-2 text-sm">
+				<select value={conta} onChange={(e) => setConta(e.target.value)} className="rounded-lg border border-slate-300 px-2 py-2">
+					{contas.filter((c) => c.ativo).map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}
+				</select>
+				<select value={sit} onChange={(e) => setSit(e.target.value)} className="rounded-lg border border-slate-300 px-2 py-2">
+					<option value="pendentes">A conciliar{r?.contagem.PENDENTE ? ` (${r.contagem.PENDENTE})` : ""}</option>
+					<option value="conciliados">Conciliados{r?.contagem.CONCILIADO ? ` (${r.contagem.CONCILIADO})` : ""}</option>
+					<option value="ignorados">Ignorados{r?.contagem.IGNORADO ? ` (${r.contagem.IGNORADO})` : ""}</option>
+					<option value="todas">Todos</option>
+				</select>
+				<div className="ml-auto flex gap-2">
+					{!!r?.contagem.PENDENTE && <button disabled={ocupado} onClick={() => fazer(() => api("/financeiro/conciliacao/automatico", { body: { contaId: conta } }), "")} className={`${btn} bg-white ring-1 ring-slate-300`}>Conciliar automático</button>}
+					<label className={`${btn} cursor-pointer bg-slate-900 text-white ${ocupado ? "opacity-50" : ""}`}>
+						Importar extrato OFX
+						<input type="file" accept=".ofx,.OFX,application/x-ofx" className="hidden" disabled={ocupado} onChange={(e) => { importar(e.target.files?.[0]); e.target.value = ""; }} />
+					</label>
+				</div>
+			</div>
+			{msg && <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{msg}</p>}
+			<Erro msg={erro} />
+			{r?.banco && (
+				<div className={`grid grid-cols-3 gap-2 rounded-xl p-3 text-sm ring-1 ${dif === 0 ? "bg-emerald-50 ring-emerald-200" : "bg-amber-50 ring-amber-200"}`}>
+					<div><div className="text-xs text-slate-500">Saldo no banco em {dataBr(r.banco.em)}</div><b className="tabular-nums">{brl(r.banco.saldoCent)}</b></div>
+					<div><div className="text-xs text-slate-500">Saldo no sistema</div><b className="tabular-nums">{brl(r.banco.sistemaCent)}</b></div>
+					<div><div className="text-xs text-slate-500">Diferença</div><b className={`tabular-nums ${dif ? "text-amber-800" : "text-emerald-700"}`}>{dif ? brl(dif) : "bateu ✓"}</b></div>
+				</div>
+			)}
+			{r && r.linhas.length === 0 && (
+				<p className="rounded-xl bg-white p-6 text-center text-sm text-slate-500 shadow-sm ring-1 ring-slate-200">
+					{sit === "pendentes" ? "Nada a conciliar nesta conta. No site ou app do banco, exporte o extrato em OFX (às vezes chamado de “Money”) e importe aqui." : "Nenhuma linha."}
+				</p>
+			)}
+			<ul className="space-y-2">
+				{r?.linhas.map((l) => (
+					<li key={l.id} className="rounded-xl bg-white p-3 text-sm shadow-sm ring-1 ring-slate-200">
+						<div className="flex items-start justify-between gap-2">
+							<div className="min-w-0">
+								<div className="truncate font-medium">{l.descricao}</div>
+								<div className="text-xs text-slate-500">{dataBr(l.data)} · banco</div>
+							</div>
+							<b className={`shrink-0 tabular-nums ${l.valor_cent > 0 ? "text-emerald-700" : "text-red-700"}`}>{l.valor_cent > 0 ? "+" : "−"} {brl(Math.abs(l.valor_cent))}</b>
+						</div>
+						{l.status === "PENDENTE" && l.sugestoes ? (
+							<div className="mt-2 space-y-1.5">
+								{l.sugestoes.lancamentos.map((m) => (
+									<button key={m.id} disabled={ocupado} onClick={() => acao(l.id, "vincular", { movimentoId: m.id })} className="flex w-full items-center justify-between gap-2 rounded-lg bg-sky-50 px-3 py-1.5 text-left text-xs hover:bg-sky-100">
+										<span className="truncate">É este lançamento: <b>{m.descricao}</b> ({dataBr(m.data)})</span><span className="shrink-0 font-semibold text-sky-700">Conciliar</span>
+									</button>
+								))}
+								{l.sugestoes.titulos.map((t) => (
+									<button key={t.id} disabled={ocupado} onClick={() => acao(l.id, "baixar", { tituloId: t.id })} className="flex w-full items-center justify-between gap-2 rounded-lg bg-emerald-50 px-3 py-1.5 text-left text-xs hover:bg-emerald-100">
+										<span className="truncate">{l.valor_cent > 0 ? "Recebimento de" : "Pagamento de"} <b>{t.descricao}</b>{t.pessoa_nome ? ` · ${t.pessoa_nome}` : ""} (venc. {dataBr(t.vencimento)})</span><span className="shrink-0 font-semibold text-emerald-700">Baixar</span>
+									</button>
+								))}
+								<div className="flex flex-wrap gap-2 pt-1">
+									<button disabled={ocupado} onClick={() => setLancando(l)} className="rounded-lg bg-white px-3 py-1 text-xs font-medium ring-1 ring-slate-300 hover:bg-slate-50">Lançar no sistema</button>
+									<button disabled={ocupado} onClick={() => acao(l.id, "ignorar")} className="rounded-lg bg-white px-3 py-1 text-xs text-slate-500 ring-1 ring-slate-300 hover:bg-slate-50" title="Ex.: Pix de vendas, que já entram pelo caixa do PDV">Ignorar</button>
+								</div>
+							</div>
+						) : (
+							<div className="mt-1 flex items-center justify-between gap-2 text-xs">
+								<span className={l.status === "CONCILIADO" ? "text-emerald-700" : "text-slate-500"}>
+									{l.status === "CONCILIADO" ? `✓ ${l.vinculo ? `${l.criou_movimento ? "Lançado" : "Conciliado com"}: ${l.vinculo.descricao}` : "Conciliado"}` : "Ignorado"}
+								</span>
+								<button disabled={ocupado} onClick={() => acao(l.id, "desfazer")} className="text-slate-500 hover:underline">desfazer</button>
+							</div>
+						)}
+					</li>
+				))}
+			</ul>
+			<p className="text-xs text-slate-500">
+				Dica: Pix e cartão das vendas do caixa já entram no Financeiro pelo PDV (somados por dia). No extrato eles aparecem um a um: use <b>Ignorar</b> neles. Tarifas, rendimentos e débitos automáticos: <b>Lançar no sistema</b> com a categoria certa.
+			</p>
+			{lancando && <LancarLinha l={lancando} categorias={categorias} onFechar={() => setLancando(null)} onFeito={(body) => { const id = lancando.id; setLancando(null); acao(id, "lancar", body); }} />}
+		</div>
+	);
+}
+
+function LancarLinha({ l, categorias, onFechar, onFeito }: { l: LinhaExt; categorias: Categoria[]; onFechar: () => void; onFeito: (b: { descricao: string; categoriaId: string | null }) => void }) {
+	const [descricao, setDescricao] = useState(l.descricao.slice(0, 140));
+	const [cat, setCat] = useState("");
+	const tipo = l.valor_cent > 0 ? "RECEITA" : "DESPESA";
+	return (
+		<Janela titulo="Lançar no sistema" onFechar={onFechar}>
+			<div className="space-y-3">
+				<p className="text-sm text-slate-600">{dataBr(l.data)} · {l.valor_cent > 0 ? "entrada" : "saída"} de {brl(Math.abs(l.valor_cent))}</p>
+				<Campo rotulo="Descrição"><input value={descricao} onChange={(e) => setDescricao(e.target.value)} className={inp} /></Campo>
+				<Campo rotulo="Categoria">
+					<select value={cat} onChange={(e) => setCat(e.target.value)} className={inp}>
+						<option value="">—</option>
+						{categorias.filter((c) => c.ativo && c.tipo === tipo).map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}
+					</select>
+				</Campo>
+				<button onClick={() => onFeito({ descricao, categoriaId: cat || null })} className={`${btn} w-full bg-slate-900 py-3 text-white`}>Lançar e conciliar</button>
+			</div>
+		</Janela>
 	);
 }

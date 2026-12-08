@@ -172,6 +172,70 @@ try {
 	const pagar = (await L("/financeiro/titulos?tipo=PAGAR&q=7788")).json.titulos;
 	ok(r.status === 200 && r.json.contasPagar === 2 && pagar.length === 2 && pagar[0].valor_cent === 15000 && pagar[0].vencimento === dia(28) && pagar[0].origem === "NFE_COMPRA" && pagar[0].pessoa_nome === "Distribuidora Bom Gosto Ltda", "NF-e importada: 2 duplicatas viram contas a pagar ao fornecedor");
 
+	// ----- Fase 2: conciliação bancária (OFX) -----
+	{
+		const tAluguel = (await L("/financeiro/titulos", { body: { tipo: "PAGAR", descricao: "Aluguel", valorCent: 123456, vencimento: dia(-2), pessoa: { nome: "Imobiliária" } } })).json.ids[0];
+		await L("/financeiro/movimentos", { body: { contaId: banco.id, tipo: "SAIDA", valorCent: 8991, data: dia(-1), descricao: "Energia (lançada à mão)" } });
+		const d8 = (n) => dia(n).replace(/-/g, "");
+		const ofx = `OFXHEADER:100\nDATA:OFXSGML\nCHARSET:1252\n\n<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><BANKACCTFROM><BANKID>0756<ACCTID>1-${sfx}</BANKACCTFROM>
+<BANKTRANLIST><DTSTART>${d8(-5)}<DTEND>${d8(0)}
+<STMTTRN><TRNTYPE>DEBIT<DTPOSTED>${d8(-1)}<TRNAMT>-1234.56<FITID>F1<MEMO>TED IMOBILIARIA</STMTTRN>
+<STMTTRN><TRNTYPE>DEBIT<DTPOSTED>${d8(0)}<TRNAMT>-89.91<FITID>F2<MEMO>DEB AUT ENERGIA</STMTTRN>
+<STMTTRN><TRNTYPE>DEBIT<DTPOSTED>${d8(0)}<TRNAMT>-2.50<FITID>F3<MEMO>TARIFA PACOTE</STMTTRN>
+<STMTTRN><TRNTYPE>CREDIT<DTPOSTED>${d8(0)}<TRNAMT>50.00<FITID>F4<MEMO>PIX RECEBIDO CLIENTE</STMTTRN>
+</BANKTRANLIST><LEDGERBAL><BALAMT>999.99<DTASOF>${d8(0)}</LEDGERBAL></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>`;
+		ok((await L("/financeiro/conciliacao/importar", { body: { contaId: banco.id, texto: "Data;Valor;Historico\n01/12;10;x" } })).status === 422, "conciliação: arquivo que não é OFX recusado");
+		r = await L("/financeiro/conciliacao/importar", { body: { contaId: banco.id, texto: ofx } });
+		ok(r.status === 200 && r.json.novas === 4 && r.json.conciliadas === 1, `OFX importado: 4 linhas, energia conciliada sozinha (${JSON.stringify(r.json)})`);
+		r = await L("/financeiro/conciliacao/importar", { body: { contaId: banco.id, texto: ofx } });
+		ok(r.json.novas === 0 && r.json.repetidas === 4, "o mesmo extrato importado de novo não duplica");
+		let cc = (await L(`/financeiro/conciliacao?conta=${banco.id}`)).json;
+		const lin = (txt) => cc.linhas.find((l) => l.descricao.includes(txt));
+		ok(cc.linhas.length === 3 && cc.contagem.CONCILIADO === 1 && cc.banco?.saldoCent === 99999, "3 pendentes; saldo do banco guardado para comparar");
+		ok(lin("IMOBILIARIA")?.sugestoes.titulos[0]?.id === tAluguel, "sugere baixar o aluguel (mesmo valor, venceu há 2 dias)");
+		ok((await L(`/financeiro/conciliacao/${lin("IMOBILIARIA").id}/baixar`, { body: { tituloId: tAluguel } })).status === 200, "baixa o aluguel pela linha do banco");
+		const al = (await L(`/financeiro/titulos/${tAluguel}`)).json.titulo;
+		ok(al.status === "PAGO" && al.pago_em === dia(-1) && al.pago_cent === 123456, "aluguel pago com a data e o valor do banco");
+		const catTarifa = (await L("/financeiro/categorias")).json.categorias.find((c) => c.nome === "Taxas de banco e cartão");
+		ok((await L(`/financeiro/conciliacao/${lin("TARIFA").id}/lancar`, { body: { categoriaId: catTarifa.id } })).status === 200, "tarifa lançada no sistema pela linha");
+		ok((await L(`/financeiro/conciliacao/${lin("PIX RECEBIDO").id}/ignorar`, { method: "POST" })).status === 200, "Pix de venda ignorado");
+		ok((await L(`/financeiro/conciliacao/${lin("PIX RECEBIDO").id}/ignorar`, { method: "POST" })).status === 409, "linha já resolvida não muda sem desfazer");
+		cc = (await L(`/financeiro/conciliacao?conta=${banco.id}&situacao=todas`)).json;
+		ok(cc.contagem.PENDENTE === undefined && cc.contagem.CONCILIADO === 3 && cc.contagem.IGNORADO === 1, "tudo resolvido");
+		const movTarifa = (await L("/financeiro/movimentos")).json.movimentos.find((m) => m.descricao === "TARIFA PACOTE");
+		ok(movTarifa?.valor_cent === 250 && movTarifa.categoria_id === catTarifa.id, "tarifa virou lançamento com categoria");
+		await L(`/financeiro/conciliacao/${lin("TARIFA").id}/desfazer`, { method: "POST" });
+		ok(!(await L("/financeiro/movimentos")).json.movimentos.some((m) => m.descricao === "TARIFA PACOTE"), "desfazer apaga o lançamento criado pela linha");
+		await L(`/financeiro/titulos/${tAluguel}/estornar`, { method: "POST" });
+		cc = (await L(`/financeiro/conciliacao?conta=${banco.id}`)).json;
+		ok(cc.linhas.some((l) => l.descricao === "TED IMOBILIARIA"), "estornou o aluguel: a linha do banco volta a pendente");
+		ok((await L(`/financeiro/conciliacao?conta=nao-existe`)).status === 404, "conta inexistente: 404");
+	}
+
+	// ----- Fase 2: resultado (DRE) -----
+	{
+		const dre = (await L("/financeiro/dre?meses=1")).json;
+		const mes = hoje.slice(0, 7);
+		const vendas = dre.receitas.find((x) => x.nome === "Vendas");
+		ok(dre.meses.length === 1 && dre.meses[0] === mes && vendas?.valores[mes] >= 5000, `resultado: vendas do caixa nas receitas (${vendas?.valores[mes]})`);
+		ok(dre.resultado[mes] === dre.totalReceitas[mes] - dre.totalDespesas[mes], "resultado = receitas − despesas");
+		ok(dre.margem[mes].vendidoCent >= 5000 && dre.margem[mes].semCustoCent >= 5000, "margem: vendas de produto sem custo aparecem à parte");
+		ok((await L("/financeiro/dre?meses=12")).json.meses.length === 12, "resultado em 12 meses");
+	}
+
+	// ----- Fase 2: carnê -----
+	{
+		r = await L("/financeiro/titulos", { body: { tipo: "RECEBER", descricao: "Geladeira", valorCent: 30000, vencimento: dia(10), modo: "PARCELADO", parcelas: 3, pessoa: { nome: "Beto Carnê", doc: "390.533.447-05" } } });
+		const g = (await L(`/financeiro/titulos/${r.json.ids[0]}`)).json.titulo.grupo_id;
+		const clientesAntes = fake.customers.length;
+		r = await L(`/financeiro/grupos/${g}/cobrancas`, { method: "POST" });
+		ok(r.status === 200 && r.json.emitidas === 3 && r.json.puladas.length === 0, "carnê: boleto/Pix das 3 parcelas");
+		ok(fake.customers.length === clientesAntes + 1, "cliente do Asaas criado uma vez só para o carnê");
+		const carne = (await L(`/financeiro/grupos/${g}`)).json;
+		ok(carne.titulos.length === 3 && carne.titulos.every((t) => t.cobranca?.pix_copia_cola && t.cobranca.linha_digitavel) && carne.loja?.razao_social, "carnê para imprimir: 3 parcelas com Pix e linha digitável");
+		ok((await L(`/financeiro/grupos/${g}/cobrancas`, { method: "POST" })).json.emitidas === 0, "carnê de novo não emite boleto repetido");
+	}
+
 	// outra loja e administração
 	const M = client();
 	await M("/auth/signup", { body: { cnpj: `72234567${sfx}`, razaoSocial: "Outra Loja Ltda", uf: "SP", nome: "Max", email: `max${sfx}@f.test`, senha: "senha1234", pin: "1234" } });

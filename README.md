@@ -50,6 +50,10 @@ sem ele, `/api/financeiro/*` responde 404. Preço e dias de teste ficam em `plan
 - Duplicatas da NF-e de compra importada viram contas a pagar; o fiado vira conta a receber com "Cobrar fiado".
 - Boleto/Pix pela conta Asaas **da loja** (chave criptografada; o webhook `/api/webhooks/financeiro/asaas/:tenantId` é cadastrado sozinho e baixa a conta).
 - Lembretes por e-mail em nome da loja, às 9h (cron), nas etapas da régua (padrão −3, 0, 1, 5 dias).
+- Botão "Enviar no WhatsApp" (link wa.me com a mensagem pronta; sem API da Meta).
+- Fase 2: conciliação bancária por OFX (`src/worker/lib/ofx.ts`, `routes/conciliacao.ts`; casa sozinho o que só tem um par possível),
+  Resultado do mês (DRE pelo caixa + margem das vendas pelo custo dos produtos), carnê (boleto/Pix de todas as parcelas e impressão)
+  e exportação em CSV (Excel) de contas, fluxo, extrato e resultado.
 
 Teste local: `FIN_ASAAS_URL=http://127.0.0.1:5198/v3` no `.dev.vars` e `node tests/e2e-financeiro.mjs` com o dev server rodando.
 
