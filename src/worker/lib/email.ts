@@ -6,9 +6,13 @@
  */
 const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
-export async function enviarEmail(env: Env, para: string, assunto: string, texto: string, html: string) {
+/** `nome` = remetente que o cliente vê (ex.: a loja, nos lembretes de cobrança do Financeiro). */
+export async function enviarEmail(env: Env, para: string, assunto: string, texto: string, html: string, nome = "PDV SigaExpress", responderPara?: string | null) {
 	try {
-		await env.EMAIL.send({ from: { email: env.EMAIL_FROM, name: "PDV SigaExpress" }, to: para, subject: assunto, text: texto, html });
+		await env.EMAIL.send({
+			from: { email: env.EMAIL_FROM, name: nome.slice(0, 60) }, to: para, subject: assunto, text: texto, html,
+			...(responderPara ? { replyTo: responderPara } : {}),
+		});
 		return true;
 	} catch (e) {
 		console.error("email", (e as { code?: string }).code ?? "", (e as Error).message);

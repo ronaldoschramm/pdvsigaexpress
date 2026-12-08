@@ -23,7 +23,15 @@ export interface TabelaPlanos {
 	pacotesNfce: number[];
 	/** Dias de validade das notas avulsas (compradas ou cortesia), contados da liberação. */
 	validadeCreditosDias: number;
+	/** Adicionais opcionais (cobrados à parte do plano, em assinatura própria no Asaas). */
+	modulos: Record<CodigoModulo, { precoCent: number; testeDias: number }>;
 }
+
+export type CodigoModulo = "FINANCEIRO" | "NOTAS";
+export const CODIGOS_MODULO: CodigoModulo[] = ["FINANCEIRO", "NOTAS"];
+export const NOME_MODULO: Record<CodigoModulo, string> = { FINANCEIRO: "Financeiro", NOTAS: "NF-e e NFS-e" };
+/** Adicionais já disponíveis para contratar (NOTAS entra na fase 4). */
+export const MODULOS_DISPONIVEIS: CodigoModulo[] = ["FINANCEIRO"];
 
 export const PLANOS_PADRAO: TabelaPlanos = {
 	planos: {
@@ -34,6 +42,10 @@ export const PLANOS_PADRAO: TabelaPlanos = {
 	notaExtraCent: 69,
 	pacotesNfce: [5, 10, 25, 50, 100],
 	validadeCreditosDias: 90,
+	modulos: {
+		FINANCEIRO: { precoCent: 3900, testeDias: 7 },
+		NOTAS: { precoCent: 2900, testeDias: 7 },
+	},
 };
 
 /** Tabela em uso neste isolate. Relida do D1 a cada 30 s (carregarPlanos), então uma mudança vale em até meio minuto. */
@@ -62,6 +74,10 @@ export function mesclarTabela(salva: Partial<TabelaPlanos> | null | undefined): 
 		notaExtraCent: salva?.notaExtraCent ?? PLANOS_PADRAO.notaExtraCent,
 		pacotesNfce: salva?.pacotesNfce?.length ? [...salva.pacotesNfce].sort((a, b) => a - b) : PLANOS_PADRAO.pacotesNfce,
 		validadeCreditosDias: salva?.validadeCreditosDias ?? PLANOS_PADRAO.validadeCreditosDias,
+		modulos: {
+			FINANCEIRO: { ...PLANOS_PADRAO.modulos.FINANCEIRO, ...(salva?.modulos?.FINANCEIRO ?? {}) },
+			NOTAS: { ...PLANOS_PADRAO.modulos.NOTAS, ...(salva?.modulos?.NOTAS ?? {}) },
+		},
 	};
 }
 

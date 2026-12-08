@@ -8,6 +8,7 @@ interface Loja {
 	nfceMes: number; nfce_mes_custom: number | null; usuariosMax: number; usuarios_custom: number | null;
 	conta: { extras: number; extrasCent: number; totalCent: number };
 	cobranca: string; situacao: SituacaoCobranca; dia_vencimento: number | null;
+	modulos?: { modulo: string; status: string; teste_ate: string | null }[];
 }
 
 const SIT: Record<string, [string, string]> = {
@@ -178,6 +179,21 @@ export default function AdminLojas() {
 		}
 	}
 
+	async function financeiro(l: Loja, acao: string) {
+		if (!acao) return;
+		setMsg(null);
+		const dias = acao === "TESTE" ? Number(prompt("Teste do Financeiro por quantos dias?", "7")) : undefined;
+		if (acao === "TESTE" && !(dias && dias > 0)) return;
+		if (acao === "DESLIGAR" && !confirm(`Desligar o Financeiro de ${l.nome_fantasia || l.razao_social}? Se a loja paga, a assinatura do adicional é cancelada.`)) return;
+		try {
+			await api(`/admin/lojas/${l.id}/modulos/financeiro`, { method: "PUT", body: { acao, dias } });
+			setMsg({ ok: true, texto: `${l.nome_fantasia || l.razao_social}: Financeiro ${acao === "CORTESIA" ? "liberado como cortesia" : acao === "TESTE" ? `em teste por ${dias} dias` : "desligado"}.` });
+			await carregar();
+		} catch (e) {
+			setMsg({ ok: false, texto: (e as Error).message });
+		}
+	}
+
 	async function vencimento(l: Loja, valor: string) {
 		setMsg(null);
 		const dia = valor ? Number(valor) : null;
@@ -319,6 +335,18 @@ export default function AdminLojas() {
 												<option value="NORMAL:PRESUMIDO">Lucro Presumido</option>
 												<option value="NORMAL:REAL">Lucro Real</option>
 											</select>
+											{(() => {
+												const fin = l.modulos?.find((m) => m.modulo === "FINANCEIRO");
+												const rot = !fin || fin.status === "CANCELADO" ? "Financeiro: não" : fin.status === "ATIVO" ? "Financeiro: pago" : fin.status === "CORTESIA" ? "Financeiro: cortesia" : `Financeiro: teste até ${fin.teste_ate?.split("-").reverse().join("/")}`;
+												return (
+													<select value="" onChange={(e) => financeiro(l, e.target.value)} title="Adicional Financeiro desta loja" className="mt-1 block rounded-lg bg-white px-2 py-1 text-xs ring-1 ring-slate-200">
+														<option value="">{rot}</option>
+														<option value="CORTESIA">Liberar como cortesia</option>
+														<option value="TESTE">Dar teste grátis…</option>
+														<option value="DESLIGAR">Desligar</option>
+													</select>
+												);
+											})()}
 										</td>
 										<td className={`px-3 py-3 text-right tabular-nums ${l.usuarios > l.usuariosMax ? "font-semibold text-amber-700" : ""}`}>
 											<div title="Usuários ativos / limite da loja">

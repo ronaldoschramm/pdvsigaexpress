@@ -1,0 +1,96 @@
+import { useEffect, useState } from "react";
+import { api, brl } from "../lib/api";
+
+interface Modulo { modulo: string; nome: string; precoCent: number; testeDias: number; status: string | null; testeAte: string | null; liberado: boolean; podeTestar: boolean }
+
+const dataBr = (d: string | null) => (d ? new Date(`${d}T12:00:00Z`).toLocaleDateString("pt-BR", { timeZone: "UTC" }) : "");
+
+const TEXTO: Record<string, { titulo: string; itens: string[] }> = {
+	FINANCEIRO: {
+		titulo: "Financeiro",
+		itens: [
+			"Contas a pagar e a receber, com parcelas e contas fixas",
+			"Fluxo de caixa: o que entrou, o que saiu e o que vem por aí",
+			"Vendas do caixa e NF-e de compra entram sozinhas",
+			"Boleto e Pix pela sua conta Asaas, com baixa automática",
+			"Lembretes de pagamento por e-mail para os clientes (inclusive do fiado)",
+		],
+	},
+};
+
+/** Configurações › Adicionais: teste grátis, contratar e cancelar módulos pagos. */
+export default function Adicionais({ onMudou }: { onMudou?: () => void }) {
+	const [d, setD] = useState<{ modulos: Modulo[]; cobrancaConfigurada: boolean } | null>(null);
+	const [erro, setErro] = useState("");
+	const [aviso, setAviso] = useState("");
+	const [ocupado, setOcupado] = useState(false);
+	const carregar = () => api<{ modulos: Modulo[]; cobrancaConfigurada: boolean }>("/tenant/modulos").then(setD).catch((e) => setErro((e as Error).message));
+	useEffect(() => {
+		carregar();
+	}, []);
+	if (!d?.modulos.length) return erro ? <p className="rounded-xl bg-red-50 p-4 text-sm text-red-800">{erro}</p> : null;
+
+	async function acao(m: Modulo, oque: "experimentar" | "contratar" | "cancelar", ok: string) {
+		if (oque === "cancelar" && !confirm(`Cancelar o ${m.nome}? O menu some, mas seus lançamentos ficam guardados caso volte a contratar.`)) return;
+		setErro("");
+		setAviso("");
+		setOcupado(true);
+		try {
+			await api(`/tenant/modulos/${m.modulo.toLowerCase()}/${oque}`, { method: "POST" });
+			setAviso(ok);
+			await carregar();
+			onMudou?.();
+		} catch (e) {
+			setErro((e as Error).message);
+		} finally {
+			setOcupado(false);
+		}
+	}
+
+	return (
+		<section className="space-y-3 rounded-xl bg-white p-5 shadow">
+			<h2 className="text-lg font-semibold">Adicionais</h2>
+			{aviso && <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{aviso}</p>}
+			{erro && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{erro}</p>}
+			{d.modulos.map((m) => {
+				const t = TEXTO[m.modulo] ?? { titulo: m.nome, itens: [] };
+				const situacao =
+					m.status === "ATIVO" ? ["Contratado", "bg-emerald-100 text-emerald-800"]
+					: m.status === "CORTESIA" ? ["Liberado pela administração", "bg-emerald-100 text-emerald-800"]
+					: m.status === "TESTE" && m.liberado ? [`Teste grátis até ${dataBr(m.testeAte)}`, "bg-sky-100 text-sky-800"]
+					: m.status === "TESTE" ? ["Teste grátis acabou", "bg-amber-100 text-amber-800"]
+					: m.status === "CANCELADO" ? ["Cancelado", "bg-slate-100 text-slate-600"]
+					: null;
+				return (
+					<div key={m.modulo} className="rounded-xl p-4 ring-1 ring-slate-200">
+						<div className="flex flex-wrap items-baseline justify-between gap-2">
+							<div className="text-base font-semibold">{t.titulo}</div>
+							<div className="text-sm"><b className="text-lg">{brl(m.precoCent)}</b>/mês</div>
+						</div>
+						{situacao && <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-xs font-medium ${situacao[1]}`}>{situacao[0]}</span>}
+						<ul className="mt-2 space-y-1 text-sm text-slate-600">
+							{t.itens.map((x) => <li key={x}>✓ {x}</li>)}
+						</ul>
+						<div className="mt-3 flex flex-wrap gap-2">
+							{m.podeTestar && (
+								<button disabled={ocupado} onClick={() => acao(m, "experimentar", `${m.nome} liberado por ${m.testeDias} dias. Ele já aparece no menu.`)} className="rounded-xl bg-sky-600 px-4 py-2 font-semibold text-white hover:bg-sky-500 disabled:opacity-50">
+									Testar {m.testeDias} dias grátis
+								</button>
+							)}
+							{m.status !== "ATIVO" && m.status !== "CORTESIA" && d.cobrancaConfigurada && (
+								<button disabled={ocupado} onClick={() => acao(m, "contratar", `${m.nome} contratado. A mensalidade chega junto com a cobrança da plataforma${m.status === "TESTE" && m.liberado ? ", depois do teste" : ""}.`)} className="rounded-xl bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-500 disabled:opacity-50">
+									Contratar
+								</button>
+							)}
+							{(m.status === "ATIVO" || (m.status === "TESTE" && m.liberado)) && (
+								<button disabled={ocupado} onClick={() => acao(m, "cancelar", `${m.nome} cancelado.`)} className="rounded-xl bg-white px-4 py-2 font-medium text-red-700 ring-1 ring-slate-300 hover:bg-red-50 disabled:opacity-50">
+									Cancelar
+								</button>
+							)}
+						</div>
+					</div>
+				);
+			})}
+		</section>
+	);
+}

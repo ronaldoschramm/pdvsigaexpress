@@ -1,5 +1,6 @@
 import { Hono, type Context } from "hono";
 import { ehAdmin, situacaoDaLoja } from "./planos";
+import { modulosDaLoja } from "../lib/modulos";
 import { franquiaNfce } from "../lib/planos";
 import { hojeBrasilia, somaDias, TESTE_DIAS } from "../lib/cobranca";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
@@ -213,7 +214,7 @@ export const authRoutes = new Hono<AppEnv>()
 			);
 		const t = tenant as { plano?: string; nfce_mes_custom?: number | null } | null;
 		const comFranquia = tenant && { ...tenant, nfceMes: franquiaNfce(t?.plano, t?.nfce_mes_custom) };
-		return c.json({ user: { id: a.userId, nome: a.nome, papel: a.papel, limiteDescontoPct: a.limiteDescontoPct, admin: await ehAdmin(c) }, tenant: comFranquia, cobranca: await situacaoDaLoja(c) });
+		return c.json({ user: { id: a.userId, nome: a.nome, papel: a.papel, limiteDescontoPct: a.limiteDescontoPct, admin: await ehAdmin(c) }, tenant: comFranquia, cobranca: await situacaoDaLoja(c), modulos: await modulosDaLoja(c.env.DB, a.tenantId) });
 	})
 
 	/** Troca de operador no caixa: sessão continua na mesma loja, só muda o usuário. */

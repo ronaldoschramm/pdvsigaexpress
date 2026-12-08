@@ -28,6 +28,8 @@ export interface NfeCompra {
 	destinatarioDoc: string | null;
 	totalCent: number;
 	itens: ItemCompra[];
+	/** Duplicatas (grupo cobr/dup): parcelas a pagar ao fornecedor. Vazio = à vista ou não informado. */
+	duplicatas: { numero: string; vencimento: string; valorCent: number }[];
 }
 
 /** Primeiro conteúdo da tag (sem atributos), a partir de `de`. */
@@ -88,6 +90,15 @@ export function lerNfeCompra(xml: string): NfeCompra {
 	}
 	if (!itens.length) throw new NfeInvalida("A NF-e não tem itens.");
 
+	const duplicatas: NfeCompra["duplicatas"] = [];
+	const cobr = bloco(inf, "cobr") ?? "";
+	const dupRe = /<(?:\w+:)?dup>([\s\S]*?)<\/(?:\w+:)?dup>/g;
+	for (let m = dupRe.exec(cobr); m; m = dupRe.exec(cobr)) {
+		const venc = tag(m[1], "dVenc") ?? "";
+		const valorCent = centavos(tag(m[1], "vDup"));
+		if (/^\d{4}-\d{2}-\d{2}$/.test(venc) && valorCent > 0) duplicatas.push({ numero: tag(m[1], "nDup") ?? String(duplicatas.length + 1), vencimento: venc, valorCent });
+	}
+
 	return {
 		chave: id,
 		modelo: tag(ide, "mod") ?? "",
@@ -98,6 +109,7 @@ export function lerNfeCompra(xml: string): NfeCompra {
 		destinatarioDoc: tag(dest, "CNPJ") ?? tag(dest, "CPF"),
 		totalCent: centavos(tag(total, "vNF")) || itens.reduce((a, i) => a + i.totalCent, 0),
 		itens,
+		duplicatas,
 	};
 }
 

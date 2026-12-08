@@ -7,6 +7,7 @@ import ProximaNfce from "./ProximaNfce";
 import Inutilizacao from "./Inutilizacao";
 import ImpressoraConfig from "./ImpressoraConfig";
 import PlanoLoja from "./PlanoLoja";
+import Adicionais from "../components/Adicionais";
 import { normalizarChavePix } from "../lib/pix";
 import { cabecalhoLoja, telefoneFmt } from "../lib/cupomLoja";
 
@@ -87,6 +88,7 @@ export default function Configuracoes({ onSalvo }: { onSalvo: () => void }) {
 		<div className="h-full overflow-auto p-2 sm:p-3">
 			<div className="mx-auto mb-4 max-w-2xl">
 				<PlanoLoja onMudou={onSalvo} />
+				<div className="mt-4"><Adicionais onMudou={onSalvo} /></div>
 			</div>
 			<form key={JSON.stringify(t)} onSubmit={salvar} className="mx-auto max-w-2xl space-y-4">
 				<section className="space-y-2 rounded-xl bg-white p-5 shadow">

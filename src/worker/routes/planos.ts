@@ -171,6 +171,10 @@ export const planoRoutes = new Hono<AppEnv>().get("/", requireGerente, async (c)
 	.post("/sincronizar", requireGerente, async (c) => {
 		const t = await c.get("tdb").tenant<LojaCobranca>("asaas_subscription_id, asaas_customer_id");
 		if (t?.asaas_subscription_id) await sincronizarAssinatura(c.env, c.get("auth").tenantId, t.asaas_subscription_id);
+		// assinaturas dos adicionais (Financeiro…)
+		for (const m of await c.get("tdb").all<{ s: string }>("SELECT asaas_subscription_id AS s FROM tenant_modulos WHERE tenant_id = ?1 AND status = 'ATIVO' AND asaas_subscription_id IS NOT NULL")) {
+			await sincronizarAssinatura(c.env, c.get("auth").tenantId, m.s);
+		}
 		if (t?.asaas_customer_id) {
 			// cobranças avulsas (notas extras) desta loja
 			const r = await asaas<{ data: AsaasPagamento[] }>(c.env, "GET", `/payments?customer=${encodeURIComponent(t.asaas_customer_id)}&limit=20`);
@@ -200,13 +204,15 @@ export const adminRoutes = new Hono<AppEnv>()
 			            AND f.status IN ('AUTORIZADA','CANCELANDO','CANCELADA') AND f.credito_id IS NULL AND f.autorizado_em >= ?1 AND f.autorizado_em < ?2) AS nfce,
 			        (SELECT COALESCE(SUM(k.quantidade - k.usados), 0) FROM nfce_creditos k WHERE k.tenant_id = t.id AND k.status = 'ATIVO'
 			            AND k.usados < k.quantidade AND k.expira_em > strftime('%Y-%m-%dT%H:%M:%fZ','now')) AS avulsas,
-			        (SELECT MAX(s.criado_em) FROM sales s WHERE s.tenant_id = t.id) AS ultima_venda
+			        (SELECT MAX(s.criado_em) FROM sales s WHERE s.tenant_id = t.id) AS ultima_venda,
+			        (SELECT json_group_array(json_object('modulo', m.modulo, 'status', m.status, 'teste_ate', m.teste_ate)) FROM tenant_modulos m WHERE m.tenant_id = t.id) AS modulos_json
 			   FROM tenants t WHERE t.ativo = 1 ORDER BY t.criado_em DESC`,
 		)
 			.bind(de, ate, hojeBrasilia())
 			.all<{ id: string; plano: string; nfce_mes_custom: number | null; usuarios_custom: number | null; nfce: number; cobranca: string; teste_ate: string | null; atraso: string | null }>();
 		const lojas = results.map((l) => ({
 			...l, plano: codigoPlano(l.plano), nfceMes: franquiaNfce(l.plano, l.nfce_mes_custom), usuariosMax: limiteUsuarios(l.plano, l.usuarios_custom), conta: contaDoMes(l.plano, l.nfce, l.nfce_mes_custom), situacao: situacao(l.cobranca, l.teste_ate, l.atraso),
+			modulos: JSON.parse((l as { modulos_json?: string }).modulos_json ?? "[]") as { modulo: string; status: string; teste_ate: string | null }[],
 		}));
 		return c.json({ mes, ...catalogo(), lojas, totalCent: lojas.reduce((a, l) => a + l.conta.totalCent, 0) });
 	})

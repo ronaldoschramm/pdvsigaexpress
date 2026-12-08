@@ -2,6 +2,10 @@ import { Hono } from "hono";
 import { estoqueRoutes } from "./routes/estoque";
 import { clienteRoutes } from "./routes/clientes";
 import { webhookAsaas } from "./routes/webhook-asaas";
+import { webhookFinanceiro } from "./routes/webhook-financeiro";
+import { financeiroRoutes } from "./routes/financeiro";
+import { adminModulos, modulosRoutes } from "./routes/modulos";
+import { enviarLembretes } from "./lib/lembretes";
 import { cobrarNotasExtras } from "./lib/extras";
 import { carregarPlanos, CODIGOS_PLANO, resumoPlano, tabelaPlanos } from "./lib/planos";
 import { TESTE_DIAS } from "./lib/cobranca";
@@ -44,6 +48,7 @@ app.use("*", async (c, next) => {
 });
 app.route("/auth", authRoutes);
 app.route("/webhooks/asaas", webhookAsaas);
+app.route("/webhooks/financeiro", webhookFinanceiro);
 
 /**
  * Planos para o site (sigacerto.com.br/pdv): sem login, só dados públicos de preço.
@@ -80,7 +85,11 @@ app.route("/tenant/fiscal/ibscbs", ibscbsRoutes);
 app.route("/tenant/cupom", cupomRoutes);
 app.route("/tenant/numeracao", numeracaoRoutes);
 app.route("/tenant/plano", planoRoutes);
+app.route("/tenant/modulos", modulosRoutes);
+app.route("/financeiro", financeiroRoutes);
 app.route("/tenant/nfce-creditos", creditosRoutes);
+// adicionais pela administração (montado aqui: planos.ts e modulos.ts se importam)
+adminRoutes.route("/lojas/:id/modulos", adminModulos);
 app.route("/admin", adminRoutes);
 app.route("/tenant/fiscal", fiscalRoutes);
 app.route("/tenant", tenantRoutes);
@@ -92,6 +101,8 @@ app.route("/users", userRoutes);
 app.route("/sales", salesRoutes);
 app.route("/caixa", caixaRoutes);
 app.route("/relatorios", relatoriosRoutes);
+
+const agoraCron = (c: ScheduledController) => new Date(c.scheduledTime);
 
 export default {
 	fetch: app.fetch,
@@ -124,6 +135,11 @@ export default {
 		for (const i of inut.results) {
 			const stub = env.TENANT.get(env.TENANT.idFromName(i.tenant_id));
 			ctx.waitUntil(stub.consultarInutilizacoes(i.tenant_id).catch((e) => console.error("cron inutilizacao", i.tenant_id, e)));
+		}
+
+		// Financeiro: lembretes de cobrança 1x por dia, às 09:00 em Brasília (horário comercial)
+		if (agoraCron(_ctrl).getUTCHours() === 12 && agoraCron(_ctrl).getUTCMinutes() < 5) {
+			ctx.waitUntil(enviarLembretes(env, agoraCron(_ctrl)).catch((e) => console.error("cron lembretes", e)));
 		}
 
 		// 1x por dia (06:00 em Brasília): atualiza a validade dos certificados A1 das lojas que usam o token da plataforma.

@@ -36,6 +36,8 @@ export interface Me {
 		complemento?: string | null; bairro?: string | null; cep?: string | null;
 	};
 	cobranca?: SituacaoCobranca;
+	/** Adicionais liberados (contratados, em teste ou cortesia), ex.: ["FINANCEIRO"]. */
+	modulos?: string[];
 }
 
 /** Mesma forma de src/worker/lib/cobranca.ts (situacao). */

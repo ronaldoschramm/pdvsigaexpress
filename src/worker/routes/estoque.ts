@@ -1,3 +1,4 @@
+import { modulosDaLoja } from "../lib/modulos";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
@@ -205,6 +206,23 @@ export const estoqueRoutes = new Hono<AppEnv>()
 				),
 			);
 		}
+		// Financeiro: as duplicatas da nota viram contas a pagar ao fornecedor (na mesma transação)
+		let contasPagar = 0;
+		if (nfe.duplicatas.length && (await modulosDaLoja(c.env.DB, tdb.tenantId)).includes("FINANCEIRO")) {
+			const cat = await tdb.first<{ id: string }>("SELECT id FROM fin_categorias WHERE tenant_id = ?1 AND nome = 'Mercadorias (fornecedores)'");
+			const grupo = nfe.duplicatas.length > 1 ? uuid() : null;
+			for (const [k, dup] of nfe.duplicatas.entries()) {
+				stmts.push(
+					tdb.prepare(
+						`INSERT INTO fin_titulos (tenant_id, id, tipo, descricao, pessoa_nome, pessoa_doc, categoria_id, valor_cent, vencimento, parcela, parcelas, grupo_id, origem, origem_ref, obs, user_id)
+						 VALUES (?1, ?2, 'PAGAR', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'NFE_COMPRA', ?12, ?13, ?14)`,
+						uuid(), `NF-e ${nfe.numero} · duplicata ${dup.numero}`.slice(0, 140), nfe.fornecedor.nome || null, nfe.fornecedor.cnpj || null, cat?.id ?? null,
+						dup.valorCent, dup.vencimento, k + 1, nfe.duplicatas.length, grupo, nfe.chave, `Lançada ao importar a NF-e de compra`, userId,
+					),
+				);
+				contasPagar++;
+			}
+		}
 		try {
 			await tdb.batch(stmts);
 		} catch (e) {
@@ -214,5 +232,5 @@ export const estoqueRoutes = new Hono<AppEnv>()
 			}
 			throw e;
 		}
-		return c.json({ ok: true, itens: usados.length, criados });
+		return c.json({ ok: true, itens: usados.length, criados, contasPagar });
 	});

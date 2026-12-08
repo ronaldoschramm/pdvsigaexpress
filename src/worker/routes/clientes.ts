@@ -1,3 +1,5 @@
+import { modulosDaLoja } from "../lib/modulos";
+import { abaterFiado, cancelarNoAsaas } from "./financeiro";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
@@ -163,6 +165,11 @@ export const clienteRoutes = new Hono<AppEnv>()
 			const cli = await tdb.first<{ saldo_cent: number }>("SELECT saldo_cent FROM customers WHERE tenant_id = ?1 AND id = ?2", id);
 			if (!cli) throw new HTTPException(404, { message: "Cliente não encontrado" });
 			throw new HTTPException(422, { message: `Valor maior que a dívida do cliente (${(cli.saldo_cent / 100).toFixed(2).replace(".", ",")})` });
+		}
+		// Financeiro: o que foi pago no caixa sai das contas a receber de fiado deste cliente
+		if ((await modulosDaLoja(c.env.DB, tdb.tenantId)).includes("FINANCEIRO")) {
+			const semEfeito = await abaterFiado(tdb, id, d.valorCent);
+			if (semEfeito.length) c.executionCtx.waitUntil(cancelarNoAsaas(c.env, tdb.tenantId, semEfeito));
 		}
 		const cliente = await tdb.first(`SELECT ${COLS} FROM customers WHERE tenant_id = ?1 AND id = ?2`, id);
 		return c.json({ ok: true, id: moveId, cliente }, 201);

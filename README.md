@@ -40,6 +40,19 @@ npm run test:e2e       # com o dev server rodando
 - Testes do cadastro: `node tests/devnota-cadastro.mjs` (com a DevNota falsa).
 - Teste do adapter sem token real: `node tests/fake-devnota.mjs` + `.dev.vars` com `DEVNOTA_TOKEN=qualquer` e `DEVNOTA_BASE_URL=http://127.0.0.1:5199`, depois `node tests/devnota-adapter.mjs`.
 
+## Adicional Financeiro (módulo pago)
+
+Só aparece para a loja com o adicional liberado (`tenant_modulos`: TESTE de 7 dias, ATIVO pago ou CORTESIA da administração);
+sem ele, `/api/financeiro/*` responde 404. Preço e dias de teste ficam em `planos.modulos` (`src/worker/lib/planos.ts`).
+
+- Contas a pagar/receber (parcelado, todo mês, baixa parcial, estorno), contas (caixa/bancos), extrato, transferências e fluxo de caixa.
+- Vendas do caixa e fiado recebido no caixa entram sozinhos (um lançamento por dia e forma).
+- Duplicatas da NF-e de compra importada viram contas a pagar; o fiado vira conta a receber com "Cobrar fiado".
+- Boleto/Pix pela conta Asaas **da loja** (chave criptografada; o webhook `/api/webhooks/financeiro/asaas/:tenantId` é cadastrado sozinho e baixa a conta).
+- Lembretes por e-mail em nome da loja, às 9h (cron), nas etapas da régua (padrão −3, 0, 1, 5 dias).
+
+Teste local: `FIN_ASAAS_URL=http://127.0.0.1:5198/v3` no `.dev.vars` e `node tests/e2e-financeiro.mjs` com o dev server rodando.
+
 ## Deploy (primeira vez)
 
 ```bash
