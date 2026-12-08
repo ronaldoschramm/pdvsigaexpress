@@ -34,6 +34,7 @@ const G = client();
 const cnpjLoja = `81234567${sfx}`;
 await G("/auth/signup", { body: { cnpj: cnpjLoja, razaoSocial: "Mercadinho Compras Ltda", uf: "SP", nome: "Gina", email: `gina${sfx}@compras.test`, senha: "senha1234", pin: "1234" } });
 ok((await G("/compras/pedidos")).status === 404, "sem o adicional, Compras nem existe (404)");
+ok((await G("/compras/sefaz")).status === 404, "sem o adicional, a busca de notas na SEFAZ também não existe");
 r = await G("/tenant/modulos");
 const oferta = r.json.modulos.find((m) => m.modulo === "COMPRAS");
 ok(oferta?.nome === "Compras" && oferta.precoCent === 2900 && oferta.testeDias === 7 && oferta.podeTestar, `oferta: Compras R$ 29/mês, 7 dias grátis (${JSON.stringify(oferta)})`);
@@ -89,6 +90,7 @@ ok((await O(`/compras/pedidos/${ped}/enviar`, { method: "POST" })).status === 40
 ok((await O("/compras/fornecedores", { body: { nome: "X Ltda" } })).status === 403, "operador não cadastra fornecedor");
 ok((await O("/compras/cnpj/00000000000191")).status === 403, "operador não consulta CNPJ");
 ok((await O("/compras/precos")).status === 403 && (await O("/compras/relatorio")).status === 403, "operador não vê preços sugeridos nem relatório");
+ok((await O("/compras/sefaz")).status === 403 && (await O("/compras/sefaz/buscar", { method: "POST" })).status === 403, "operador não vê nem busca notas na SEFAZ");
 r = await O("/compras/pedidos", { body: { fornecedorId: forn, itens: [{ productId: suco, qtdMilesimos: 1000, custoCent: 1 }] } });
 const pedOp = r.json.id;
 ok(r.status === 200 && (await G(`/compras/pedidos/${pedOp}`)).json.itens[0].custo_cent === 400, "operador monta rascunho; o custo vem do produto (o que ele digitar é ignorado)");
@@ -164,3 +166,12 @@ await B("/auth/signup", { body: { cnpj: `71234567${sfx}`, razaoSocial: "Outra Lo
 await B("/tenant/modulos/compras/experimentar", { method: "POST" });
 ok((await B(`/compras/pedidos/${ped}`)).status === 404 && (await B("/compras/fornecedores")).json.fornecedores.length === 0, "outra loja não vê pedidos nem fornecedores");
 ok((await B("/compras/recebimentos", { body: { fornecedorId: forn, itens: [{ productId: agua, qtdMilesimos: 1000, custoCent: 1 }] } })).status === 404, "outra loja não recebe no fornecedor/produto alheio");
+
+// Notas na SEFAZ (a busca real depende do ambiente criptografado; aqui, a loja em modo treino)
+r = await G("/compras/sefaz");
+ok(r.status === 200 && r.json.ativo === false && r.json.ambiente === "SANDBOX" && Array.isArray(r.json.notas) && r.json.notas.length === 0, "situação: busca desligada, sem notas");
+r = await G("/compras/sefaz/ativar", { body: {} });
+ok(r.status === 409 && /modo treino/.test(r.json.erro ?? ""), `modo treino não liga a busca (${r.status} ${r.json.erro})`);
+ok((await G("/compras/sefaz/buscar", { method: "POST" })).status === 409, "buscar com a busca desligada é recusado");
+ok((await G("/compras/sefaz/notas/35261212345678000195550010000012341000012345/xml")).status === 404, "XML de nota que não existe: 404");
+ok((await G("/compras/sefaz/notas/35261212345678000195550010000012341000012345/manifestar", { body: { tipo: "NAO_REALIZADA", justificativa: "curta" } })).status === 422, "não realizada exige justificativa de 15 letras");

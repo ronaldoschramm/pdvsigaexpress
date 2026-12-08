@@ -10,6 +10,7 @@ import { nfeRoutes } from "./routes/nfe";
 import { nfseRoutes } from "./routes/nfse";
 import { osRoutes } from "./routes/os";
 import { comprasRoutes } from "./routes/compras";
+import { buscasAgendadas, comprasSefazRoutes } from "./routes/compras-sefaz";
 import { enviarLembretes } from "./lib/lembretes";
 import { cobrarNotasExtras } from "./lib/extras";
 import { carregarPlanos, CODIGOS_PLANO, resumoPlano, tabelaPlanos } from "./lib/planos";
@@ -94,6 +95,7 @@ app.route("/tenant/modulos", modulosRoutes);
 app.route("/nfe", nfeRoutes);
 app.route("/nfse", nfseRoutes);
 app.route("/os", osRoutes);
+app.route("/compras/sefaz", comprasSefazRoutes); // antes de /compras
 app.route("/compras", comprasRoutes);
 app.route("/financeiro/conciliacao", conciliacaoRoutes);
 app.route("/financeiro", financeiroRoutes);
@@ -167,6 +169,9 @@ export default {
 			const stub = env.TENANT.get(env.TENANT.idFromName(i.tenant_id));
 			ctx.waitUntil(stub.consultarInutilizacoes(i.tenant_id).catch((e) => console.error("cron inutilizacao", i.tenant_id, e)));
 		}
+
+		// Compras: notas contra o CNPJ da loja na SEFAZ (a cada 6 horas por loja) e manifestações pendentes
+		ctx.waitUntil(buscasAgendadas(env, ctx).catch((e) => console.error("cron sefaz-dist", e)));
 
 		// Financeiro: lembretes de cobrança 1x por dia, às 09:00 em Brasília (horário comercial)
 		if (agoraCron(_ctrl).getUTCHours() === 12 && agoraCron(_ctrl).getUTCMinutes() < 5) {

@@ -7,6 +7,7 @@ import { requireGerente } from "../middleware/auth";
 import { uuid } from "../lib/crypto";
 import { lerNfeCompra, NfeInvalida, unidadePdv, type NfeCompra } from "../lib/nfe-compra";
 import { entradaCompra, type ItemEntrada } from "./compras";
+import { confirmarAoImportar } from "./compras-sefaz";
 
 const XML_MAX = 2 * 1024 * 1024;
 const milesimos = z.number().int().min(0).max(1_000_000_000);
@@ -287,5 +288,7 @@ export const estoqueRoutes = new Hono<AppEnv>()
 			}
 			throw e;
 		}
+		// Nota que veio da busca na SEFAZ (adicional Compras): confirma a operação para a SEFAZ
+		if (temCompras) c.executionCtx.waitUntil(confirmarAoImportar(c.env, tdb.tenantId, nfe.chave, userId));
 		return c.json({ ok: true, itens: usados.length, criados, contasPagar, ...(compra ? { divergencias: compra.divergencias, precos: compra.precos, pedidoNumero: compra.pedidoNumero } : {}) });
 	});

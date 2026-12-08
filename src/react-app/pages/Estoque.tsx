@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, brl, parseCent, parseQtd } from "../lib/api";
 
-interface ProdutoEstoque {
+export interface ProdutoEstoque {
 	id: string; codigo: string | null; ean: string | null; descricao: string; unidade: string; preco_cent: number;
 	custo_cent: number | null; estoque_milesimos: number | null; estoque_minimo_milesimos: number | null;
 }
@@ -323,7 +323,8 @@ function Ajuste({ p, onFechar, onSalvo }: { p: ProdutoEstoque; onFechar: () => v
 
 type Escolha = { produto: string; fator: string; descricao: string; preco: string; unidade: string; ncm: string };
 
-function ImportarNfe({ produtos, onFechar, onImportado }: { produtos: ProdutoEstoque[]; onFechar: () => void; onImportado: (msg: string) => void }) {
+/** `xmlInicial`: XML já em mãos (nota buscada na SEFAZ em Compras); abre direto na conferência dos itens. */
+export function ImportarNfe({ produtos, xmlInicial, onFechar, onImportado }: { produtos: ProdutoEstoque[]; xmlInicial?: string; onFechar: () => void; onImportado: (msg: string) => void }) {
 	const [xml, setXml] = useState("");
 	const [previa, setPrevia] = useState<Previa | null>(null);
 	const [esc, setEsc] = useState<Record<number, Escolha>>({});
@@ -332,12 +333,12 @@ function ImportarNfe({ produtos, onFechar, onImportado }: { produtos: ProdutoEst
 	const [ocupado, setOcupado] = useState(false);
 	const arquivo = useRef<HTMLInputElement>(null);
 
-	async function ler(f: File) {
+	async function ler(f: File | string) {
 		setErro("");
 		setPrevia(null);
 		setOcupado(true);
 		try {
-			const texto = await f.text();
+			const texto = typeof f === "string" ? f : await f.text();
 			const p = await api<Previa>("/estoque/nfe/previa", { method: "POST", body: new Blob([texto], { type: "application/xml" }) });
 			setXml(texto);
 			setPrevia(p);
@@ -357,6 +358,12 @@ function ImportarNfe({ produtos, onFechar, onImportado }: { produtos: ProdutoEst
 			setOcupado(false);
 		}
 	}
+
+	useEffect(() => {
+		if (!xmlInicial) return;
+		const t = setTimeout(() => void ler(xmlInicial), 0); // fora do efeito (sem render em cascata)
+		return () => clearTimeout(t);
+	}, [xmlInicial]);
 
 	const muda = (n: number, d: Partial<Escolha>) => setEsc((x) => ({ ...x, [n]: { ...x[n], ...d } }));
 

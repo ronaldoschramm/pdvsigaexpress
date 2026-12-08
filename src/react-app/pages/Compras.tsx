@@ -2,10 +2,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, brl, parseCent, type Me, type Product } from "../lib/api";
 import { cabecalhoLoja } from "../lib/cabecalho";
 import { telFmt } from "../lib/clientes";
+import { ImportarNfe, type ProdutoEstoque } from "./Estoque";
 
 /** Adicional Compras: sugestão de compra, pedidos, recebimento com conferência, fornecedores e preços sugeridos. */
 
-type Aba = "sugestao" | "pedidos" | "receber" | "fornecedores" | "precos" | "relatorio" | "config";
+type Aba = "sugestao" | "pedidos" | "receber" | "sefaz" | "fornecedores" | "precos" | "relatorio" | "config";
 type StatusPedido = "RASCUNHO" | "ENVIADO" | "PARCIAL" | "RECEBIDO" | "CANCELADO";
 interface Config { margemPct: number; diasCobertura: number; operadorVeCusto: boolean; veCusto: boolean; modulos: string[]; loja: { nome: string; cnpj: string } }
 interface Fornecedor {
@@ -85,7 +86,7 @@ export default function Compras({ me }: { me: Me }) {
 
 	if (!cfg) return <p className="p-6 text-slate-500">{erro || "Carregando…"}</p>;
 	const abas: [Aba, string, boolean][] = [
-		["sugestao", "O que comprar", true], ["pedidos", "Pedidos", true], ["receber", "Recebimentos", true], ["fornecedores", "Fornecedores", true],
+		["sugestao", "O que comprar", true], ["pedidos", "Pedidos", true], ["receber", "Recebimentos", true], ["sefaz", "Notas na SEFAZ", gerente], ["fornecedores", "Fornecedores", true],
 		["precos", "Preços sugeridos", gerente], ["relatorio", "Relatório", gerente], ["config", "Configuração", gerente],
 	];
 	return (
@@ -107,6 +108,7 @@ export default function Compras({ me }: { me: Me }) {
 				{aba === "sugestao" && <SugestaoCompra cfg={cfg} fornecedores={fornecedores} onGerar={(fornecedorId, itens) => setPedidoAberto({ id: null, fornecedorId, itens })} />}
 				{aba === "pedidos" && <ListaPedidos fornecedores={fornecedores} veCusto={cfg.veCusto} onAbrir={(id) => setPedidoAberto({ id })} />}
 				{aba === "receber" && <ListaRecebimentos veCusto={cfg.veCusto} gerente={gerente} />}
+				{aba === "sefaz" && gerente && <NotasSefaz />}
 				{aba === "fornecedores" && <Fornecedores lista={fornecedores} gerente={gerente} veCusto={cfg.veCusto} onMudou={carregar} />}
 				{aba === "precos" && gerente && <PrecosSugeridos />}
 				{aba === "relatorio" && gerente && <Relatorio onAbrir={(id) => setPedidoAberto({ id })} />}
@@ -118,6 +120,253 @@ export default function Compras({ me }: { me: Me }) {
 			)}
 			{receber && <Receber pedidoId={receber === "avulso" ? null : receber} cfg={cfg} gerente={gerente} fornecedores={fornecedores.filter((f) => f.ativo)} produtos={produtos} onFechar={() => setReceber(null)} />}
 		</div>
+	);
+}
+
+// ----- notas contra o CNPJ na SEFAZ -----
+interface NotaSefaz {
+	chave: string; emitente_doc: string | null; emitente_nome: string | null; serie: string | null; numero: string | null; valor_cent: number | null;
+	autorizada_em: string | null; tipo_nfe: number | null; completa: number; cancelada: number; tem_xml: number;
+	manifestacao: "CIENCIA" | "CONFIRMACAO" | "DESCONHECIMENTO" | "NAO_REALIZADA" | null; manifestacao_status: "PENDENTE" | "REGISTRADO" | "REJEITADO" | null;
+	manifestacao_motivo: string | null; manifestado_em: string | null; importado_em: string | null;
+}
+interface SituacaoSefaz { ativo: boolean; disponivel: boolean; ambiente: string; ultimaBusca: string | null; proximaBusca: string | null; erro: string | null; notas: NotaSefaz[] }
+const MANIF: Record<NonNullable<NotaSefaz["manifestacao"]>, string> = { CIENCIA: "Ciência", CONFIRMACAO: "Confirmada", DESCONHECIMENTO: "Desconhecida", NAO_REALIZADA: "Não realizada" };
+const dataHoraBr = (d: string | null) => (d ? new Date(d).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "");
+
+async function xmlDaNota(chave: string): Promise<string> {
+	const r = await fetch(`/api/compras/sefaz/notas/${chave}/xml`, { credentials: "same-origin" });
+	if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { erro?: string }).erro ?? r.statusText);
+	return r.text();
+}
+const lerArquivoBase64 = (f: File) =>
+	new Promise<string>((ok, falha) => {
+		const fr = new FileReader();
+		fr.onload = () => ok(String(fr.result));
+		fr.onerror = () => falha(new Error("Não consegui ler o arquivo"));
+		fr.readAsDataURL(f);
+	});
+
+function NotasSefaz() {
+	const [d, setD] = useState<SituacaoSefaz | null>(null);
+	const [filtro, setFiltro] = useState<"pendentes" | "todas">("pendentes");
+	const [msg, setMsg] = useState<{ ok: boolean; texto: string } | null>(null);
+	const [ocupado, setOcupado] = useState(false);
+	const [pedeCert, setPedeCert] = useState(false);
+	const [cert, setCert] = useState<{ arquivo: File | null; senha: string }>({ arquivo: null, senha: "" });
+	const [entrada, setEntrada] = useState<{ xml: string; produtos: ProdutoEstoque[] } | null>(null);
+	const [manif, setManif] = useState<NotaSefaz | null>(null);
+
+	const carregar = useCallback(() => {
+		api<SituacaoSefaz>("/compras/sefaz").then(setD).catch((e) => setMsg({ ok: false, texto: (e as Error).message }));
+	}, []);
+	useEffect(carregar, [carregar]);
+
+	async function acao(f: () => Promise<string | void>) {
+		setOcupado(true);
+		setMsg(null);
+		try {
+			const t = await f();
+			if (t) setMsg({ ok: true, texto: t });
+			carregar();
+		} catch (e) {
+			setMsg({ ok: false, texto: (e as Error).message });
+		} finally {
+			setOcupado(false);
+		}
+	}
+	const ativar = () =>
+		acao(async () => {
+			const certificado = pedeCert && cert.arquivo ? { arquivoBase64: await lerArquivoBase64(cert.arquivo), senha: cert.senha } : undefined;
+			const r = await api<{ ok: boolean; precisaCertificado?: boolean }>("/compras/sefaz/ativar", { body: certificado ? { certificado } : {} });
+			if (r.precisaCertificado) {
+				setPedeCert(true);
+				return "Para buscar as notas, a SEFAZ exige o certificado digital A1 da loja. Envie o arquivo .pfx e a senha abaixo.";
+			}
+			setPedeCert(false);
+			return "Busca ligada. A primeira busca já foi pedida; as notas aparecem aqui em alguns minutos.";
+		});
+	const buscar = () =>
+		acao(async () => {
+			const r = await api<{ novas: number; completas: number; vazio: boolean }>("/compras/sefaz/buscar", { method: "POST" });
+			return r.vazio ? "Nenhuma nota nova na SEFAZ." : `${r.novas} nota(s) nova(s)${r.completas ? `, ${r.completas} com o XML completo` : ""}.`;
+		});
+	const darEntrada = (n: NotaSefaz) =>
+		acao(async () => {
+			const [xml, p] = await Promise.all([xmlDaNota(n.chave), api<{ produtos: ProdutoEstoque[] }>("/estoque")]);
+			setEntrada({ xml, produtos: p.produtos });
+		});
+	const baixar = (n: NotaSefaz) =>
+		acao(async () => {
+			const xml = await xmlDaNota(n.chave);
+			const url = URL.createObjectURL(new Blob([xml], { type: "application/xml" }));
+			const a = document.createElement("a");
+			a.href = url;
+			a.download = `${n.chave}.xml`;
+			a.click();
+			setTimeout(() => URL.revokeObjectURL(url), 1000);
+		});
+
+	if (!d) return <p className="text-sm text-slate-500">{msg?.texto ?? "Carregando…"}</p>;
+
+	if (!d.ativo)
+		return (
+			<div className={`${card} max-w-2xl space-y-3 text-sm`}>
+				<h2 className="text-lg font-bold">Notas de compra direto da SEFAZ</h2>
+				<p>
+					O PDV busca na SEFAZ as NF-e que os fornecedores emitiram contra o CNPJ da loja, baixa o XML e deixa pronto para <b>dar entrada</b> no estoque
+					(com conferência do pedido, custo médio e contas a pagar). Sem pedir o XML ao fornecedor.
+				</p>
+				<ul className="list-disc space-y-1 pl-5 text-slate-600">
+					<li>Busca sozinha a cada 6 horas, ou quando você clicar em "Buscar agora" (a SEFAZ só permite uma busca por hora).</li>
+					<li>A "Ciência da operação" é dada automaticamente, para liberar o XML completo. Ao dar entrada, a operação é confirmada na SEFAZ.</li>
+					<li>A SEFAZ guarda as notas por pouco tempo: só vêm as dos últimos meses.</li>
+					<li>Precisa do certificado digital A1 da loja.</li>
+				</ul>
+				{d.ambiente === "SANDBOX" ? (
+					<p className="rounded-lg bg-amber-50 p-3 text-amber-900">A loja está no modo treino. A busca na SEFAZ funciona em homologação ou produção.</p>
+				) : !d.disponivel ? (
+					<p className="rounded-lg bg-amber-50 p-3 text-amber-900">O ambiente criptografado ainda não está configurado na plataforma. Avise o suporte.</p>
+				) : (
+					<>
+						{pedeCert && (
+							<div className="grid gap-2 rounded-xl bg-slate-50 p-3 sm:grid-cols-2">
+								<label className="text-sm sm:col-span-2">Certificado A1 (.pfx)
+									<input type="file" accept=".pfx,.p12,application/x-pkcs12" onChange={(e) => setCert((c) => ({ ...c, arquivo: e.target.files?.[0] ?? null }))} className="mt-1 block w-full text-sm" />
+								</label>
+								<label className="text-sm">Senha do certificado
+									<input type="password" autoComplete="new-password" value={cert.senha} onChange={(e) => setCert((c) => ({ ...c, senha: e.target.value }))} className={inp} />
+								</label>
+							</div>
+						)}
+						<button disabled={ocupado || (pedeCert && (!cert.arquivo || !cert.senha))} onClick={ativar} className={`${btn} bg-emerald-600 text-white`}>
+							{ocupado ? "Ligando…" : pedeCert ? "Enviar certificado e ligar" : "Ligar a busca de notas"}
+						</button>
+					</>
+				)}
+				{msg && <p className={`rounded-lg p-3 ${msg.ok ? "bg-emerald-50 text-emerald-800" : "bg-red-50 text-red-800"}`}>{msg.texto}</p>}
+			</div>
+		);
+
+	const lista = d.notas.filter((n) => filtro === "todas" || (!n.importado_em && !n.cancelada));
+	const situacao = (n: NotaSefaz) =>
+		n.cancelada ? <span className="font-semibold text-red-700">Cancelada pelo fornecedor</span>
+		: n.importado_em ? <span className="text-emerald-700">Entrada dada em {dataBr(n.importado_em)}</span>
+		: n.completa ? <span className="font-semibold text-sky-800">Pronta para dar entrada</span>
+		: <span className="text-slate-500">Aguardando o XML da SEFAZ</span>;
+	return (
+		<div className="space-y-3">
+			<div className={`${card} flex flex-wrap items-center gap-3 text-sm`}>
+				<div className="mr-auto">
+					<p>
+						Última busca: <b>{dataHoraBr(d.ultimaBusca) || "ainda não houve"}</b>
+						{d.proximaBusca && <> · próxima: {dataHoraBr(d.proximaBusca)}</>}
+						{d.ambiente === "HOMOLOGACAO" && <span className="ml-2 rounded bg-amber-100 px-1.5 text-xs font-semibold text-amber-900">HOMOLOGAÇÃO</span>}
+					</p>
+					{d.erro && <p className="text-red-700">Última busca com erro: {d.erro}</p>}
+				</div>
+				<div className="flex gap-1 rounded-lg bg-slate-100 p-1 text-xs font-semibold">
+					{([["pendentes", "A dar entrada"], ["todas", "Todas"]] as const).map(([k, t]) => (
+						<button key={k} onClick={() => setFiltro(k)} className={`rounded-md px-2.5 py-1 ${filtro === k ? "bg-white shadow-sm" : "text-slate-500"}`}>{t}</button>
+					))}
+				</div>
+				<button disabled={ocupado} onClick={buscar} className={`${btn} bg-slate-900 text-white`}>{ocupado ? "Aguarde…" : "Buscar agora"}</button>
+				<button disabled={ocupado} onClick={() => confirm("Desligar a busca de notas na SEFAZ? As notas já baixadas continuam aqui.") && acao(async () => { await api("/compras/sefaz/desativar", { method: "POST" }); return "Busca desligada."; })}
+					className="text-xs text-slate-500 underline">Desligar</button>
+			</div>
+			{msg && <p className={`rounded-xl p-3 text-sm ${msg.ok ? "bg-emerald-50 text-emerald-800" : "bg-red-50 text-red-800"}`}>{msg.texto}</p>}
+			<div className={`${card} overflow-x-auto p-0`}>
+				<table className="w-full text-sm">
+					<thead className="bg-slate-50 text-left text-xs uppercase text-slate-500">
+						<tr><th className="p-3">Data</th><th className="p-3">Fornecedor</th><th className="p-3">NF-e</th><th className="p-3 text-right">Valor</th><th className="p-3">Situação</th><th className="p-3">Manifestação</th><th className="p-3" /></tr>
+					</thead>
+					<tbody className="divide-y divide-slate-100">
+						{lista.map((n) => (
+							<tr key={n.chave} className={n.cancelada ? "bg-red-50/40" : ""}>
+								<td className="whitespace-nowrap p-3">{dataBr(n.autorizada_em)}</td>
+								<td className="p-3">
+									<span className="block font-medium">{n.emitente_nome ?? "—"}</span>
+									<span className="text-xs text-slate-500">{n.emitente_doc ? docFmt(n.emitente_doc) : ""}{n.tipo_nfe === 0 ? " · nota de entrada do fornecedor" : ""}</span>
+								</td>
+								<td className="whitespace-nowrap p-3">{n.numero}{n.serie ? `/${n.serie}` : ""}</td>
+								<td className="whitespace-nowrap p-3 text-right font-mono">{n.valor_cent != null ? brl(n.valor_cent) : ""}</td>
+								<td className="p-3">{situacao(n)}</td>
+								<td className="p-3 text-xs">
+									{n.manifestacao ? MANIF[n.manifestacao] : "—"}
+									{n.manifestacao_status === "PENDENTE" && " (aguardando SEFAZ)"}
+									{n.manifestacao_status === "REJEITADO" && <span className="block text-red-700">recusada{n.manifestacao_motivo ? `: ${n.manifestacao_motivo}` : ""}</span>}
+								</td>
+								<td className="whitespace-nowrap p-3 text-right">
+									{!!n.completa && !n.importado_em && !n.cancelada && (
+										<button disabled={ocupado} onClick={() => darEntrada(n)} className={`${btn} bg-emerald-600 py-1.5 text-white`}>Dar entrada</button>
+									)}
+									{!!n.completa && <button disabled={ocupado} onClick={() => baixar(n)} className="ml-2 text-xs font-semibold text-sky-800 underline">XML</button>}
+									{!n.cancelada && <button disabled={ocupado} onClick={() => setManif(n)} className="ml-2 text-xs font-semibold text-slate-600 underline">Manifestar</button>}
+								</td>
+							</tr>
+						))}
+						{!lista.length && (
+							<tr><td colSpan={7} className="p-6 text-center text-slate-500">{filtro === "pendentes" ? "Nenhuma nota esperando entrada." : "Nenhuma nota encontrada na SEFAZ ainda."}</td></tr>
+						)}
+					</tbody>
+				</table>
+			</div>
+			<p className="text-xs text-slate-500">
+				"Aguardando o XML": a SEFAZ entrega primeiro só o resumo; o XML completo vem na busca seguinte (em até 1 hora). Ao dar entrada, a operação é confirmada na SEFAZ.
+				Nota que não é da loja ou que não chegou: use "Manifestar".
+			</p>
+			{entrada && (
+				<ImportarNfe produtos={entrada.produtos} xmlInicial={entrada.xml} onFechar={() => setEntrada(null)}
+					onImportado={(texto) => { setEntrada(null); setMsg({ ok: true, texto }); carregar(); }} />
+			)}
+			{manif && <Manifestar nota={manif} onFechar={() => setManif(null)} onFeito={(texto) => { setManif(null); setMsg({ ok: true, texto }); carregar(); }} />}
+		</div>
+	);
+}
+
+function Manifestar({ nota, onFechar, onFeito }: { nota: NotaSefaz; onFechar: () => void; onFeito: (msg: string) => void }) {
+	const [tipo, setTipo] = useState<"CONFIRMACAO" | "DESCONHECIMENTO" | "NAO_REALIZADA">("CONFIRMACAO");
+	const [just, setJust] = useState("");
+	const [erro, setErro] = useState("");
+	const [ocupado, setOcupado] = useState(false);
+	const opcoes = [
+		["CONFIRMACAO", "Confirmar a operação", "A mercadoria chegou e a nota está certa."],
+		["DESCONHECIMENTO", "Desconhecer a operação", "A loja não fez essa compra (nota emitida contra o CNPJ por engano ou fraude)."],
+		["NAO_REALIZADA", "Operação não realizada", "A compra existiu, mas não se concretizou (devolvida, recusada na entrega…)."],
+	] as const;
+	async function enviar() {
+		setErro("");
+		setOcupado(true);
+		try {
+			const r = await api<{ status: string }>(`/compras/sefaz/notas/${nota.chave}/manifestar`, { body: { tipo, justificativa: tipo === "NAO_REALIZADA" ? just : null } });
+			onFeito(r.status === "PENDENTE" ? "Manifestação enviada; a SEFAZ ainda está processando." : "Manifestação registrada na SEFAZ.");
+		} catch (e) {
+			setErro((e as Error).message);
+		} finally {
+			setOcupado(false);
+		}
+	}
+	return (
+		<Modal titulo={`Manifestar NF-e ${nota.numero ?? ""} · ${nota.emitente_nome ?? ""}`} onFechar={onFechar}>
+			<div className="space-y-2 text-sm">
+				{opcoes.map(([k, t, desc]) => (
+					<label key={k} className={`flex cursor-pointer gap-2 rounded-xl p-3 ring-1 ${tipo === k ? "bg-slate-50 ring-slate-900" : "ring-slate-200"}`}>
+						<input type="radio" checked={tipo === k} onChange={() => setTipo(k)} />
+						<span><b className="block">{t}</b><span className="text-slate-500">{desc}</span></span>
+					</label>
+				))}
+				{tipo === "NAO_REALIZADA" && (
+					<label className="block">Justificativa (mínimo 15 letras)
+						<input value={just} maxLength={255} onChange={(e) => setJust(e.target.value)} className={inp} placeholder="Ex.: mercadoria recusada na entrega por avaria" />
+					</label>
+				)}
+				<p className="text-xs text-slate-500">A manifestação vai para a SEFAZ e fica registrada para o fornecedor. Confirmação e desconhecimento não podem ser desfeitos.</p>
+				{erro && <p className="rounded-lg bg-red-50 p-2 text-red-800">{erro}</p>}
+				<button disabled={ocupado || (tipo === "NAO_REALIZADA" && just.trim().length < 15)} onClick={enviar} className={`${btn} w-full bg-slate-900 text-white`}>
+					{ocupado ? "Enviando…" : "Enviar à SEFAZ"}
+				</button>
+			</div>
+		</Modal>
 	);
 }
 
