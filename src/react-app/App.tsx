@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import MenuEngrenagem from "./components/MenuEngrenagem";
 import { LogoSiga, NomeProduto } from "./components/Marca";
 import { api, ApiError, type Me } from "./lib/api";
 import { kvGet, kvSet, pedirArmazenamentoPersistente } from "./lib/idb";
@@ -55,6 +56,16 @@ function AppLogado() {
 		return () => window.removeEventListener("abrir-nfe", abrir);
 	}, []);
 	const [trocando, setTrocando] = useState(false);
+	// F12: trocar operador (em qualquer tela, com alguém logado)
+	useEffect(() => {
+		const tecla = (e: KeyboardEvent) => {
+			if (e.key !== "F12") return;
+			e.preventDefault();
+			setTrocando(true);
+		};
+		window.addEventListener("keydown", tecla);
+		return () => window.removeEventListener("keydown", tecla);
+	}, []);
 
 	const online = useOnline();
 	const instalar = useInstalavel();
@@ -139,11 +150,9 @@ function AppLogado() {
 							["produtos", "Produtos", me.user.papel === "GERENTE"],
 							["estoque", "Estoque", me.user.papel === "GERENTE"],
 							["clientes", "Clientes", me.user.papel === "GERENTE"],
-							["operadores", "Operadores", me.user.papel === "GERENTE"],
 							["relatorios", "Relatórios", me.user.papel === "GERENTE"],
 							["financeiro", "Financeiro", me.user.papel === "GERENTE" && !!me.modulos?.includes("FINANCEIRO")],
 							["notas", "Notas", me.user.papel === "GERENTE" && !!me.modulos?.includes("NOTAS")],
-							["config", "Configurações", me.user.papel === "GERENTE"],
 							["lojas", "Lojas", me.user.papel === "GERENTE" && !!me.user.admin],
 							["planos", "Planos", me.user.papel === "GERENTE" && !!me.user.admin],
 						] as const
@@ -159,15 +168,6 @@ function AppLogado() {
 							</button>
 						))}
 				</nav>
-				{instalar && (
-					<button
-						onClick={instalar}
-						className="hidden rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-300 ring-1 ring-white/15 hover:bg-white/5 hover:text-white sm:block"
-						title="Instala o PDV como aplicativo neste computador (abre em janela própria e funciona sem internet)"
-					>
-						Instalar app
-					</button>
-				)}
 				<div className="hidden md:block">
 					<Relogio />
 				</div>
@@ -179,13 +179,15 @@ function AppLogado() {
 						<div className="font-medium text-white">{me.user.nome}</div>
 						<div className="text-[11px] capitalize text-slate-500">{me.user.papel.toLowerCase()}</div>
 					</div>
-					<button
-						className="ml-1 rounded-lg px-2.5 py-1.5 font-medium text-emerald-300 hover:bg-white/5 hover:text-emerald-200"
-						onClick={() => setTrocando(true)}
-						title="Outra pessoa vai assumir o caixa"
-					>
-						Trocar<span className="hidden sm:inline"> operador</span>
-					</button>
+					<MenuEngrenagem
+						ativo={tela === "operadores" || tela === "config"}
+						itens={[
+							...(me.user.papel === "GERENTE" ? [{ rotulo: "Operadores", ativo: tela === "operadores", onClick: () => setTela("operadores") }] : []),
+							{ rotulo: "Trocar operador (F12)", dica: "Outra pessoa vai assumir o caixa. Atalho: F12", destaque: true, onClick: () => setTrocando(true) },
+							...(instalar ? [{ rotulo: "Instalar app", dica: "Instala o PDV como aplicativo neste computador (abre em janela própria e funciona sem internet)", onClick: instalar }] : []),
+							...(me.user.papel === "GERENTE" ? [{ rotulo: "Configurações", ativo: tela === "config", onClick: () => setTela("config") }] : []),
+						]}
+					/>
 					<button className="rounded-lg px-2.5 py-1.5 text-slate-400 hover:bg-white/5 hover:text-white" onClick={sair} title="Sair deste aparelho (precisa do e-mail e senha do gerente para entrar de novo)">
 						Sair
 					</button>

@@ -36,7 +36,7 @@ export default function Operadores({ me }: { me: Me }) {
 				<div className="flex items-end justify-between">
 					<div>
 						<h1 className="text-2xl font-semibold">Operadores</h1>
-						<p className="text-sm text-slate-500">Quem opera o caixa. Cada pessoa entra com o próprio PIN pelo botão "Trocar operador".</p>
+						<p className="text-sm text-slate-500">Quem opera o caixa. Cada pessoa entra com o próprio PIN em ⚙ › "Trocar operador" (ou tecla F12).</p>
 					</div>
 					<button onClick={() => { setEditando("novo"); setAviso(null); }} className="rounded-xl bg-emerald-600 px-4 py-2.5 font-semibold text-white shadow-sm hover:bg-emerald-500">
 						+ Novo operador
@@ -147,7 +147,7 @@ function Formulario({ usuario, souEu, onCancelar, onSalvo }: { usuario: Usuario 
 						...(papel === "GERENTE" && f.email ? { email: f.email, senha: f.senha } : {}),
 					},
 				});
-				onSalvo(`${f.nome} cadastrado. Já pode entrar pelo botão "Trocar operador".`);
+				onSalvo(`${f.nome} cadastrado. Já pode entrar em ⚙ › "Trocar operador" (ou F12).`);
 			}
 		} catch (err) {
 			setErro((err as Error).message);
