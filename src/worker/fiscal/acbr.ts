@@ -211,6 +211,26 @@ const reais = (c: number) => c / 100;
 /** Total do item em centavos: preço (centavos) × quantidade (milésimos), como no resto do PDV. */
 const totalItemCent = (valorUnitario: number, quantidade: number) => Math.round((cent(valorUnitario) * Math.round(quantidade * 1000)) / 1000);
 
+/**
+ * Código de barras aceito pela SEFAZ como GTIN (cEAN): 8, 12, 13 ou 14 números, dígito verificador certo
+ * e prefixo GS1 de produto. Códigos de uso interno da loja (prefixo 2), restritos (020–029, 040–059)
+ * e de cupons (980–999) são recusados pela SEFAZ (rejeições 611 e 882): nesses casos a nota vai com "SEM GTIN".
+ */
+export function gtinValido(codigo: string | null | undefined): boolean {
+	const g = (codigo ?? "").trim();
+	if (!/^(\d{8}|\d{12,14})$/.test(g) || /^0+$/.test(g)) return false;
+	// Dígito verificador GS1: pesos 3 e 1 alternados a partir da direita (sem o próprio dígito)
+	const corpo = g.slice(0, -1);
+	let soma = 0;
+	for (let k = 0; k < corpo.length; k++) soma += Number(corpo[corpo.length - 1 - k]) * (k % 2 === 0 ? 3 : 1);
+	if ((10 - (soma % 10)) % 10 !== Number(g[g.length - 1])) return false;
+	if (g.length === 8) return g[0] !== "0" && g[0] !== "2";
+	// Prefixo no formato GTIN-13: GTIN-12 ganha um 0 na frente; GTIN-14 perde o indicador de embalagem
+	const g13 = g.length === 12 ? `0${g}` : g.length === 14 ? g.slice(1) : g;
+	const prefixo = Number(g13.slice(0, 3));
+	return !((prefixo >= 20 && prefixo <= 29) || (prefixo >= 40 && prefixo <= 59) || (prefixo >= 200 && prefixo <= 299) || prefixo >= 980);
+}
+
 /** Valor em centavos de uma alíquota (%) sobre uma base em centavos. */
 const sobre = (baseCent: number, pct: number) => Math.round((baseCent * pct) / 100);
 /** Percentual com até 4 casas (evita 0.1 * 0.9 = 0.09000000000000001 no JSON). */
@@ -358,7 +378,7 @@ export function montarNfceAcbr(p: NfcePayload, ambiente: AmbienteAcbr, agora = n
 		t.vCOFINS += cofins.valor;
 		vProd += bruto;
 		vDesc += desc;
-		const gtin = i.ean && /^\d{8}$|^\d{12,14}$/.test(i.ean) ? i.ean : "SEM GTIN";
+		const gtin = gtinValido(i.ean) ? i.ean!.trim() : "SEM GTIN";
 		det.push({
 			nItem: k + 1,
 			prod: {

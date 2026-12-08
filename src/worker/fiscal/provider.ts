@@ -3,6 +3,8 @@
  * trocar de DevNota para outro emissor = escrever outro adapter.
  */
 
+import { gtinValido } from "./acbr";
+
 export type Ambiente = "SANDBOX" | "HOMOLOGACAO" | "PRODUCAO";
 
 export interface NfceItem {
@@ -227,7 +229,8 @@ export class DevNotaProvider implements FiscalProvider {
 				codigo: i.codigo,
 				descricao: i.descricao,
 				ncm: i.ncm,
-				...(i.ean && /^\d{8,14}$/.test(i.ean) ? { ean: i.ean } : {}),
+				// Código de barras inválido (interno da loja, prefixo restrito, dígito errado) vai sem GTIN
+				...(gtinValido(i.ean) ? { ean: i.ean!.trim() } : {}),
 				...(i.cest ? { cest: i.cest } : {}),
 				cfop: i.cfop,
 				unidadeMedida: i.unidade,

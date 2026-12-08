@@ -1,5 +1,5 @@
 // Adapter da ACBr API contra um servidor falso (fetch substituído). Rodar: node tests/acbr-adapter.test.mts
-import { AcbrProvider, ClienteAcbr, montarNfceAcbr, dataHoraSefaz, type CacheToken } from "../src/worker/fiscal/acbr.ts";
+import { AcbrProvider, ClienteAcbr, montarNfceAcbr, dataHoraSefaz, gtinValido, type CacheToken } from "../src/worker/fiscal/acbr.ts";
 
 let falhas = 0;
 const ok = (c: boolean, m: string) => { console.log(c ? "ok -" : "FALHOU:", m); if (!c) falhas++; };
@@ -87,6 +87,14 @@ ok(/IBS\/CBS/.test(erroN([{ ...payload().itens[0], csosnCst: "60", pisCofinsCst:
 ok(/PIS/.test(erroN([{ ...payload().itens[0], csosnCst: "60", pisCofinsCst: "01", ibsCbs: ibs }], { emitente: { ...payload().emitente, crt: 3 } })), "sem alíquota de PIS da loja: erro claro");
 const sn = montarNfceAcbr(payload({ itens: [{ ...payload().itens[0], ibsCbs: ibs }] }), "hom");
 ok(!("erro" in sn) && !("IBSCBS" in sn.pedido.infNFe.det[0].imposto) && !("IBSCBSTot" in sn.pedido.infNFe.total), "Simples: nota continua sem IBS/CBS");
+// GTIN: dígito verificador e prefixo GS1
+ok(gtinValido("7898953501254") && gtinValido("7908778800309") && gtinValido("012345678905") && gtinValido("17891000100100"), "GTIN válidos (EAN-13, UPC-12, GTIN-14)");
+ok(!gtinValido("7898953501255"), "dígito verificador errado: inválido");
+ok(!gtinValido("2000000000015") && !gtinValido("2900000000018"), "prefixo 2 (código interno da loja): inválido");
+ok(!gtinValido("0400000000005") && !gtinValido("9800000000006"), "prefixos restritos e de cupons: inválidos");
+ok(!gtinValido("0000000000000") && !gtinValido("123") && !gtinValido(null), "zeros, tamanho errado e vazio: inválidos");
+const comInterno = montarNfceAcbr(payload({ itens: [{ ...payload().itens[0], ean: "2000000000015" }] }), "hom");
+ok(!("erro" in comInterno) && comInterno.pedido.infNFe.det[0].prod.cEAN === "SEM GTIN" && comInterno.pedido.infNFe.det[0].prod.cEANTrib === "SEM GTIN", "código interno vai como SEM GTIN");
 ok(dataHoraSefaz("AM", new Date("2026-12-04T15:00:00Z")) === "2026-12-04T11:00:00-04:00", "fuso do Amazonas");
 
 // --- Provider contra servidor falso -----------------------------------------------
