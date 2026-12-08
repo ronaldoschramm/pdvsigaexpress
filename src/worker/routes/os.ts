@@ -37,6 +37,20 @@ interface ItemRow { seq: number; tipo: "SERVICO" | "PECA"; servico_id: string | 
 const agora = () => new Date().toISOString();
 const so = (s: string | null | undefined) => (s ?? "").replace(/\D/g, "");
 
+/** Sugestões do campo "Tipo" enquanto o gerente não monta a lista da loja. */
+const TIPOS_PADRAO = ["Celular", "Notebook", "Computador", "Tablet", "Videogame", "TV", "Impressora", "Carro", "Moto", "Ar-condicionado", "Geladeira", "Máquina de lavar"];
+function lerTipos(json: string | null): string[] {
+	if (json === null) return TIPOS_PADRAO;
+	try {
+		const v = JSON.parse(json);
+		return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : TIPOS_PADRAO;
+	} catch {
+		return TIPOS_PADRAO;
+	}
+}
+const ultimoNumero = async (tdb: TenantDb) =>
+	(await tdb.first<{ n: number }>("SELECT COALESCE(MAX(numero), 0) AS n FROM os_ordens WHERE tenant_id = ?1"))?.n ?? 0;
+
 async function carregar(tdb: TenantDb, id: string) {
 	const os = await tdb.first<OsRow>("SELECT * FROM os_ordens WHERE tenant_id = ?1 AND id = ?2", id);
 	if (!os) throw new HTTPException(404, { message: "OS não encontrada" });
@@ -151,12 +165,39 @@ export const osRoutes = new Hono<AppEnv>()
 	})
 
 	.get("/config", async (c) => {
-		const t = await c.get("tdb").tenant<{ os_termos: string | null; os_garantia_dias: number }>("os_termos, os_garantia_dias");
-		return c.json({ termos: t?.os_termos ?? "", garantiaDias: t?.os_garantia_dias ?? 90, status: NOME_STATUS_OS, modulos: await modulosDaLoja(c.env.DB, c.get("tdb").tenantId) });
+		const tdb = c.get("tdb");
+		const [t, ult] = await Promise.all([
+			tdb.tenant<{ os_termos: string | null; os_garantia_dias: number; os_tipos: string | null; os_proximo_numero: number | null }>(
+				"os_termos, os_garantia_dias, os_tipos, os_proximo_numero",
+			),
+			ultimoNumero(tdb),
+		]);
+		return c.json({
+			termos: t?.os_termos ?? "", garantiaDias: t?.os_garantia_dias ?? 90, tipos: lerTipos(t?.os_tipos ?? null),
+			proximoNumero: Math.max(ult + 1, t?.os_proximo_numero ?? 1), ultimoNumero: ult,
+			status: NOME_STATUS_OS, modulos: await modulosDaLoja(c.env.DB, tdb.tenantId),
+		});
 	})
 	.put("/config", requireGerente, async (c) => {
-		const d = z.object({ termos: z.string().max(3000).default(""), garantiaDias: z.number().int().min(0).max(3650) }).parse(await c.req.json());
-		await c.env.DB.prepare("UPDATE tenants SET os_termos = ?2, os_garantia_dias = ?3 WHERE id = ?1").bind(c.get("tdb").tenantId, d.termos.trim() || null, d.garantiaDias).run();
+		const d = z.object({
+			termos: z.string().max(3000).default(""),
+			garantiaDias: z.number().int().min(0).max(3650),
+			tipos: z.array(z.string().trim().min(1).max(40)).max(100).optional(),
+			proximoNumero: z.number().int().min(1).max(99_999_999).optional(),
+		}).parse(await c.req.json());
+		const tdb = c.get("tdb");
+		const ult = await ultimoNumero(tdb);
+		if (d.proximoNumero !== undefined && d.proximoNumero <= ult) {
+			throw new HTTPException(422, { message: `O próximo número tem que ser maior que o da última OS (${ult}).` });
+		}
+		// sem repetir ("celular" = "Celular"; fica o primeiro escrito)
+		const tipos = d.tipos?.filter((x, i, l) => l.findIndex((y) => y.toLocaleLowerCase("pt-BR") === x.toLocaleLowerCase("pt-BR")) === i);
+		await c.env.DB.prepare(
+			`UPDATE tenants SET os_termos = ?2, os_garantia_dias = ?3,
+			        os_tipos = CASE WHEN ?4 THEN ?5 ELSE os_tipos END,
+			        os_proximo_numero = CASE WHEN ?6 THEN ?7 ELSE os_proximo_numero END
+			  WHERE id = ?1`,
+		).bind(tdb.tenantId, d.termos.trim() || null, d.garantiaDias, tipos ? 1 : 0, tipos ? JSON.stringify(tipos) : null, d.proximoNumero !== undefined ? 1 : 0, d.proximoNumero ?? null).run();
 		return c.json({ ok: true });
 	})
 
@@ -231,7 +272,7 @@ export const osRoutes = new Hono<AppEnv>()
 					tdb.prepare(
 						`INSERT INTO os_ordens (tenant_id, id, numero, customer_id, cliente_nome, cliente_fone, cliente_doc, objeto_tipo, marca, modelo, identificacao, km,
 						        acessorios, estado_entrada, senha_enc, defeito, laudo, obs_interna, prioridade, prazo, tecnico_id, tecnico_nome, garantia_dias, orcamento_validade, user_id)
-						 SELECT ?1, ?2, COALESCE(MAX(numero), 0) + 1, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24
+						 SELECT ?1, ?2, MAX(COALESCE(MAX(numero), 0) + 1, COALESCE((SELECT os_proximo_numero FROM tenants WHERE id = ?1), 1)), ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24
 						   FROM os_ordens WHERE tenant_id = ?1`,
 						id, d.customerId, cli.nome, cli.telefone, cli.documento, d.objetoTipo, d.marca, d.modelo, d.identificacao, d.km ?? null,
 						d.acessorios, d.estadoEntrada, senha, d.defeito, d.laudo, d.obsInterna, d.prioridade, d.prazo, d.tecnicoId, tec,

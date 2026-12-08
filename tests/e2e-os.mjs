@@ -61,6 +61,19 @@ ok(r.json.senha === "1234" && (await L(`/os/${os1}`)).json.eventos.some((e) => /
 const os2 = (await L("/os", { body: { customerId: cli.id, objetoTipo: "Notebook", defeito: "Não liga de jeito nenhum" } })).json;
 ok(os2.numero === 2, "numeração sequencial (OS nº 2)");
 
+// Configuração: tipos da loja e próximo número
+r = await L("/os/config");
+ok(r.json.tipos.includes("Celular") && r.json.ultimoNumero === 2 && r.json.proximoNumero === 3, `config padrão: tipos sugeridos, próxima OS nº 3 (${r.json.proximoNumero})`);
+ok((await L("/os/config", { method: "PUT", body: { termos: "", garantiaDias: 90, proximoNumero: 2 } })).status === 422, "próximo número igual/menor que a última OS recusado");
+ok((await L("/os/config", { method: "PUT", body: { termos: "", garantiaDias: 90, tipos: ["Bicicleta", "bicicleta", " Relógio "], proximoNumero: 1200 } })).status === 200, "gerente salva tipos e próximo número");
+r = await L("/os/config");
+ok(JSON.stringify(r.json.tipos) === JSON.stringify(["Bicicleta", "Relógio"]) && r.json.proximoNumero === 1200, `tipos sem repetir e próximo nº 1200 (${JSON.stringify(r.json.tipos)} ${r.json.proximoNumero})`);
+const osPulo = (await L("/os", { body: { customerId: cli.id, objetoTipo: "Bicicleta", defeito: "Corrente quebrada" } })).json;
+const osSeguinte = (await L("/os", { body: { customerId: cli.id, objetoTipo: "Relógio", defeito: "Bateria fraca" } })).json;
+ok(osPulo.numero === 1200 && osSeguinte.numero === 1201, `numeração continua do número configurado (${osPulo.numero}, ${osSeguinte.numero})`);
+for (const o of [osPulo, osSeguinte]) await L(`/os/${o.id}/cancelar`, { body: { motivo: "Teste da numeração" } }); // não contam no painel
+ok((await L("/os/config", { method: "PUT", body: { termos: "", garantiaDias: 90 } })).status === 200 && (await L("/os/config")).json.tipos.length === 2, "salvar sem mandar tipos não apaga a lista");
+
 // Orçamento
 ok((await L(`/os/${os1}/status`, { body: { status: "ORCAMENTO" } })).status === 400, "não envia orçamento vazio");
 ok((await L(`/os/${os1}/status`, { body: { status: "PRONTA" } })).status === 409, "não pula de aberta para pronta");

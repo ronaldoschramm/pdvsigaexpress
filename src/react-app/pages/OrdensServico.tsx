@@ -22,7 +22,7 @@ interface Item { tipo: "SERVICO" | "PECA"; servicoId?: string | null; productId?
 interface Evento { status_de: string | null; status_para: string | null; texto: string | null; user_nome: string | null; criado_em: string }
 interface Servico { id: string; descricao: string; ctrib_nac: string; valor_cent: number | null }
 interface Tecnico { id: string; nome: string }
-interface Config { termos: string; garantiaDias: number; modulos: string[] }
+interface Config { termos: string; garantiaDias: number; tipos: string[]; proximoNumero: number; ultimoNumero: number; modulos: string[] }
 
 const NOME: Record<Status, string> = {
 	ABERTA: "Aberta", DIAGNOSTICO: "Em diagnóstico", ORCAMENTO: "Orçamento enviado", APROVADA: "Aprovada", RECUSADA: "Recusada",
@@ -308,7 +308,7 @@ function Ficha({ me, id, onFechar, onAbrir }: { me: Me; id: string | null; onFec
 					<h2 className="font-semibold">O que entrou</h2>
 					<fieldset disabled={!editavel} className="grid gap-3 sm:grid-cols-6">
 						<label className="text-sm sm:col-span-2">Tipo<input value={f.objetoTipo} onChange={(e) => up({ objetoTipo: e.target.value })} list="tipos-os" className={inp} placeholder="Celular, notebook, carro…" />
-							<datalist id="tipos-os">{["Celular", "Notebook", "Computador", "Tablet", "Videogame", "TV", "Impressora", "Carro", "Moto", "Ar-condicionado", "Geladeira", "Máquina de lavar"].map((t) => <option key={t} value={t} />)}</datalist>
+							<datalist id="tipos-os">{(cfg?.tipos ?? []).map((t) => <option key={t} value={t} />)}</datalist>
 						</label>
 						<label className="text-sm sm:col-span-2">Marca<input value={f.marca} onChange={(e) => up({ marca: e.target.value })} className={inp} /></label>
 						<label className="text-sm sm:col-span-2">Modelo<input value={f.modelo} onChange={(e) => up({ modelo: e.target.value })} className={inp} /></label>
@@ -703,18 +703,72 @@ function Relatorio() {
 function Configuracao() {
 	const [termos, setTermos] = useState("");
 	const [garantia, setGarantia] = useState("90");
-	const [msg, setMsg] = useState("");
-	useEffect(() => {
-		api<Config>("/os/config").then((c) => { setTermos(c.termos || TERMOS_PADRAO); setGarantia(String(c.garantiaDias)); }).catch(() => {});
+	const [tipos, setTipos] = useState<string[]>([]);
+	const [novoTipo, setNovoTipo] = useState("");
+	const [proximo, setProximo] = useState("");
+	const [base, setBase] = useState<Config | null>(null);
+	const [msg, setMsg] = useState<{ ok: boolean; texto: string } | null>(null);
+	const carregar = useCallback(() => {
+		api<Config>("/os/config").then((c) => {
+			setBase(c); setTermos(c.termos || TERMOS_PADRAO); setGarantia(String(c.garantiaDias)); setTipos(c.tipos); setProximo(String(c.proximoNumero));
+		}).catch(() => {});
 	}, []);
+	useEffect(carregar, [carregar]);
+	function incluir() {
+		const t = novoTipo.trim();
+		if (!t) return;
+		if (!tipos.some((x) => x.toLocaleLowerCase("pt-BR") === t.toLocaleLowerCase("pt-BR"))) setTipos([...tipos, t]);
+		setNovoTipo("");
+	}
+	async function salvar() {
+		setMsg(null);
+		const n = Number(proximo || 0);
+		try {
+			await api("/os/config", {
+				method: "PUT",
+				// o próximo número só vai se mudou (outra OS aberta enquanto isso não trava o salvar)
+				body: { termos, garantiaDias: Number(garantia || 0), tipos, ...(base && n !== base.proximoNumero ? { proximoNumero: n } : {}) },
+			});
+			setMsg({ ok: true, texto: "Configuração salva." });
+			carregar();
+		} catch (e) {
+			setMsg({ ok: false, texto: (e as Error).message });
+		}
+	}
 	return (
-		<div className="space-y-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
-			<label className="block text-sm">Garantia padrão dos serviços (dias)<input value={garantia} inputMode="numeric" onChange={(e) => setGarantia(so(e.target.value))} className={`${inp} w-32`} /></label>
+		<div className="space-y-4 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+			<div className="grid gap-4 sm:grid-cols-2">
+				<label className="block text-sm">Próximo número de OS
+					<input value={proximo} inputMode="numeric" onChange={(e) => setProximo(so(e.target.value))} className={`${inp} w-40`} />
+					<span className="mt-1 block text-xs text-slate-500">
+						{base?.ultimoNumero ? `Última OS: ${base.ultimoNumero}. ` : "Nenhuma OS aberta ainda. "}
+						Para continuar a numeração do caderno ou de outro sistema. Só aceita número maior que o da última OS.
+					</span>
+				</label>
+				<label className="block text-sm">Garantia padrão dos serviços (dias)<input value={garantia} inputMode="numeric" onChange={(e) => setGarantia(so(e.target.value))} className={`${inp} w-32`} /></label>
+			</div>
+			<div className="text-sm">
+				<p>Tipos (o que entrou)</p>
+				<p className="text-xs text-slate-500">Aparecem como sugestão no campo Tipo da OS. Ainda dá para digitar outro na hora.</p>
+				<div className="mt-2 flex flex-wrap gap-1.5">
+					{tipos.map((t) => (
+						<span key={t} className="inline-flex items-center gap-1 rounded-full bg-slate-100 py-1 pl-3 pr-1 ring-1 ring-slate-200">
+							{t}
+							<button type="button" onClick={() => setTipos(tipos.filter((x) => x !== t))} title={`Tirar ${t}`} aria-label={`Tirar ${t}`} className="grid size-5 place-items-center rounded-full text-slate-500 hover:bg-red-100 hover:text-red-700">×</button>
+						</span>
+					))}
+					{!tipos.length && <span className="text-xs text-slate-500">Nenhum tipo na lista.</span>}
+				</div>
+				<div className="mt-2 flex max-w-md gap-2">
+					<input value={novoTipo} maxLength={40} onChange={(e) => setNovoTipo(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), incluir())} placeholder="Ex.: Bicicleta, Relógio, Furadeira" className={inp} />
+					<button type="button" onClick={incluir} disabled={!novoTipo.trim()} className={`${btn} shrink-0 bg-emerald-600 text-white disabled:opacity-40`}>Incluir</button>
+				</div>
+			</div>
 			<label className="block text-sm">Termos impressos no comprovante de entrada
 				<textarea value={termos} rows={8} onChange={(e) => setTermos(e.target.value)} className={inp} />
 			</label>
-			<button onClick={() => api("/os/config", { method: "PUT", body: { termos, garantiaDias: Number(garantia || 0) } }).then(() => setMsg("Configuração salva.")).catch((e) => setMsg((e as Error).message))} className={`${btn} bg-slate-900 text-white`}>Salvar</button>
-			{msg && <p className="text-sm text-emerald-700">{msg}</p>}
+			<button onClick={salvar} className={`${btn} bg-slate-900 text-white`}>Salvar</button>
+			{msg && <p className={`text-sm ${msg.ok ? "text-emerald-700" : "text-red-700"}`}>{msg.texto}</p>}
 		</div>
 	);
 }
