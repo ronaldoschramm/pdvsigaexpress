@@ -16,6 +16,17 @@ const TEXTO: Record<string, { titulo: string; itens: string[] }> = {
 			"Lembretes de pagamento por e-mail para os clientes (inclusive do fiado)",
 		],
 	},
+	OS: {
+		titulo: "Ordem de serviço",
+		itens: [
+			"Entrada do aparelho ou veículo com comprovante impresso (bobina ou A4)",
+			"Orçamento com serviços e peças, aprovação do cliente e aviso pelo WhatsApp",
+			"Peças reservadas no estoque e baixadas na entrega",
+			"Entrega e recebimento no caixa (dinheiro, Pix, cartão ou fiado)",
+			"Com o adicional de Notas: NFS-e da mão de obra e NF-e/NFC-e das peças",
+			"Relatórios por técnico, tempo médio e peças mais usadas",
+		],
+	},
 	NOTAS: {
 		titulo: "Notas fiscais NF-e e NFS-e",
 		itens: [

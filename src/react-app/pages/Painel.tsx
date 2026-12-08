@@ -12,7 +12,7 @@ interface Dados {
 	alertas: { estoqueBaixo: number; rejeitadas: number; pendentes: number; fiado: { clientes: number; total: number } | null };
 }
 
-type Destino = "estoque" | "clientes" | "relatorios" | "pdv";
+type Destino = "estoque" | "clientes" | "relatorios" | "pdv" | "os";
 const FORMA: Record<string, string> = { DINHEIRO: "Dinheiro", PIX: "Pix", DEBITO: "Débito", CREDITO: "Crédito", FIADO: "Fiado" };
 const COR: Record<string, string> = { DINHEIRO: "bg-emerald-500", PIX: "bg-teal-500", DEBITO: "bg-sky-500", CREDITO: "bg-indigo-500", FIADO: "bg-amber-500" };
 const hora = (iso: string) => new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
@@ -44,6 +44,8 @@ export default function Painel({ me, onIr }: { me: Me; onIr: (t: Destino) => voi
 	const [d, setD] = useState<Dados | null>(null);
 	const [erro, setErro] = useState("");
 	const [carregando, setCarregando] = useState(false);
+	const [os, setOs] = useState<{ abertas: number; prontas: number; atrasadas: number; orcamentos: number } | null>(null);
+	const temOs = !!me.modulos?.includes("OS");
 
 	const carregar = useCallback(() => {
 		setCarregando(true);
@@ -51,7 +53,8 @@ export default function Painel({ me, onIr }: { me: Me; onIr: (t: Destino) => voi
 			.then((r) => (setD(r), setErro("")))
 			.catch((e) => setErro((e as Error).message))
 			.finally(() => setCarregando(false));
-	}, []);
+		if (temOs) api<NonNullable<typeof os>>("/os/resumo").then(setOs).catch(() => {});
+	}, [temOs]);
 	useEffect(() => {
 		const primeiro = setTimeout(carregar, 0);
 		const t = setInterval(() => document.visibilityState === "visible" && carregar(), 60_000);
@@ -70,6 +73,9 @@ export default function Painel({ me, onIr }: { me: Me; onIr: (t: Destino) => voi
 		...(a.rejeitadas ? [{ texto: `${a.rejeitadas} NFC-e rejeitada(s) nos últimos 7 dias`, ir: "pdv" as const, cor: "bg-red-50 text-red-800" }] : []),
 		...(a.pendentes ? [{ texto: `${a.pendentes} venda(s) aguardando a SEFAZ`, ir: "pdv" as const, cor: "bg-amber-50 text-amber-900" }] : []),
 		...(a.estoqueBaixo ? [{ texto: `${a.estoqueBaixo} produto(s) com estoque baixo`, ir: "estoque" as const, cor: "bg-amber-50 text-amber-900" }] : []),
+		...(os?.atrasadas ? [{ texto: `${os.atrasadas} OS atrasada(s) (prazo vencido)`, ir: "os" as const, cor: "bg-red-50 text-red-800" }] : []),
+		...(os?.prontas ? [{ texto: `${os.prontas} OS pronta(s) aguardando retirada`, ir: "os" as const, cor: "bg-emerald-50 text-emerald-900" }] : []),
+		...(os?.orcamentos ? [{ texto: `${os.orcamentos} orçamento(s) de OS esperando o cliente`, ir: "os" as const, cor: "bg-violet-50 text-violet-900" }] : []),
 		...(a.fiado && a.fiado.total ? [{ texto: `Fiado a receber: ${brl(a.fiado.total)} de ${a.fiado.clientes} cliente(s)`, ir: "clientes" as const, cor: "bg-sky-50 text-sky-900" }] : []),
 	];
 

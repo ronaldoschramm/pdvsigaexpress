@@ -35,7 +35,8 @@ const publica = (n: Record<string, unknown> & { dados_json: string }) => {
 	return { ...r, dados: JSON.parse(n.dados_json) };
 };
 
-async function gravar(tdb: TenantDb, d: NfseDados, id: string | null, userId: string, ambiente?: string) {
+/** Grava (cria ou altera) o rascunho de NFS-e. Exportado para a Ordem de Serviço. */
+export async function gravarNfse(tdb: TenantDb, d: NfseDados, id: string | null, userId: string, ambiente?: string) {
 	const t = d.tomador;
 	const customerId = so(t.documento) ? await salvarCliente(tdb, { ...t, ie: null }).catch(() => t.customerId ?? null) : (t.customerId ?? null);
 	const dados = { ...d, tomador: { ...t, customerId } };
@@ -171,11 +172,11 @@ export const nfseRoutes = new Hono<AppEnv>()
 		const d = nfseDadosSchema.parse(await c.req.json());
 		const tdb = c.get("tdb");
 		const t = await tdb.tenant<{ ambiente: string }>("ambiente");
-		return c.json({ ok: true, id: await gravar(tdb, d, null, c.get("auth").userId, t?.ambiente) }, 201);
+		return c.json({ ok: true, id: await gravarNfse(tdb, d, null, c.get("auth").userId, t?.ambiente) }, 201);
 	})
 
 	.put("/:id", async (c) => {
-		await gravar(c.get("tdb"), nfseDadosSchema.parse(await c.req.json()), c.req.param("id"), c.get("auth").userId);
+		await gravarNfse(c.get("tdb"), nfseDadosSchema.parse(await c.req.json()), c.req.param("id"), c.get("auth").userId);
 		return c.json({ ok: true });
 	})
 
@@ -183,7 +184,7 @@ export const nfseRoutes = new Hono<AppEnv>()
 		const tdb = c.get("tdb");
 		const n = await nota(tdb, c.req.param("id"));
 		const t = await tdb.tenant<{ ambiente: string }>("ambiente");
-		return c.json({ ok: true, id: await gravar(tdb, nfseDadosSchema.parse(JSON.parse(n.dados_json)), null, c.get("auth").userId, t?.ambiente) }, 201);
+		return c.json({ ok: true, id: await gravarNfse(tdb, nfseDadosSchema.parse(JSON.parse(n.dados_json)), null, c.get("auth").userId, t?.ambiente) }, 201);
 	})
 
 	.post("/:id/descartar", async (c) => {

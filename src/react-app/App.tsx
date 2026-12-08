@@ -14,6 +14,7 @@ import Relatorios from "./pages/Relatorios";
 import Estoque from "./pages/Estoque";
 import Clientes from "./pages/Clientes";
 import Painel from "./pages/Painel";
+import OrdensServico from "./pages/OrdensServico";
 import AdminLojas from "./pages/AdminLojas";
 import AdminPlanos from "./pages/AdminPlanos";
 import PlanoLoja, { AvisoCobranca } from "./pages/PlanoLoja";
@@ -21,7 +22,7 @@ import Financeiro from "./pages/Financeiro";
 import Notas from "./pages/Notas";
 import TrocarOperador from "./components/TrocarOperador";
 
-type Tela = "painel" | "pdv" | "produtos" | "estoque" | "clientes" | "operadores" | "relatorios" | "financeiro" | "notas" | "config" | "lojas" | "planos";
+type Tela = "painel" | "os" | "pdv" | "produtos" | "estoque" | "clientes" | "operadores" | "relatorios" | "financeiro" | "notas" | "config" | "lojas" | "planos";
 
 /** Páginas públicas (abrem sem login) e o link de nova senha do e-mail. */
 export default function App() {
@@ -147,6 +148,7 @@ function AppLogado() {
 						[
 							["painel", "Painel", me.user.papel === "GERENTE"],
 							["pdv", "Caixa", true],
+							["os", "OS", !!me.modulos?.includes("OS")],
 							["produtos", "Produtos", me.user.papel === "GERENTE"],
 							["estoque", "Estoque", me.user.papel === "GERENTE"],
 							["clientes", "Clientes", me.user.papel === "GERENTE"],
@@ -252,6 +254,8 @@ function AppLogado() {
 					<Relatorios me={me} />
 				) : tela === "financeiro" && me.modulos?.includes("FINANCEIRO") ? (
 					<Financeiro />
+				) : tela === "os" && me.modulos?.includes("OS") ? (
+					<OrdensServico me={me} />
 				) : tela === "notas" && me.modulos?.includes("NOTAS") ? (
 					<Notas key={nfeAbrir ?? ""} abrir={nfeAbrir} temFinanceiro={!!me.modulos?.includes("FINANCEIRO")} />
 				) : tela === "lojas" && me.user.admin ? (

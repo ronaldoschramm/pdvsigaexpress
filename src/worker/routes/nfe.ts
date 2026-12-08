@@ -95,6 +95,50 @@ async function gravar(tdb: TenantDb, d: NfeDados, id: string | null, userId: str
 
 const stub = (env: Env, tenantId: string) => env.TENANT.get(env.TENANT.idFromName(tenantId));
 
+/** Rascunho de NF-e a partir de uma venda gerencial do caixa (estoque já baixado pela venda). Devolve o id. */
+export async function nfeDeVenda(tdb: TenantDb, saleId: string, userId: string, informacoes?: string): Promise<string> {
+	const s = await tdb.first<{ status: string; customer_doc: string | null; customer_id: string | null; desconto_cent: number }>(
+		"SELECT status, customer_doc, customer_id, desconto_cent FROM sales WHERE tenant_id = ?1 AND id = ?2", saleId,
+	);
+	if (!s) throw new HTTPException(404, { message: "Venda não encontrada" });
+	if (s.status !== "GERENCIAL_CONCLUIDA") throw new HTTPException(409, { message: "Só vendas gerenciais (sem NFC-e) podem virar NF-e" });
+	const ja = await tdb.first<{ id: string }>("SELECT id FROM nfe_docs WHERE tenant_id = ?1 AND sale_id = ?2 AND status <> 'DESCARTADA'", saleId);
+	if (ja) return ja.id;
+	const itens = await tdb.all<{ product_id: string | null; qtd_milesimos: number; preco_cent: number; desconto_cent: number }>(
+		"SELECT product_id, qtd_milesimos, preco_cent, desconto_cent FROM sale_items WHERE tenant_id = ?1 AND sale_id = ?2 ORDER BY seq", saleId,
+	);
+	if (itens.some((i) => !i.product_id)) throw new HTTPException(422, { message: "A venda tem item sem cadastro de produto: não dá para converter em NF-e" });
+	// Desconto do total rateado nos itens (a NF-e só tem desconto por item)
+	const liquidos = itens.map((i) => Math.round((i.preco_cent * i.qtd_milesimos) / 1000) - i.desconto_cent);
+	const soma = liquidos.reduce((a, v) => a + v, 0);
+	const partes = liquidos.map((v) => (soma ? Math.floor((v * s.desconto_cent) / soma) : 0));
+	let resto = s.desconto_cent - partes.reduce((a, v) => a + v, 0);
+	for (let k = 0; resto > 0 && partes.length; k = (k + 1) % partes.length, resto--) partes[k]++;
+	const pag = await tdb.first<{ forma: string }>("SELECT forma FROM sale_payments WHERE tenant_id = ?1 AND sale_id = ?2 ORDER BY valor_cent DESC LIMIT 1", saleId);
+	// cliente da venda (OS, fiado) ou pelo CPF/CNPJ informado no caixa
+	const cli = s.customer_id
+		? await tdb.first<Record<string, string | null>>("SELECT * FROM customers WHERE tenant_id = ?1 AND id = ?2", s.customer_id)
+		: so(s.customer_doc)
+			? await tdb.first<Record<string, string | null>>("SELECT * FROM customers WHERE tenant_id = ?1 AND documento = ?2", so(s.customer_doc))
+			: null;
+	const doc = so(s.customer_doc) || so(cli?.documento);
+	const d = nfeDadosSchema.parse({
+		destinatario: {
+			customerId: cli?.id ?? null, documento: doc, nome: cli?.nome ?? "", ie: cli?.ie ?? null, email: cli?.email ?? null, telefone: cli?.telefone ?? null,
+			contribuinte: cli?.ie ? (cli.ie === "ISENTO" ? "ISENTO" : "CONTRIBUINTE") : "NAO_CONTRIBUINTE",
+			cep: cli?.cep ?? "", logradouro: cli?.logradouro ?? "", numero: cli?.numero ?? "", complemento: cli?.complemento ?? null, bairro: cli?.bairro ?? "",
+			municipio: cli?.municipio ?? "", codigoIbge: cli?.codigo_ibge ?? "", uf: cli?.uf ?? "",
+		},
+		itens: itens.map((i, k) => ({ productId: i.product_id!, quantidade: i.qtd_milesimos / 1000, precoCent: i.preco_cent, descontoCent: i.desconto_cent + partes[k] })),
+		pagamento: { tipo: "AVISTA", forma: pag?.forma === "FIADO" ? "CREDITO_LOJA" : (pag?.forma ?? "DINHEIRO"), parcelas: [] },
+		baixarEstoque: false,
+		informacoes: informacoes ?? `Referente à venda do caixa de ${new Date().toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}.`,
+	});
+	const t = await tdb.tenant<{ ambiente: string; serie_nfe: number }>("ambiente, serie_nfe");
+	const id = await gravar(tdb, d, null, userId, { ambiente: t?.ambiente, serie: t?.serie_nfe, saleId });
+	return id;
+}
+
 export const nfeRoutes = new Hono<AppEnv>()
 	.use("*", requireGerente)
 	.use("*", requireModulo("NOTAS"))
@@ -197,42 +241,7 @@ export const nfeRoutes = new Hono<AppEnv>()
 
 	/** Venda gerencial do caixa → rascunho de NF-e (o estoque já saiu na venda: a nota não baixa de novo). */
 	.post("/de-venda/:saleId", async (c) => {
-		const tdb = c.get("tdb");
-		const saleId = c.req.param("saleId");
-		const s = await tdb.first<{ status: string; customer_doc: string | null; desconto_cent: number }>(
-			"SELECT status, customer_doc, desconto_cent FROM sales WHERE tenant_id = ?1 AND id = ?2", saleId,
-		);
-		if (!s) throw new HTTPException(404, { message: "Venda não encontrada" });
-		if (s.status !== "GERENCIAL_CONCLUIDA") throw new HTTPException(409, { message: "Só vendas gerenciais (sem NFC-e) podem virar NF-e" });
-		const ja = await tdb.first<{ id: string }>("SELECT id FROM nfe_docs WHERE tenant_id = ?1 AND sale_id = ?2 AND status <> 'DESCARTADA'", saleId);
-		if (ja) return c.json({ ok: true, id: ja.id });
-		const itens = await tdb.all<{ product_id: string | null; qtd_milesimos: number; preco_cent: number; desconto_cent: number }>(
-			"SELECT product_id, qtd_milesimos, preco_cent, desconto_cent FROM sale_items WHERE tenant_id = ?1 AND sale_id = ?2 ORDER BY seq", saleId,
-		);
-		if (itens.some((i) => !i.product_id)) throw new HTTPException(422, { message: "A venda tem item sem cadastro de produto: não dá para converter em NF-e" });
-		// Desconto do total rateado nos itens (a NF-e só tem desconto por item)
-		const liquidos = itens.map((i) => Math.round((i.preco_cent * i.qtd_milesimos) / 1000) - i.desconto_cent);
-		const soma = liquidos.reduce((a, v) => a + v, 0);
-		const partes = liquidos.map((v) => (soma ? Math.floor((v * s.desconto_cent) / soma) : 0));
-		let resto = s.desconto_cent - partes.reduce((a, v) => a + v, 0);
-		for (let k = 0; resto > 0 && partes.length; k = (k + 1) % partes.length, resto--) partes[k]++;
-		const pag = await tdb.first<{ forma: string }>("SELECT forma FROM sale_payments WHERE tenant_id = ?1 AND sale_id = ?2 ORDER BY valor_cent DESC LIMIT 1", saleId);
-		const doc = so(s.customer_doc);
-		const cli = doc ? await tdb.first<Record<string, string | null>>("SELECT * FROM customers WHERE tenant_id = ?1 AND documento = ?2", doc) : null;
-		const d = nfeDadosSchema.parse({
-			destinatario: {
-				customerId: cli?.id ?? null, documento: doc, nome: cli?.nome ?? "", ie: cli?.ie ?? null, email: cli?.email ?? null, telefone: cli?.telefone ?? null,
-				contribuinte: cli?.ie ? (cli.ie === "ISENTO" ? "ISENTO" : "CONTRIBUINTE") : "NAO_CONTRIBUINTE",
-				cep: cli?.cep ?? "", logradouro: cli?.logradouro ?? "", numero: cli?.numero ?? "", complemento: cli?.complemento ?? null, bairro: cli?.bairro ?? "",
-				municipio: cli?.municipio ?? "", codigoIbge: cli?.codigo_ibge ?? "", uf: cli?.uf ?? "",
-			},
-			itens: itens.map((i, k) => ({ productId: i.product_id!, quantidade: i.qtd_milesimos / 1000, precoCent: i.preco_cent, descontoCent: i.desconto_cent + partes[k] })),
-			pagamento: { tipo: "AVISTA", forma: pag?.forma === "FIADO" ? "CREDITO_LOJA" : (pag?.forma ?? "DINHEIRO"), parcelas: [] },
-			baixarEstoque: false,
-			informacoes: `Referente à venda do caixa de ${new Date().toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}.`,
-		});
-		const t = await tdb.tenant<{ ambiente: string; serie_nfe: number }>("ambiente, serie_nfe");
-		const id = await gravar(tdb, d, null, c.get("auth").userId, { ambiente: t?.ambiente, serie: t?.serie_nfe, saleId });
+		const id = await nfeDeVenda(c.get("tdb"), c.req.param("saleId"), c.get("auth").userId);
 		return c.json({ ok: true, id }, 201);
 	})
 
