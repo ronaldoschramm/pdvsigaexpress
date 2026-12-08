@@ -1,5 +1,5 @@
 // NFS-e (DPS do padrão nacional): montagem do pedido e provider contra servidor falso. Rodar: node tests/nfse.test.mts
-import { AcbrNfseProvider, ClienteAcbr, montarDpsAcbr, opSimpNac, type CacheToken, type NfsePayload } from "../src/worker/fiscal/acbr.ts";
+import { acbrAdmin, AcbrNfseProvider, ClienteAcbr, montarDpsAcbr, opSimpNac, type CacheToken, type NfsePayload } from "../src/worker/fiscal/acbr.ts";
 import { nfseDadosSchema, payloadNfse, servicoSchema, totalNfseCent } from "../src/worker/lib/nfse.ts";
 
 let falhas = 0;
@@ -45,6 +45,7 @@ ok(!("erro" in montarDpsAcbr(p, "hom", agora)), "pedido da tela monta");
 const chamadas: string[] = [];
 let escopo = "";
 let polls = 0;
+let cfgNfse: Record<string, unknown> | null = null;
 const json = (st: number, j: unknown) => new Response(JSON.stringify(j), { status: st, headers: { "content-type": "application/json" } });
 globalThis.fetch = (async (url: string, init: RequestInit = {}) => {
 	const u = new URL(url);
@@ -61,6 +62,7 @@ globalThis.fetch = (async (url: string, init: RequestInit = {}) => {
 	if (u.pathname === "/nfse/nfs_1/pdf") return new Response(new Uint8Array([37, 80]), { status: 200 });
 	if (u.pathname === "/nfse/nfs_1/cancelamento" && metodo === "POST") return json(200, { id: "c1", status: "pendente" });
 	if (u.pathname === "/nfse/nfs_1/cancelamento") return json(200, { id: "c1", status: "concluido" });
+	if (metodo === "PUT" && u.pathname === "/empresas/08190426000167/nfse") { cfgNfse = body; return json(200, body); }
 	return json(404, { error: { code: "NotFound", message: `rota ${metodo} ${u.pathname}` } });
 }) as typeof fetch;
 const guardado = new Map<string, { valor: string; expiraEm: number }>();
@@ -75,5 +77,12 @@ ok(neg.status === "REJEITADA" && /E0310/.test(neg.motivo) && /Como corrigir/.tes
 ok(!!(await prov.obterPdf("nfs_1")), "PDF da NFS-e");
 const c = await prov.cancelar("nfs_1", "1", "Valor digitado errado na nota");
 ok(c.status === "CANCELADA", "cancelamento concluído depois da fila");
+
+// Login da prefeitura vai junto na configuração da NFS-e (campos vazios não vão)
+await acbrAdmin.configurarNfse(api, "08190426000167", 3, { login: "loja01", senha: "s3nh@", token: "" });
+const pref = cfgNfse?.prefeitura as Record<string, string> | undefined;
+ok(pref?.login === "loja01" && pref.senha === "s3nh@" && !("token" in pref) && (cfgNfse?.regTrib as { opSimpNac: number }).opSimpNac === 3, "configuração com login da prefeitura");
+await acbrAdmin.configurarNfse(api, "08190426000167", 1, null);
+ok(!!cfgNfse && !("prefeitura" in cfgNfse), "sem login: configuração sem o grupo prefeitura");
 
 process.exitCode = falhas ? 1 : 0;

@@ -1048,6 +1048,9 @@ export class AcbrProvider implements FiscalProvider {
 // ---------------------------------------------------------------------------
 
 /** NFS-e: token separado (escopo "nfse"). */
+/** Acesso ao sistema da prefeitura (só nas cidades que pedem). */
+export interface LoginPrefeitura { login?: string | null; senha?: string | null; token?: string | null }
+
 export const ACBR_ESCOPO_NFSE = "empresa nfse";
 
 /** Situação perante o Simples para a configuração da NFS-e: 1 não optante, 2 MEI, 3 ME/EPP. */
@@ -1336,12 +1339,18 @@ export const acbrAdmin = {
 		await api.exigir("PUT", `/empresas/${cnpj}/nfe`, { CRT: crt, ambiente: tpAmbTexto(api.creds.ambiente) });
 	},
 
-	/** Liga a NFS-e da empresa neste ambiente (situação no Simples), com numeração automática pela ACBr. */
-	async configurarNfse(api: ClienteAcbr, cnpj: string, opSimp: number) {
+	/**
+	 * Liga a NFS-e da empresa neste ambiente (situação no Simples), com numeração automática pela ACBr.
+	 * `prefeitura`: login/senha/token do sistema da prefeitura, nas cidades que exigem (o PUT substitui tudo,
+	 * por isso é reenviado a cada configuração).
+	 */
+	async configurarNfse(api: ClienteAcbr, cnpj: string, opSimp: number, prefeitura?: LoginPrefeitura | null) {
+		const pref = prefeitura ? Object.fromEntries(Object.entries(prefeitura).filter(([, v]) => !!v)) : {};
 		await api.exigir("PUT", `/empresas/${cnpj}/nfse`, {
 			ambiente: tpAmbTexto(api.creds.ambiente),
 			numeracao_automatica: true,
 			regTrib: { opSimpNac: opSimp, ...(opSimp === 3 ? { regApTribSN: 1 } : {}), regEspTrib: 0 },
+			...(Object.keys(pref).length ? { prefeitura: pref } : {}),
 		});
 	},
 

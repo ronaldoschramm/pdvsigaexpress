@@ -1,9 +1,9 @@
 import { DurableObject } from "cloudflare:workers";
 import { dadosQrDoXml } from "../fiscal/danfce";
-import { uuid } from "../lib/crypto";
+import { decryptSecret, uuid } from "../lib/crypto";
 import { credenciaisDevNota } from "../fiscal/devnota-admin";
 import { TenantDb } from "../lib/tenant-db";
-import { ACBR_ESCOPO_NFE, ACBR_ESCOPO_NFSE, acbrAdmin, AcbrNfseProvider, AcbrProvider, ambienteAcbr, cacheD1, ClienteAcbr, credenciaisAcbr, MockNfseProvider, montarDpsAcbr, montarNfeAcbr, opSimpNac, type NfsePayload, type NfseResultado } from "../fiscal/acbr";
+import { ACBR_ESCOPO_NFE, ACBR_ESCOPO_NFSE, acbrAdmin, AcbrNfseProvider, AcbrProvider, ambienteAcbr, cacheD1, ClienteAcbr, credenciaisAcbr, MockNfseProvider, montarDpsAcbr, montarNfeAcbr, opSimpNac, type LoginPrefeitura, type NfsePayload, type NfseResultado } from "../fiscal/acbr";
 import { DevNotaProvider, MockProvider, type Ambiente, type CancelResultado, type EmissaoResultado, type FiscalProvider, type InutilizacaoResultado, type NfcePayload, type NfePayload } from "../fiscal/provider";
 import { traduzirRejeicao } from "../fiscal/mensagens";
 import { CRT, type Regime } from "../lib/fiscal-templates";
@@ -39,6 +39,7 @@ interface TenantFiscal {
 	serie_nfe: number;
 	acbr_nfe_cfg: string | null;
 	acbr_nfse_cfg: string | null;
+	nfse_prefeitura: string | null;
 	im: string | null;
 	endereco_json: string | null;
 	devnota_token_enc: string | null;
@@ -1052,11 +1053,32 @@ export class TenantDO extends DurableObject<Env> {
 		const marca = `${amb}:${op}`;
 		const feitos = (t.acbr_nfse_cfg ?? "").split(",").filter(Boolean);
 		if (!feitos.includes(marca)) {
-			await acbrAdmin.configurarNfse(api, t.cnpj, op);
+			await acbrAdmin.configurarNfse(api, t.cnpj, op, await this.loginPrefeitura(t));
 			const novo = [...feitos.filter((f) => !f.startsWith(`${amb}:`)), marca].join(",");
 			await this.env.DB.prepare("UPDATE tenants SET acbr_nfse_cfg = ?2 WHERE id = ?1").bind(tenantId, novo).run();
 		}
 		return new AcbrNfseProvider(api, t.cnpj);
+	}
+
+	private async loginPrefeitura(t: TenantFiscal): Promise<LoginPrefeitura | null> {
+		if (!t.nfse_prefeitura) return null;
+		return JSON.parse(await decryptSecret(this.env, t.nfse_prefeitura)) as LoginPrefeitura;
+	}
+
+	/**
+	 * Depois de salvar o login da prefeitura: refaz a configuração da NFS-e na ACBr já agora,
+	 * para o gerente saber na hora se foi aceito. Modo treino/outro emissor: só guarda.
+	 */
+	async reconfigurarNfse(tenantId: string): Promise<{ ok: boolean; enviado: boolean; mensagem?: string }> {
+		await this.env.DB.prepare("UPDATE tenants SET acbr_nfse_cfg = NULL WHERE id = ?1").bind(tenantId).run();
+		const t = await new TenantDb(this.env.DB, tenantId).tenant<TenantFiscal>();
+		if (!t || t.ambiente === "SANDBOX" || t.emissor !== "ACBR" || (this.env.FISCAL_PROVIDER as string) === "mock") return { ok: true, enviado: false };
+		try {
+			await this.providerNfse(tenantId, t, t.emissor);
+			return { ok: true, enviado: true };
+		} catch (e) {
+			return { ok: false, enviado: false, mensagem: (e as Error).message };
+		}
 	}
 
 	/** Emite (ou reconsulta) uma NFS-e. Mesmas regras da NF-e: valida e confere a cota antes de enviar. */

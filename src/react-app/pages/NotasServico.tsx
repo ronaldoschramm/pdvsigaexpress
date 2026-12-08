@@ -19,6 +19,7 @@ interface Nota {
 }
 interface Config {
 	ambiente: string; im: string | null; municipio: string | null; cidade: { municipio: string; provedor: string; credenciais: string[] } | null;
+	prefeitura: { login: string | null; salvo: boolean; em: string | null };
 	cota: { franquia: number; usadas: number; saldo: number; disponivel: number }; avisos: string[]; motivos: Record<string, string>;
 }
 interface Cliente {
@@ -150,6 +151,7 @@ function Servicos({ servicos, cfg, onMudou }: { servicos: Servico[]; cfg: Config
 					<label className="text-sm">Inscrição municipal da loja<input value={im} onChange={(e) => setIm(e.target.value)} className={`${inp} w-48`} /></label>
 					<button onClick={() => api("/nfse/config", { method: "PUT", body: { im } }).then(() => { setAviso("Inscrição municipal salva."); onMudou(); }).catch((e) => setErro((e as Error).message))} className={`${btn} bg-slate-900 text-white`}>Salvar</button>
 				</div>
+				<LoginPrefeitura key={cfg ? "ok" : "carregando"} cfg={cfg} onMudou={onMudou} />
 			</div>
 			<div className="space-y-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
 				<h2 className="font-semibold">{f.id ? "Alterar serviço" : "Novo serviço"}</h2>
@@ -189,6 +191,63 @@ function Servicos({ servicos, cfg, onMudou }: { servicos: Servico[]; cfg: Config
 					</tbody>
 				</table>
 			</div>
+		</div>
+	);
+}
+
+/** Usuário/senha ou token do sistema da prefeitura, para as cidades que exigem além do certificado. */
+function LoginPrefeitura({ cfg, onMudou }: { cfg: Config | null; onMudou: () => void }) {
+	const pede = cfg?.cidade?.credenciais ?? [];
+	// Sem a informação da cidade (modo treino, cidade não consultada): mostra os dois jeitos
+	const pedeSenha = !cfg?.cidade || pede.includes("login_senha");
+	const pedeToken = !cfg?.cidade || pede.includes("token");
+	const [login, setLogin] = useState(cfg?.prefeitura.login ?? "");
+	const [senha, setSenha] = useState("");
+	const [token, setToken] = useState("");
+	const [msg, setMsg] = useState<{ ok: boolean; txt: string } | null>(null);
+	const [ocupado, setOcupado] = useState(false);
+	const salvo = !!cfg?.prefeitura.salvo;
+	if (cfg?.cidade && !pedeSenha && !pedeToken && !salvo) {
+		return <p className="border-t border-slate-100 pt-3 text-sm text-slate-600">A prefeitura da sua cidade não pede login próprio: a NFS-e usa o certificado digital da loja.</p>;
+	}
+	async function enviar(body: Record<string, unknown>, ok: string) {
+		setMsg(null);
+		setOcupado(true);
+		try {
+			const r = await api<{ ok: boolean; enviado?: boolean; erro?: string }>("/nfse/prefeitura", { method: "PUT", body });
+			if (r.ok === false) setMsg({ ok: false, txt: r.erro ?? "Não foi possível salvar" });
+			else {
+				setMsg({ ok: true, txt: r.enviado ? `${ok} e enviado ao ambiente criptografado.` : `${ok}.` });
+				setSenha("");
+				setToken("");
+			}
+			onMudou();
+		} catch (e) {
+			setMsg({ ok: false, txt: (e as Error).message });
+		} finally {
+			setOcupado(false);
+		}
+	}
+	return (
+		<div className="space-y-2 border-t border-slate-100 pt-3">
+			<h3 className="text-sm font-semibold">Acesso ao sistema da prefeitura</h3>
+			<p className="text-xs text-slate-500">
+				{cfg?.cidade ? `A prefeitura de ${cfg.cidade.municipio} pede ${[pedeSenha && "usuário e senha", pedeToken && "token"].filter(Boolean).join(" ou ")} para emitir NFS-e. ` : "Só preencha se a sua prefeitura pedir. "}
+				É o mesmo acesso que a loja usa no site da prefeitura. Fica guardado criptografado e a senha não aparece mais na tela.
+			</p>
+			{salvo && <p className="text-xs text-emerald-700">Acesso salvo{cfg?.prefeitura.login ? ` (usuário ${cfg.prefeitura.login})` : ""}{cfg?.prefeitura.em ? ` em ${new Date(cfg.prefeitura.em).toLocaleDateString("pt-BR")}` : ""}. Deixe a senha em branco para manter a atual.</p>}
+			<div className="flex flex-wrap items-end gap-2">
+				{pedeSenha && (
+					<>
+						<label className="text-sm">Usuário<input value={login} autoComplete="off" onChange={(e) => setLogin(e.target.value)} className={`${inp} w-48`} /></label>
+						<label className="text-sm">Senha<input type="password" value={senha} autoComplete="new-password" onChange={(e) => setSenha(e.target.value)} placeholder={salvo ? "••••••" : ""} className={`${inp} w-40`} /></label>
+					</>
+				)}
+				{pedeToken && <label className="text-sm">Token<input type="password" value={token} autoComplete="off" onChange={(e) => setToken(e.target.value)} placeholder={salvo ? "••••••" : ""} className={`${inp} w-56`} /></label>}
+				<button disabled={ocupado} onClick={() => enviar({ login, senha, token }, "Acesso da prefeitura salvo")} className={`${btn} bg-slate-900 text-white`}>{ocupado ? "Salvando…" : "Salvar acesso"}</button>
+				{salvo && <button disabled={ocupado} onClick={() => { if (confirm("Remover o acesso da prefeitura?")) enviar({ remover: true }, "Acesso removido"); }} className={`${btn} text-red-700`}>Remover</button>}
+			</div>
+			{msg && <p className={`text-sm ${msg.ok ? "text-emerald-700" : "text-red-700"}`}>{msg.txt}</p>}
 		</div>
 	);
 }

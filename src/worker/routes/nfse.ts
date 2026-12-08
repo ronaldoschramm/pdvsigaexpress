@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { AppEnv } from "../types";
 import { requireGerente } from "../middleware/auth";
 import { requireModulo } from "../lib/modulos";
-import { uuid } from "../lib/crypto";
+import { decryptSecret, encryptSecret, uuid } from "../lib/crypto";
 import type { TenantDb } from "../lib/tenant-db";
 import { cotaNfce } from "../lib/cota-nfce";
 import { carregarPlanos } from "../lib/planos";
@@ -79,21 +79,60 @@ export const nfseRoutes = new Hono<AppEnv>()
 	/** Inscrição municipal, cidade na ACBr (provedor/login da prefeitura) e a cota única do plano. */
 	.get("/config", async (c) => {
 		const tdb = c.get("tdb");
-		const t = await tdb.tenant<{ ambiente: string; emissor: string; im: string | null; codigo_ibge: string | null; municipio: string | null }>("ambiente, emissor, im, codigo_ibge, municipio");
+		const t = await tdb.tenant<{
+			ambiente: string; emissor: string; im: string | null; codigo_ibge: string | null; municipio: string | null;
+			nfse_prefeitura: string | null; nfse_prefeitura_login: string | null; nfse_prefeitura_em: string | null;
+		}>("ambiente, emissor, im, codigo_ibge, municipio, nfse_prefeitura, nfse_prefeitura_login, nfse_prefeitura_em");
 		await carregarPlanos(c.env.DB);
 		const [cota, cidade] = await Promise.all([cotaNfce(c.env.DB, tdb.tenantId), stub(c.env, tdb.tenantId).cidadeNfse(tdb.tenantId).catch(() => null)]);
 		const avisos: string[] = [];
 		if (!t?.codigo_ibge) avisos.push("Complete o Cadastro fiscal da loja (endereço com código IBGE).");
 		if (!t?.im) avisos.push("Informe a inscrição municipal da loja (abaixo): a prefeitura exige na NFS-e.");
 		if (t && t.ambiente !== "SANDBOX" && t.emissor !== "ACBR") avisos.push("A NFS-e é emitida pelo ambiente criptografado (ACBr). Fale com o suporte para mudar o emissor da loja.");
-		if (cidade?.credenciais.length) avisos.push(`A prefeitura de ${cidade.municipio} (${cidade.provedor}) exige login próprio para emitir NFS-e. Fale com o suporte para cadastrar o acesso.`);
-		return c.json({ ambiente: t?.ambiente, im: t?.im ?? null, municipio: t?.municipio ?? null, cidade, cota, avisos, motivos: MOTIVOS_CANCELAMENTO_NFSE });
+		const pedeLogin = cidade?.credenciais.some((x) => x === "login_senha" || x === "token");
+		if (cidade && pedeLogin && !t?.nfse_prefeitura) avisos.push(`A prefeitura de ${cidade.municipio} (${cidade.provedor}) exige login próprio para emitir NFS-e. Cadastre o acesso em “Serviços e configuração”.`);
+		const prefeitura = { login: t?.nfse_prefeitura_login ?? null, salvo: !!t?.nfse_prefeitura, em: t?.nfse_prefeitura_em ?? null };
+		return c.json({ ambiente: t?.ambiente, im: t?.im ?? null, municipio: t?.municipio ?? null, cidade, prefeitura, cota, avisos, motivos: MOTIVOS_CANCELAMENTO_NFSE });
 	})
 
 	.put("/config", async (c) => {
 		const d = z.object({ im: z.string().transform(so).pipe(z.string().max(15)) }).parse(await c.req.json());
 		await c.env.DB.prepare("UPDATE tenants SET im = ?2 WHERE id = ?1").bind(c.get("tdb").tenantId, d.im || null).run();
 		return c.json({ ok: true });
+	})
+
+	/**
+	 * Login do sistema da prefeitura (cidades que exigem). Senha e token nunca voltam para a tela:
+	 * em branco = mantém o que já estava salvo. Guardado criptografado e reenviado à ACBr.
+	 */
+	.put("/prefeitura", async (c) => {
+		const d = z
+			.object({
+				login: z.string().trim().max(255).optional().default(""),
+				senha: z.string().max(255).optional().default(""),
+				token: z.string().trim().max(255).optional().default(""),
+				remover: z.boolean().optional(),
+			})
+			.parse(await c.req.json());
+		const tdb = c.get("tdb");
+		if (d.remover) {
+			await c.env.DB.prepare("UPDATE tenants SET nfse_prefeitura = NULL, nfse_prefeitura_login = NULL, nfse_prefeitura_em = NULL WHERE id = ?1").bind(tdb.tenantId).run();
+		} else {
+			const atual = await tdb.tenant<{ nfse_prefeitura: string | null }>("nfse_prefeitura");
+			const antes: { login?: string; senha?: string; token?: string } = atual?.nfse_prefeitura ? JSON.parse(await decryptSecret(c.env, atual.nfse_prefeitura)) : {};
+			const novo = { login: d.login || antes.login || "", senha: d.senha || antes.senha || "", token: d.token || antes.token || "" };
+			if (!novo.token && !(novo.login && novo.senha)) throw new HTTPException(400, { message: "Informe o usuário e a senha da prefeitura (ou o token)" });
+			await c.env.DB.prepare("UPDATE tenants SET nfse_prefeitura = ?2, nfse_prefeitura_login = ?3, nfse_prefeitura_em = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1")
+				.bind(tdb.tenantId, await encryptSecret(c.env, JSON.stringify(novo)), novo.login || null)
+				.run();
+		}
+		await c.env.DB.prepare("INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo) VALUES (?1, ?2, ?3, ?4, 'tenant')")
+			.bind(tdb.tenantId, uuid(), c.get("auth").userId, d.remover ? "NFSE_PREFEITURA_REMOVIDA" : "NFSE_PREFEITURA_SALVA")
+			.run()
+			.catch(() => {});
+		const r = await stub(c.env, tdb.tenantId).reconfigurarNfse(tdb.tenantId);
+		if (!r.ok) return c.json({ ok: false, erro: `Acesso guardado, mas o ambiente criptografado recusou: ${r.mensagem}` }, 409);
+		return c.json({ ok: true, enviado: r.enviado });
 	})
 
 	// ----- Serviços --------------------------------------------------------------------

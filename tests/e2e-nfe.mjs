@@ -171,6 +171,19 @@ r = await L("/nfse/config");
 ok(r.status === 200 && r.json.avisos.some((a) => /inscrição municipal/.test(a)) && r.json.motivos["2"] === "Serviço não prestado", "config da NFS-e pede a inscrição municipal");
 ok((await L("/nfse/config", { method: "PUT", body: { im: "1.234.567-8" } })).status === 200 && (await L("/nfse/config")).json.im === "12345678", "inscrição municipal salva");
 ok((await L("/nfse/servicos", { body: { descricao: "Conserto", ctribNac: "1401" } })).status === 400, "serviço com código de 4 dígitos recusado");
+r = await L("/nfse/config");
+ok(r.json.prefeitura?.salvo === false, "sem acesso da prefeitura salvo");
+ok((await L("/nfse/prefeitura", { method: "PUT", body: { login: "loja01" } })).status === 400, "acesso da prefeitura sem senha recusado");
+r = await L("/nfse/prefeitura", { method: "PUT", body: { login: "loja01", senha: "segredo123" } });
+ok(r.status === 200 && r.json.ok && r.json.enviado === false, "acesso da prefeitura salvo (modo treino: só guarda)");
+r = await L("/nfse/config");
+ok(r.json.prefeitura.salvo && r.json.prefeitura.login === "loja01" && !JSON.stringify(r.json).includes("segredo123"), "tela mostra o usuário e nunca a senha");
+{
+	const out = require("node:child_process").execSync(`npx wrangler d1 execute pdvsigaexpress-db --local --json --command "SELECT nfse_prefeitura FROM tenants WHERE nfse_prefeitura_login = 'loja01'"`, { stdio: "pipe" }).toString();
+	ok(/nfse_prefeitura":\s*"[A-Za-z0-9+/=_-]+\.[A-Za-z0-9+/=_-]+"/.test(out) && !out.includes("segredo123"), "senha guardada criptografada");
+}
+ok((await L("/nfse/prefeitura", { method: "PUT", body: { login: "loja02", senha: "" } })).json.ok && (await L("/nfse/config")).json.prefeitura.login === "loja02", "trocar o usuário mantendo a senha");
+ok((await L("/nfse/prefeitura", { method: "PUT", body: { remover: true } })).json.ok && (await L("/nfse/config")).json.prefeitura.salvo === false, "acesso removido");
 const serv = (await L("/nfse/servicos", { body: { descricao: "Manutenção de computadores", ctribNac: "14.01.01", valorCent: 25000, aliquotaIss: 2 } })).json.id;
 const servRuim = (await L("/nfse/servicos", { body: { descricao: "Serviço código inexistente", ctribNac: "000000" } })).json.id;
 ok(serv && (await L("/nfse/servicos")).json.servicos.find((x) => x.id === serv)?.ctrib_nac === "140101", "serviço cadastrado (código normalizado)");
