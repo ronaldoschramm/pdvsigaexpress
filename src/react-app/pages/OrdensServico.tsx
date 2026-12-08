@@ -48,6 +48,8 @@ const hojeBr = () => new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10
 const centStr = (c: number) => (c / 100).toFixed(2).replace(".", ",");
 const valorItem = (i: Item) => Math.round((i.precoCent * i.qtdMilesimos) / 1000) - i.descontoCent;
 const objetoDe = (o: { objeto_tipo: string; marca: string | null; modelo: string | null }) => [o.objeto_tipo, o.marca, o.modelo].filter(Boolean).join(" ");
+/** Dias inteiros desde que a OS ficou pronta */
+const diasPronta = (o: { pronto_em: string | null }) => (o.pronto_em ? Math.max(0, Math.floor((Date.now() - Date.parse(o.pronto_em)) / 86400e3)) : 0);
 const atrasada = (o: Resumo) => !!o.prazo && o.prazo < hojeBr() && !["PRONTA", "ENTREGUE", "CANCELADA", "RECUSADA", "ORCAMENTO"].includes(o.status);
 const zap = (fone: string | null, texto: string) => {
 	const d = so(fone);
@@ -239,15 +241,18 @@ function Ficha({ me, id, onFechar, onAbrir }: { me: Me; id: string | null; onFec
 	const status = async (s: Status) => rodar(async () => { await salvar(); await api(`/os/${os!.id}/status`, { body: { status: s } }); await carregar(os!.id); });
 
 	const itensParaMsg = itens.map((i) => ({ descricao: i.descricao, valor: valorItem(i) }));
-	const msgWhats = (tipo: "ORCAMENTO" | "PRONTA") => {
+	const msgWhats = (tipo: "ORCAMENTO" | "PRONTA" | "LEMBRETE") => {
 		if (!os) return;
 		const nome = os.cliente_nome.split(/\s+/)[0];
 		const obj = objetoDe(os);
 		const texto = tipo === "ORCAMENTO"
 			? `Olá, ${nome}! Aqui é da ${nomeLoja}.\nO orçamento da OS ${os.numero} (${obj}) ficou assim:\n${itensParaMsg.map((i) => `• ${i.descricao}: ${brl(i.valor)}`).join("\n")}${desconto ? `\nDesconto: ${brl(desconto)}` : ""}\n*Total: ${brl(total)}*${os.orcamento_validade ? `\nOrçamento válido até ${dataBr(os.orcamento_validade)}.` : ""}\nPodemos fazer o serviço? Responda SIM para aprovar.`
-			: `Olá, ${nome}! Aqui é da ${nomeLoja}.\nSeu ${obj} (OS ${os.numero}) está pronto para retirar. Total: ${brl(total)}.\nEstamos te esperando!`;
+			: tipo === "PRONTA"
+				? `Olá, ${nome}! Aqui é da ${nomeLoja}.\nSeu ${obj} (OS ${os.numero}) está pronto para retirar. Total: ${brl(total)}.\nEstamos te esperando!`
+				: `Olá, ${nome}! Aqui é da ${nomeLoja}.\nLembrete: seu ${obj} (OS ${os.numero}) está pronto e aguardando retirada${diasPronta(os) > 0 ? ` há ${diasPronta(os)} dia(s)` : ""}. Total: ${brl(total)}.\nPodemos te esperar hoje?`;
 		zap(os.cliente_fone, texto);
-		api(`/os/${os.id}/evento`, { body: { texto: tipo === "ORCAMENTO" ? "Orçamento enviado pelo WhatsApp" : "Aviso de pronto enviado pelo WhatsApp" } }).then(() => carregar(os.id)).catch(() => {});
+		const evento = { ORCAMENTO: "Orçamento enviado pelo WhatsApp", PRONTA: "Aviso de pronto enviado pelo WhatsApp", LEMBRETE: `Lembrete de retirada enviado pelo WhatsApp (pronta há ${diasPronta(os)} dia(s))` }[tipo];
+		api(`/os/${os.id}/evento`, { body: { texto: evento } }).then(() => carregar(os.id)).catch(() => {});
 	};
 
 	return (
@@ -272,6 +277,11 @@ function Ficha({ me, id, onFechar, onAbrir }: { me: Me; id: string | null; onFec
 						{(os.status === "PRONTA" || os.status === "RECUSADA") && <button disabled={ocupado} onClick={() => rodar(async () => { await salvar(); setDialogo("faturar"); })} className={`${btn} bg-emerald-600 text-white`}>Entregar e receber</button>}
 						{itens.length > 0 && editavel && <button onClick={() => msgWhats("ORCAMENTO")} className={`${btn} bg-green-50 text-green-800`}>WhatsApp: orçamento</button>}
 						{os.status === "PRONTA" && <button onClick={() => msgWhats("PRONTA")} className={`${btn} bg-green-50 text-green-800`}>WhatsApp: está pronto</button>}
+						{os.status === "PRONTA" && (
+							<button onClick={() => msgWhats("LEMBRETE")} title="Para quando o cliente ainda não veio buscar" className={`${btn} bg-green-50 text-green-800`}>
+								WhatsApp: lembrete de retirada{diasPronta(os) > 0 ? ` (pronta há ${diasPronta(os)} dia${diasPronta(os) > 1 ? "s" : ""})` : ""}
+							</button>
+						)}
 						<span className="ml-auto flex flex-wrap gap-2">
 							<button onClick={() => imprimir("ENTRADA", os, itens, desconto, cfg, loja)} className={`${btn} bg-slate-100`}>Imprimir entrada</button>
 							{itens.length > 0 && <button onClick={() => imprimir("ORCAMENTO", os, itens, desconto, cfg, loja)} className={`${btn} bg-slate-100`}>Imprimir orçamento</button>}
