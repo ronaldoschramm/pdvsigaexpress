@@ -27,11 +27,11 @@ export interface TabelaPlanos {
 	modulos: Record<CodigoModulo, { precoCent: number; testeDias: number }>;
 }
 
-export type CodigoModulo = "FINANCEIRO" | "NOTAS" | "OS";
-export const CODIGOS_MODULO: CodigoModulo[] = ["FINANCEIRO", "NOTAS", "OS"];
-export const NOME_MODULO: Record<CodigoModulo, string> = { FINANCEIRO: "Financeiro", NOTAS: "Notas fiscais NF-e e NFS-e", OS: "Ordem de serviço" };
+export type CodigoModulo = "FINANCEIRO" | "NOTAS" | "OS" | "COMPRAS";
+export const CODIGOS_MODULO: CodigoModulo[] = ["FINANCEIRO", "NOTAS", "OS", "COMPRAS"];
+export const NOME_MODULO: Record<CodigoModulo, string> = { FINANCEIRO: "Financeiro", NOTAS: "Notas fiscais NF-e e NFS-e", OS: "Ordem de serviço", COMPRAS: "Compras" };
 /** Adicionais já disponíveis para contratar. */
-export const MODULOS_DISPONIVEIS: CodigoModulo[] = ["FINANCEIRO", "NOTAS", "OS"];
+export const MODULOS_DISPONIVEIS: CodigoModulo[] = ["FINANCEIRO", "NOTAS", "OS", "COMPRAS"];
 
 export const PLANOS_PADRAO: TabelaPlanos = {
 	planos: {
@@ -46,6 +46,7 @@ export const PLANOS_PADRAO: TabelaPlanos = {
 		FINANCEIRO: { precoCent: 3900, testeDias: 7 },
 		NOTAS: { precoCent: 2900, testeDias: 7 },
 		OS: { precoCent: 2900, testeDias: 7 },
+		COMPRAS: { precoCent: 2900, testeDias: 7 },
 	},
 };
 
@@ -79,6 +80,7 @@ export function mesclarTabela(salva: Partial<TabelaPlanos> | null | undefined): 
 			FINANCEIRO: { ...PLANOS_PADRAO.modulos.FINANCEIRO, ...(salva?.modulos?.FINANCEIRO ?? {}) },
 			NOTAS: { ...PLANOS_PADRAO.modulos.NOTAS, ...(salva?.modulos?.NOTAS ?? {}) },
 			OS: { ...PLANOS_PADRAO.modulos.OS, ...(salva?.modulos?.OS ?? {}) },
+			COMPRAS: { ...PLANOS_PADRAO.modulos.COMPRAS, ...(salva?.modulos?.COMPRAS ?? {}) },
 		},
 	};
 }

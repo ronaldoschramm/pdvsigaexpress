@@ -6,6 +6,7 @@ import type { AppEnv } from "../types";
 import { requireGerente } from "../middleware/auth";
 import { uuid } from "../lib/crypto";
 import { lerNfeCompra, NfeInvalida, unidadePdv, type NfeCompra } from "../lib/nfe-compra";
+import { entradaCompra, type ItemEntrada } from "./compras";
 
 const XML_MAX = 2 * 1024 * 1024;
 const milesimos = z.number().int().min(0).max(1_000_000_000);
@@ -23,6 +24,8 @@ async function lerXml(texto: string): Promise<NfeCompra> {
 
 const importarSchema = z.object({
 	xml: z.string().min(1).max(XML_MAX),
+	/** Adicional Compras: pedido que esta nota atende (conferência e baixa do pedido) */
+	pedidoId: z.string().optional().nullable(),
 	itens: z
 		.array(
 			z.object({
@@ -144,11 +147,46 @@ export const estoqueRoutes = new Hono<AppEnv>()
 			),
 		]);
 		const porEan = new Map(produtos.map((p) => [p.ean, p]));
+		// Adicional Compras: o fornecedor já conhecido "lembra" qual produto é cada código dele, e a nota pode atender um pedido
+		let compras: { fornecedorId: string | null; pedidos: unknown[] } | null = null;
+		const porCodigo = new Map<string, { id: string; descricao: string; unidade: string; fator: number }>();
+		if ((await modulosDaLoja(c.env.DB, tdb.tenantId)).includes("COMPRAS")) {
+			const f = nfe.fornecedor.cnpj ? await tdb.first<{ id: string }>("SELECT id FROM compras_fornecedores WHERE tenant_id = ?1 AND documento = ?2", nfe.fornecedor.cnpj) : null;
+			let pedidos: unknown[] = [];
+			if (f) {
+				const [vinc, peds] = await Promise.all([
+					tdb.all<{ codigo_fornecedor: string; id: string; descricao: string; unidade: string; fator: number }>(
+						`SELECT pf.codigo_fornecedor, p.id, p.descricao, p.unidade, pf.fator FROM compras_produto_fornecedor pf JOIN products p ON p.tenant_id = pf.tenant_id AND p.id = pf.product_id AND p.ativo = 1
+						  WHERE pf.tenant_id = ?1 AND pf.fornecedor_id = ?2 AND pf.codigo_fornecedor IN (SELECT value FROM json_each(?3))`,
+						f.id, JSON.stringify(nfe.itens.map((i) => i.codigo)),
+					),
+					tdb.all<{ id: string; numero: number; status: string; previsao: string | null }>(
+						"SELECT id, numero, status, previsao FROM compras_pedidos WHERE tenant_id = ?1 AND fornecedor_id = ?2 AND status IN ('RASCUNHO','ENVIADO','PARCIAL') ORDER BY numero DESC",
+						f.id,
+					),
+				]);
+				for (const v of vinc) porCodigo.set(v.codigo_fornecedor, { id: v.id, descricao: v.descricao, unidade: v.unidade, fator: v.fator });
+				pedidos = await Promise.all(
+					peds.map(async (p) => ({
+						...p,
+						itens: await tdb.all(
+							"SELECT product_id, descricao, qtd_milesimos - recebido_milesimos AS pendente, custo_cent FROM compras_pedido_itens WHERE tenant_id = ?1 AND pedido_id = ?2 AND recebido_milesimos < qtd_milesimos ORDER BY seq",
+							p.id,
+						),
+					})),
+				);
+			}
+			compras = { fornecedorId: f?.id ?? null, pedidos };
+		}
 		return c.json({
 			nfe: { ...nfe, itens: undefined },
 			jaImportadaEm: ja?.importado_em ?? null,
 			outroDestinatario: !!nfe.destinatarioDoc && !!loja && nfe.destinatarioDoc !== loja.cnpj,
-			itens: nfe.itens.map((i) => ({ ...i, unidadePdv: unidadePdv(i.unidade), sugestao: (i.ean && porEan.get(i.ean)) || null })),
+			compras,
+			itens: nfe.itens.map((i) => {
+				const v = porCodigo.get(i.codigo);
+				return { ...i, unidadePdv: unidadePdv(i.unidade), sugestao: (i.ean && porEan.get(i.ean)) || (v ? { id: v.id, descricao: v.descricao, unidade: v.unidade } : null), fatorSugerido: v?.fator ?? null };
+			}),
 		});
 	})
 
@@ -176,6 +214,9 @@ export const estoqueRoutes = new Hono<AppEnv>()
 			),
 		];
 		let criados = 0;
+		const temCompras = (await modulosDaLoja(c.env.DB, tdb.tenantId)).includes("COMPRAS");
+		const entradas: ItemEntrada[] = [];
+		const novos = new Map<string, { preco_cent: number; unidade: string }>();
 		for (const item of usados) {
 			const x = itensNfe.get(item.n);
 			if (!x) throw new HTTPException(400, { message: `Item ${item.n} não existe nesta NF-e` });
@@ -192,9 +233,15 @@ export const estoqueRoutes = new Hono<AppEnv>()
 						productId, item.novo.ean ?? null, item.novo.descricao, item.novo.precoCent, item.novo.unidade, item.novo.ncm, item.novo.cest ?? null, perfil?.id ?? null,
 					),
 				);
+				novos.set(productId, { preco_cent: item.novo.precoCent, unidade: item.novo.unidade });
 			}
 			const qtd = x.qtdMilesimos * item.fator;
 			const custo = Math.round(x.custoUnitCent / item.fator);
+			if (temCompras) {
+				// estoque, custo médio, fornecedor, pedido e preço ficam com o adicional Compras
+				entradas.push({ productId, descricao: item.novo?.descricao ?? x.descricao, qtdMilesimos: qtd, custoCent: custo, fator: item.fator, codigoFornecedor: x.codigo || null });
+				continue;
+			}
 			stmts.push(
 				tdb.prepare(
 					"INSERT INTO stock_moves (tenant_id, id, product_id, tipo, qtd_milesimos, ref, motivo, user_id) VALUES (?1, ?2, ?3, 'COMPRA', ?4, ?5, ?6, ?7)",
@@ -206,6 +253,14 @@ export const estoqueRoutes = new Hono<AppEnv>()
 				),
 			);
 		}
+		let compra: Awaited<ReturnType<typeof entradaCompra>> | null = null;
+		if (temCompras) {
+			compra = await entradaCompra(tdb, c.get("auth"), {
+				origem: "XML", pedidoId: d.pedidoId, fornecedorNovo: { documento: nfe.fornecedor.cnpj || null, nome: nfe.fornecedor.nome || "Fornecedor" },
+				nfeChave: nfe.chave, numeroNota: nfe.numero, freteCent: 0, itens: entradas, novos,
+			});
+			stmts.push(...compra.stmts);
+		} else if (d.pedidoId) throw new HTTPException(400, { message: "Pedido de compra: precisa do adicional Compras" });
 		// Financeiro: as duplicatas da nota viram contas a pagar ao fornecedor (na mesma transação)
 		let contasPagar = 0;
 		if (nfe.duplicatas.length && (await modulosDaLoja(c.env.DB, tdb.tenantId)).includes("FINANCEIRO")) {
@@ -232,5 +287,5 @@ export const estoqueRoutes = new Hono<AppEnv>()
 			}
 			throw e;
 		}
-		return c.json({ ok: true, itens: usados.length, criados, contasPagar });
+		return c.json({ ok: true, itens: usados.length, criados, contasPagar, ...(compra ? { divergencias: compra.divergencias, precos: compra.precos, pedidoNumero: compra.pedidoNumero } : {}) });
 	});

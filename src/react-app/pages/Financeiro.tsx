@@ -255,7 +255,7 @@ function Titulos({ tipo, contas, categorias }: { tipo: "RECEBER" | "PAGAR"; cont
 										<div className="truncate font-medium">{t.descricao}{t.parcelas > 1 ? ` (${t.parcela}/${t.parcelas})` : ""}</div>
 										<div className="truncate text-xs text-slate-500">
 											{t.pessoa_nome ? `${t.pessoa_nome} · ` : ""}{t.status === "PAGO" ? `${rec ? "recebido" : "pago"} em ${dataBr(t.pago_em)}` : `vence ${dataBr(t.vencimento)}`}
-											{t.origem === "FIADO" ? " · fiado" : t.origem === "NFE_COMPRA" ? " · NF-e de compra" : ""}
+											{t.origem === "FIADO" ? " · fiado" : t.origem === "NFE_COMPRA" ? " · NF-e de compra" : t.origem === "COMPRA" ? " · compra" : ""}
 											{t.cobranca?.status === "PENDENTE" ? " · boleto/Pix emitido" : ""}
 										</div>
 									</button>
@@ -282,7 +282,7 @@ function Titulos({ tipo, contas, categorias }: { tipo: "RECEBER" | "PAGAR"; cont
 										...lista.titulos.map((t) => [
 											t.descricao, t.parcelas > 1 ? `${t.parcela}/${t.parcelas}` : "", t.pessoa_nome, t.pessoa_doc ? `'${t.pessoa_doc}` : "", dataBr(t.vencimento), reais(t.valor_cent),
 											SIT[t.status === "ABERTO" ? t.situacao : t.status] ?? "Em aberto", dataBr(t.pago_em), reais(t.pago_cent),
-											t.origem === "FIADO" ? "Fiado" : t.origem === "NFE_COMPRA" ? "NF-e de compra" : "Manual", t.obs,
+											t.origem === "FIADO" ? "Fiado" : t.origem === "NFE_COMPRA" ? "NF-e de compra" : t.origem === "COMPRA" ? "Compra" : "Manual", t.obs,
 										]),
 									])
 								}

@@ -16,6 +16,17 @@ const TEXTO: Record<string, { titulo: string; itens: string[] }> = {
 			"Lembretes de pagamento por e-mail para os clientes (inclusive do fiado)",
 		],
 	},
+	COMPRAS: {
+		titulo: "Compras",
+		itens: [
+			"O que comprar: sugestão pela venda dos últimos dias e pelo estoque mínimo",
+			"Pedido de compra enviado ao fornecedor pelo WhatsApp ou impresso",
+			"Conferência na chegada: o que faltou, o que sobrou e preço diferente",
+			"Custo médio atualizado sozinho, com o frete rateado",
+			"Preço de venda sugerido quando o custo sobe (você aprova)",
+			"Fornecedores, histórico de compras e contas a pagar no Financeiro",
+		],
+	},
 	OS: {
 		titulo: "Ordem de serviço",
 		itens: [

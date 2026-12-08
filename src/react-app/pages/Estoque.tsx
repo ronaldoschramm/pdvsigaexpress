@@ -12,7 +12,9 @@ interface ItemPrevia {
 }
 interface Previa {
 	nfe: { chave: string; numero: string; serie: string; emissao: string | null; fornecedor: { cnpj: string; nome: string }; totalCent: number };
-	jaImportadaEm: string | null; outroDestinatario: boolean; itens: ItemPrevia[];
+	jaImportadaEm: string | null; outroDestinatario: boolean; itens: (ItemPrevia & { fatorSugerido?: number | null })[];
+	/** Adicional Compras: fornecedor conhecido e pedidos em aberto dele */
+	compras?: { fornecedorId: string | null; pedidos: { id: string; numero: number; status: string; previsao: string | null; itens: { product_id: string; descricao: string; pendente: number }[] }[] } | null;
 }
 
 const fracionado = (un: string) => !["UN", "CX", "PC"].includes(un);
@@ -325,6 +327,7 @@ function ImportarNfe({ produtos, onFechar, onImportado }: { produtos: ProdutoEst
 	const [xml, setXml] = useState("");
 	const [previa, setPrevia] = useState<Previa | null>(null);
 	const [esc, setEsc] = useState<Record<number, Escolha>>({});
+	const [pedidoId, setPedidoId] = useState("");
 	const [erro, setErro] = useState("");
 	const [ocupado, setOcupado] = useState(false);
 	const arquivo = useRef<HTMLInputElement>(null);
@@ -338,11 +341,12 @@ function ImportarNfe({ produtos, onFechar, onImportado }: { produtos: ProdutoEst
 			const p = await api<Previa>("/estoque/nfe/previa", { method: "POST", body: new Blob([texto], { type: "application/xml" }) });
 			setXml(texto);
 			setPrevia(p);
+			setPedidoId(p.compras?.pedidos.length === 1 ? p.compras.pedidos[0].id : "");
 			setEsc(
 				Object.fromEntries(
 					p.itens.map((i) => [
 						i.n,
-						{ produto: i.sugestao?.id ?? "novo", fator: "1", descricao: i.descricao.slice(0, 120), preco: "", unidade: i.unidadePdv, ncm: i.ncm },
+						{ produto: i.sugestao?.id ?? "novo", fator: String(i.fatorSugerido ?? 1), descricao: i.descricao.slice(0, 120), preco: "", unidade: i.unidadePdv, ncm: i.ncm },
 					]),
 				),
 			);
@@ -377,8 +381,15 @@ function ImportarNfe({ produtos, onFechar, onImportado }: { produtos: ProdutoEst
 		}
 		setOcupado(true);
 		try {
-			const r = await api<{ itens: number; criados: number }>("/estoque/nfe/importar", { method: "POST", body: { xml, itens } });
-			onImportado(`NF-e ${previa.nfe.numero} de ${previa.nfe.fornecedor.nome}: entrada de ${r.itens} item(ns)${r.criados ? `, ${r.criados} produto(s) cadastrado(s)` : ""}.`);
+			const r = await api<{ itens: number; criados: number; divergencias?: unknown[]; precos?: unknown[]; pedidoNumero?: number | null }>("/estoque/nfe/importar", {
+				method: "POST",
+				body: { xml, itens, ...(pedidoId ? { pedidoId } : {}) },
+			});
+			const extras = [
+				r.pedidoNumero ? (r.divergencias?.length ? `Conferência com o pedido ${r.pedidoNumero}: ${r.divergencias.length} diferença(s) (veja em Compras › Recebimentos).` : `Pedido ${r.pedidoNumero} conferido sem diferenças.`) : "",
+				r.precos?.length ? `${r.precos.length} produto(s) ficaram com a margem baixa: preço novo sugerido em Compras › Preços.` : "",
+			].filter(Boolean);
+			onImportado(`NF-e ${previa.nfe.numero} de ${previa.nfe.fornecedor.nome}: entrada de ${r.itens} item(ns)${r.criados ? `, ${r.criados} produto(s) cadastrado(s)` : ""}.${extras.length ? ` ${extras.join(" ")}` : ""}`);
 		} catch (e) {
 			setErro((e as Error).message);
 		} finally {
@@ -420,6 +431,24 @@ function ImportarNfe({ produtos, onFechar, onImportado }: { produtos: ProdutoEst
 						<p className="rounded-lg bg-red-50 p-2 text-sm text-red-800">Esta nota já foi importada em {new Date(previa.jaImportadaEm).toLocaleString("pt-BR")}. Ela não pode entrar de novo.</p>
 					)}
 					{previa.outroDestinatario && <p className="rounded-lg bg-amber-50 p-2 text-sm text-amber-900">Atenção: esta nota foi emitida para outro CNPJ, não para esta loja.</p>}
+					{previa.compras && (
+						<div className="rounded-lg bg-sky-50 p-3 text-sm text-sky-950">
+							{previa.compras.pedidos.length ? (
+								<label className="flex flex-wrap items-center gap-2">
+									<span className="font-semibold">Esta nota é do pedido de compra:</span>
+									<select value={pedidoId} onChange={(e) => setPedidoId(e.target.value)} className="rounded-lg border border-sky-200 bg-white px-2 py-1">
+										<option value="">Nenhum (compra sem pedido)</option>
+										{previa.compras.pedidos.map((p) => (
+											<option key={p.id} value={p.id}>Pedido {p.numero} · {p.itens.length} item(ns) pendente(s){p.previsao ? ` · previsto ${p.previsao.split("-").reverse().join("/")}` : ""}</option>
+										))}
+									</select>
+									<span className="text-xs text-sky-800">O sistema confere o que chegou com o que foi pedido e dá baixa no pedido.</span>
+								</label>
+							) : (
+								<p>{previa.compras.fornecedorId ? "Nenhum pedido em aberto com este fornecedor." : "Fornecedor novo: ele será cadastrado em Compras › Fornecedores ao importar."} Os custos entram pelo custo médio.</p>
+							)}
+						</div>
+					)}
 
 					<div className="overflow-x-auto rounded-xl ring-1 ring-slate-200">
 						<table className="w-full min-w-[56rem] text-sm">

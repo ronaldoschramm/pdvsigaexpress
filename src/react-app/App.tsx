@@ -16,6 +16,7 @@ import Clientes from "./pages/Clientes";
 import Painel from "./pages/Painel";
 import MenuModulos from "./components/MenuModulos";
 import OrdensServico from "./pages/OrdensServico";
+import Compras from "./pages/Compras";
 import AdminLojas from "./pages/AdminLojas";
 import AdminPlanos from "./pages/AdminPlanos";
 import PlanoLoja, { AvisoCobranca } from "./pages/PlanoLoja";
@@ -23,7 +24,7 @@ import Financeiro from "./pages/Financeiro";
 import Notas from "./pages/Notas";
 import TrocarOperador from "./components/TrocarOperador";
 
-type Tela = "painel" | "os" | "pdv" | "produtos" | "estoque" | "clientes" | "operadores" | "relatorios" | "financeiro" | "notas" | "config" | "lojas" | "planos";
+type Tela = "painel" | "os" | "compras" | "pdv" | "produtos" | "estoque" | "clientes" | "operadores" | "relatorios" | "financeiro" | "notas" | "config" | "lojas" | "planos";
 
 /** Páginas públicas (abrem sem login) e o link de nova senha do e-mail. */
 export default function App() {
@@ -184,6 +185,7 @@ function AppLogado() {
 									}]
 								: []),
 							...(me.modulos?.includes("OS") ? [{ id: "os", rotulo: "Ordem de serviço", ativo: tela === "os", onClick: () => setTela("os") }] : []),
+							...(me.modulos?.includes("COMPRAS") ? [{ id: "compras", rotulo: "Compras", ativo: tela === "compras", onClick: () => setTela("compras") }] : []),
 						]}
 						rodape={gerente ? { rotulo: "Conhecer e contratar adicionais", onClick: () => setTela("config") } : undefined}
 					/>
@@ -272,6 +274,8 @@ function AppLogado() {
 					<Relatorios me={me} />
 				) : tela === "financeiro" && me.modulos?.includes("FINANCEIRO") ? (
 					<Financeiro />
+				) : tela === "compras" && me.modulos?.includes("COMPRAS") ? (
+					<Compras me={me} />
 				) : tela === "os" && me.modulos?.includes("OS") ? (
 					<OrdensServico me={me} />
 				) : tela === "notas" && me.modulos?.includes("NOTAS") ? (
