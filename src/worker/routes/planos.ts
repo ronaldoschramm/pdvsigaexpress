@@ -200,7 +200,7 @@ export const adminRoutes = new Hono<AppEnv>()
 			        (SELECT MIN(b.vencimento) FROM billing_payments b WHERE b.tenant_id = t.id
 			            AND (b.status = 'OVERDUE' OR (b.status = 'PENDING' AND b.vencimento < ?3))) AS atraso,
 			        (SELECT COUNT(*) FROM users u WHERE u.tenant_id = t.id AND u.ativo = 1) AS usuarios,
-			        (SELECT COUNT(*) FROM fiscal_docs f WHERE f.tenant_id = t.id AND f.ambiente = 'PRODUCAO'
+			        (SELECT COUNT(*) FROM notas_fiscais f WHERE f.tenant_id = t.id AND f.ambiente = 'PRODUCAO'
 			            AND f.status IN ('AUTORIZADA','CANCELANDO','CANCELADA') AND f.credito_id IS NULL AND f.autorizado_em >= ?1 AND f.autorizado_em < ?2) AS nfce,
 			        (SELECT COALESCE(SUM(k.quantidade - k.usados), 0) FROM nfce_creditos k WHERE k.tenant_id = t.id AND k.status = 'ATIVO'
 			            AND k.usados < k.quantidade AND k.expira_em > strftime('%Y-%m-%dT%H:%M:%fZ','now')) AS avulsas,

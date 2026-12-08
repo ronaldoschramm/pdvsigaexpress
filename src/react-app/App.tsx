@@ -17,9 +17,10 @@ import AdminLojas from "./pages/AdminLojas";
 import AdminPlanos from "./pages/AdminPlanos";
 import PlanoLoja, { AvisoCobranca } from "./pages/PlanoLoja";
 import Financeiro from "./pages/Financeiro";
+import Notas from "./pages/Notas";
 import TrocarOperador from "./components/TrocarOperador";
 
-type Tela = "painel" | "pdv" | "produtos" | "estoque" | "clientes" | "operadores" | "relatorios" | "financeiro" | "config" | "lojas" | "planos";
+type Tela = "painel" | "pdv" | "produtos" | "estoque" | "clientes" | "operadores" | "relatorios" | "financeiro" | "notas" | "config" | "lojas" | "planos";
 
 /** Páginas públicas (abrem sem login) e o link de nova senha do e-mail. */
 export default function App() {
@@ -131,6 +132,7 @@ function AppLogado() {
 							["operadores", "Operadores", me.user.papel === "GERENTE"],
 							["relatorios", "Relatórios", me.user.papel === "GERENTE"],
 							["financeiro", "Financeiro", me.user.papel === "GERENTE" && !!me.modulos?.includes("FINANCEIRO")],
+							["notas", "NF-e", me.user.papel === "GERENTE" && !!me.modulos?.includes("NOTAS")],
 							["config", "Configurações", me.user.papel === "GERENTE"],
 							["lojas", "Lojas", me.user.papel === "GERENTE" && !!me.user.admin],
 							["planos", "Planos", me.user.papel === "GERENTE" && !!me.user.admin],
@@ -238,6 +240,8 @@ function AppLogado() {
 					<Relatorios me={me} />
 				) : tela === "financeiro" && me.modulos?.includes("FINANCEIRO") ? (
 					<Financeiro />
+				) : tela === "notas" && me.modulos?.includes("NOTAS") ? (
+					<Notas temFinanceiro={!!me.modulos?.includes("FINANCEIRO")} />
 				) : tela === "lojas" && me.user.admin ? (
 					<AdminLojas />
 				) : tela === "planos" && me.user.admin ? (

@@ -11,7 +11,7 @@
  *
  * Este arquivo só importa tipos, para poder ser testado direto no Node (tests/acbr-adapter.test.mts).
  */
-import type { Ambiente, CancelResultado, EmissaoResultado, FiscalProvider, InutilizacaoPedido, InutilizacaoResultado, NfcePayload } from "./provider";
+import type { Ambiente, CancelResultado, EmissaoResultado, FiscalProvider, InutilizacaoPedido, InutilizacaoResultado, NfcePayload, NfePayload } from "./provider";
 
 export type AmbienteAcbr = "hom" | "prod";
 
@@ -23,6 +23,8 @@ export const ACBR_URLS = {
 
 /** Permissões pedidas no token (a credencial precisa ter pelo menos estas no console da ACBr). */
 export const ACBR_ESCOPO = "empresa nfce";
+/** NF-e (adicional de notas): token separado, para uma credencial sem "nfe" não derrubar a NFC-e. */
+export const ACBR_ESCOPO_NFE = "empresa nfe";
 
 /** Ambiente da ACBr para cada ambiente do PDV. SANDBOX (modo treino) não usa a ACBr. */
 export const ambienteAcbr = (a: Ambiente): AmbienteAcbr | null => (a === "PRODUCAO" ? "prod" : a === "HOMOLOGACAO" ? "hom" : null);
@@ -90,8 +92,8 @@ export class AcbrErro extends Error {
 }
 
 /** Token válido (memória → D1 → pede um novo). `renovar` descarta o guardado (ex.: a API respondeu 401). */
-export async function tokenAcbr(c: AcbrCreds, cache: CacheToken, renovar = false): Promise<string> {
-	const chave = `acbr_token:${c.ambiente}:${c.clientId}`;
+export async function tokenAcbr(c: AcbrCreds, cache: CacheToken, renovar = false, escopo = ACBR_ESCOPO): Promise<string> {
+	const chave = `acbr_token:${c.ambiente}:${c.clientId}${escopo === ACBR_ESCOPO ? "" : `:${escopo}`}`;
 	const agora = Date.now();
 	if (!renovar) {
 		const m = memoria.get(chave);
@@ -105,7 +107,7 @@ export async function tokenAcbr(c: AcbrCreds, cache: CacheToken, renovar = false
 	const res = await fetch(c.authUrl, {
 		method: "POST",
 		headers: { "content-type": "application/x-www-form-urlencoded" },
-		body: new URLSearchParams({ grant_type: "client_credentials", client_id: c.clientId, client_secret: c.clientSecret, scope: ACBR_ESCOPO }),
+		body: new URLSearchParams({ grant_type: "client_credentials", client_id: c.clientId, client_secret: c.clientSecret, scope: escopo }),
 		signal: AbortSignal.timeout(10_000),
 	});
 	const j = (await res.json().catch(() => ({}))) as { access_token?: string; expires_in?: number; error?: string; error_description?: string };
@@ -136,14 +138,28 @@ interface Resposta {
 export class ClienteAcbr {
 	readonly creds: AcbrCreds;
 	private readonly cache: CacheToken;
-	constructor(creds: AcbrCreds, cache: CacheToken) {
+	private readonly escopo: string;
+	constructor(creds: AcbrCreds, cache: CacheToken, escopo = ACBR_ESCOPO) {
 		this.creds = creds;
 		this.cache = cache;
+		this.escopo = escopo;
+	}
+
+	/** Arquivo binário (DANFE em PDF). null = não disponível. */
+	async binario(path: string): Promise<ArrayBuffer | null> {
+		const enviar = async (renovar: boolean) =>
+			fetch(`${this.creds.baseUrl}${path}`, {
+				headers: { Authorization: `Bearer ${await tokenAcbr(this.creds, this.cache, renovar, this.escopo)}`, Accept: "application/pdf" },
+				signal: AbortSignal.timeout(20_000),
+			});
+		let res = await enviar(false);
+		if (res.status === 401) res = await enviar(true);
+		return res.ok ? res.arrayBuffer() : null;
 	}
 
 	async call(method: string, path: string, body?: unknown, accept = "application/json"): Promise<Resposta> {
 		const enviar = async (renovar: boolean) => {
-			const token = await tokenAcbr(this.creds, this.cache, renovar);
+			const token = await tokenAcbr(this.creds, this.cache, renovar, this.escopo);
 			return fetch(`${this.creds.baseUrl}${path}`, {
 				method,
 				headers: { Authorization: `Bearer ${token}`, Accept: accept, ...(body ? { "Content-Type": "application/json" } : {}) },
@@ -241,7 +257,7 @@ const pct4 = (n: number) => Math.round(n * 1e4) / 1e4;
  * Regime normal: CST 00 é tributado pela alíquota do perfil fiscal (base = valor do item menos desconto);
  * 40/41/50 sem ICMS; 60 = ICMS já recolhido por substituição tributária.
  */
-function grupoIcms(crt: number, cst: string, orig: number, baseCent: number, icmsPct: number | null | undefined): { grupo: Record<string, unknown>; vBC: number; vICMS: number } | { erro: string } {
+export function grupoIcms(crt: number, cst: string, orig: number, baseCent: number, icmsPct: number | null | undefined): { grupo: Record<string, unknown>; vBC: number; vICMS: number } | { erro: string } {
 	if (crt !== 3) {
 		if (["102", "103", "300", "400"].includes(cst)) return { grupo: { ICMSSN102: { orig, CSOSN: cst } }, vBC: 0, vICMS: 0 };
 		if (cst === "500") return { grupo: { ICMSSN500: { orig, CSOSN: cst } }, vBC: 0, vICMS: 0 };
@@ -264,7 +280,7 @@ function grupoIcms(crt: number, cst: string, orig: number, baseCent: number, icm
  * Simples/MEI: sem destaque (valor zero). Regime normal, CST 01/02: alíquota da loja (Presumido 0,65% e 3%;
  * Real 1,65% e 7,6%) sobre o valor do item sem o ICMS (Lei 14.592/2023).
  */
-function grupoPisCofins(cst: string, tributo: "PIS" | "COFINS", crt: number, baseCent: number, aliq: number | null | undefined): { grupo: Record<string, unknown>; valor: number } | { erro: string } {
+export function grupoPisCofins(cst: string, tributo: "PIS" | "COFINS", crt: number, baseCent: number, aliq: number | null | undefined): { grupo: Record<string, unknown>; valor: number } | { erro: string } {
 	const n = Number(cst);
 	const p = tributo === "PIS" ? "pPIS" : "pCOFINS";
 	const v = tributo === "PIS" ? "vPIS" : "vCOFINS";
@@ -290,7 +306,7 @@ export function aliquotasIbsCbsReferencia(dia: string): { ibsUf: number; ibsMun:
 }
 
 /** Grupo IBSCBS (leiaute da SEFAZ) a partir do grupo da loja (formato DevNota, montado em ibscbs.ts). */
-function grupoIbsCbsSefaz(g: Record<string, unknown>, vBC: number, dia: string): { grupo: Record<string, unknown>; vIBSUF: number; vIBSMun: number; vCBS: number } | { erro: string } {
+export function grupoIbsCbsSefaz(g: Record<string, unknown>, vBC: number, dia: string): { grupo: Record<string, unknown>; vIBSUF: number; vIBSMun: number; vCBS: number } | { erro: string } {
 	const cst = String(g.situacaoTributaria ?? "");
 	const cClassTrib = String(g.classificacaoTributaria ?? "");
 	if (cst !== "000" && cst !== "200") return { erro: `CST ${cst} do IBS/CBS ainda não é aceito pelo ambiente criptografado (use 000 ou 200)` };
@@ -480,6 +496,266 @@ export function montarNfceAcbr(p: NfcePayload, ambiente: AmbienteAcbr, agora = n
 }
 
 // ---------------------------------------------------------------------------
+// Montagem da NF-e (modelo 55, leiaute 4.00) — adicional de notas
+// ---------------------------------------------------------------------------
+
+/** Meios de pagamento da NF-e (tPag). */
+const TPAG_NFE: Record<string, string> = {
+	DINHEIRO: "01", CREDITO: "03", DEBITO: "04", CREDITO_LOJA: "05", FIADO: "05", BOLETO: "15", PIX: "17", TRANSFERENCIA: "18", SEM_PAGAMENTO: "90",
+};
+
+/** Texto obrigatório no DANFE das empresas do Simples Nacional (ME/EPP). */
+export const TEXTO_SIMPLES = "DOCUMENTO EMITIDO POR ME OU EPP OPTANTE PELO SIMPLES NACIONAL. NAO GERA DIREITO A CREDITO FISCAL DE IPI.";
+
+/** CFOP da venda dentro do estado (5xxx) → para outro estado (6xxx). 5405 (ST já retido) vira 6404. */
+export function cfopInterestadual(cfop: string): string {
+	if (cfop === "5405") return "6404";
+	return /^5\d{3}$/.test(cfop) ? `6${cfop.slice(1)}` : cfop;
+}
+
+/** Divide um valor (centavos) entre os itens, proporcional ao valor de cada um; os centavos que sobram vão para os maiores. */
+export function ratear(valores: number[], total: number): number[] {
+	const soma = valores.reduce((a, v) => a + v, 0);
+	if (!total || !soma) return valores.map(() => 0);
+	const partes = valores.map((v) => Math.floor((v * total) / soma));
+	let resto = total - partes.reduce((a, v) => a + v, 0);
+	const ordem = valores.map((v, i) => [v, i] as const).sort((a, b) => b[0] - a[0]);
+	for (let k = 0; resto > 0; k = (k + 1) % ordem.length, resto--) partes[ordem[k][1]]++;
+	return partes;
+}
+
+const so = (s: string | null | undefined) => (s ?? "").replace(/\D/g, "");
+
+/**
+ * Pedido de emissão da NF-e no formato da ACBr API. Mesmos cálculos de ICMS, PIS/COFINS e IBS/CBS da NFC-e;
+ * a mais: destinatário com endereço, frete (rateado nos itens), cobrança (duplicatas) e operação interestadual.
+ */
+export function montarNfeAcbr(p: NfePayload, ambiente: AmbienteAcbr, agora = new Date()) {
+	const cMun = p.emitente.codigoMunicipio ?? "";
+	if (!/^\d{7}$/.test(cMun)) return { erro: "Falta o código IBGE do município da loja: preencha o Cadastro fiscal" };
+	if (!p.emitente.ie) return { erro: "Falta a Inscrição Estadual da loja: preencha o Cadastro fiscal" };
+	if (!p.itens.length) return { erro: "Inclua pelo menos um item" };
+	if (p.itens.length > 990) return { erro: "A NF-e aceita no máximo 990 itens" };
+	const crt = p.emitente.crt;
+	const homolog = ambiente === "hom";
+	const dia = new Date(agora.getTime() - 3 * 3600e3).toISOString().slice(0, 10);
+
+	// Destinatário
+	const d = p.destinatario;
+	const doc = so(d.documento);
+	if (doc.length !== 11 && doc.length !== 14) return { erro: "CPF ou CNPJ do destinatário inválido" };
+	if (!d.nome?.trim()) return { erro: "Informe o nome do destinatário" };
+	const e = d.endereco;
+	if (!e?.logradouro?.trim() || !e.numero?.trim() || !e.bairro?.trim() || !e.municipio?.trim()) return { erro: "Endereço do destinatário incompleto (rua, número, bairro e cidade)" };
+	if (!/^\d{7}$/.test(e.codigoIbge ?? "")) return { erro: "Falta o código IBGE da cidade do destinatário (preencha pelo CEP)" };
+	if (!/^[A-Z]{2}$/.test(e.uf ?? "")) return { erro: "UF do destinatário inválida" };
+	if (so(e.cep).length !== 8) return { erro: "CEP do destinatário inválido" };
+	// CPF nunca é contribuinte de ICMS: consumidor final
+	const indIEDest = doc.length === 11 ? 9 : d.indIEDest;
+	const ie = so(d.ie);
+	if (indIEDest === 1 && !ie) return { erro: "Destinatário contribuinte do ICMS: informe a Inscrição Estadual (ou marque isento/não contribuinte)" };
+	const indFinal = indIEDest === 9 ? 1 : p.indFinal;
+	const interestadual = e.uf !== p.emitente.uf;
+	if (interestadual && indFinal === 1 && indIEDest === 9) {
+		return { erro: "Venda para consumidor final (não contribuinte) de outro estado exige o cálculo do DIFAL, que o PDV ainda não faz. Fale com o contador." };
+	}
+
+	// Frete rateado nos itens (entra no vNF e nas bases)
+	const freteCent = cent(p.frete || 0);
+	if (freteCent < 0) return { erro: "Frete inválido" };
+	const brutos = p.itens.map((i) => totalItemCent(i.valorUnitario, i.quantidade));
+	const fretes = ratear(brutos.map((b, k) => b - cent(p.itens[k].desconto)), freteCent);
+
+	const det = [];
+	let vProd = 0;
+	let vDesc = 0;
+	const t = { vBC: 0, vICMS: 0, vPIS: 0, vCOFINS: 0, vBCIBSCBS: 0, vIBSUF: 0, vIBSMun: 0, vCBS: 0 };
+	let temIbsCbs = false;
+	for (const [k, i] of p.itens.entries()) {
+		const bruto = brutos[k];
+		const desc = cent(i.desconto);
+		if (desc > bruto) return { erro: `Item ${i.seq} (${i.descricao}): desconto maior que o valor do item` };
+		const frete = fretes[k];
+		const falha = (x: string) => ({ erro: `Item ${i.seq} (${i.descricao}): ${x}` });
+		const icms = grupoIcms(crt, i.csosnCst, i.origem, bruto - desc + frete, i.icmsPct);
+		if ("erro" in icms) return falha(icms.erro);
+		const basePis = bruto - desc + frete - icms.vICMS;
+		const pis = grupoPisCofins(i.pisCofinsCst, "PIS", crt, basePis, p.emitente.pisPct);
+		if ("erro" in pis) return falha(pis.erro);
+		const cofins = grupoPisCofins(i.pisCofinsCst, "COFINS", crt, basePis, p.emitente.cofinsPct);
+		if ("erro" in cofins) return falha(cofins.erro);
+		let ibsCbs: Record<string, unknown> | null = null;
+		if (crt === 3) {
+			if (!i.ibsCbs) return falha("perfil fiscal sem CST/cClassTrib do IBS/CBS (Configurações › Reforma tributária)");
+			const vBCIbs = basePis - pis.valor - cofins.valor;
+			const g = grupoIbsCbsSefaz(i.ibsCbs, vBCIbs, dia);
+			if ("erro" in g) return falha(g.erro);
+			ibsCbs = g.grupo;
+			temIbsCbs = true;
+			t.vBCIBSCBS += vBCIbs;
+			t.vIBSUF += g.vIBSUF;
+			t.vIBSMun += g.vIBSMun;
+			t.vCBS += g.vCBS;
+		}
+		t.vBC += icms.vBC;
+		t.vICMS += icms.vICMS;
+		t.vPIS += pis.valor;
+		t.vCOFINS += cofins.valor;
+		vProd += bruto;
+		vDesc += desc;
+		const gtin = gtinValido(i.ean) ? i.ean!.trim() : "SEM GTIN";
+		const cfop = interestadual ? cfopInterestadual(i.cfop) : i.cfop;
+		det.push({
+			nItem: k + 1,
+			prod: {
+				cProd: i.codigo.slice(0, 60),
+				cEAN: gtin,
+				xProd: i.descricao.slice(0, 120),
+				NCM: i.ncm,
+				...(i.cest ? { CEST: i.cest } : {}),
+				CFOP: cfop,
+				uCom: i.unidade,
+				qCom: i.quantidade,
+				vUnCom: i.valorUnitario,
+				vProd: reais(bruto),
+				cEANTrib: gtin,
+				uTrib: i.unidade,
+				qTrib: i.quantidade,
+				vUnTrib: i.valorUnitario,
+				...(frete > 0 ? { vFrete: reais(frete) } : {}),
+				...(desc > 0 ? { vDesc: reais(desc) } : {}),
+				indTot: 1,
+			},
+			imposto: { ICMS: icms.grupo, PIS: pis.grupo, COFINS: cofins.grupo, ...(ibsCbs ? { IBSCBS: ibsCbs } : {}) },
+		});
+	}
+	const vNF = vProd - vDesc + freteCent;
+
+	// Pagamento e cobrança
+	const pg = p.pagamento;
+	let pag: Record<string, unknown>;
+	let cobr: Record<string, unknown> | null = null;
+	if (pg.tipo === "SEM_PAGAMENTO") {
+		pag = { detPag: [{ indPag: 0, tPag: "90", vPag: 0 }] };
+	} else {
+		const tPag = TPAG_NFE[pg.forma] ?? "99";
+		const card = ["03", "04", "17"].includes(tPag) ? { card: { tpIntegra: 2 } } : {};
+		pag = { detPag: [{ indPag: pg.tipo === "PRAZO" ? 1 : 0, tPag, ...(tPag === "99" ? { xPag: "Outros" } : {}), vPag: reais(vNF), ...card }] };
+		if (pg.tipo === "PRAZO") {
+			if (!pg.duplicatas.length) return { erro: "Venda a prazo: informe as parcelas (vencimento e valor)" };
+			if (pg.duplicatas.length > 120) return { erro: "No máximo 120 parcelas" };
+			const soma = pg.duplicatas.reduce((a, x) => a + cent(x.valor), 0);
+			if (soma !== vNF) return { erro: `A soma das parcelas (${(soma / 100).toFixed(2)}) precisa ser igual ao total da nota (${(vNF / 100).toFixed(2)})` };
+			const antes = pg.duplicatas.find((x) => !/^\d{4}-\d{2}-\d{2}$/.test(x.vencimento) || x.vencimento < dia);
+			if (antes) return { erro: "Vencimento das parcelas precisa ser hoje ou depois" };
+			cobr = {
+				fat: { nFat: String(p.numero), vOrig: reais(vNF), vDesc: 0, vLiq: reais(vNF) },
+				dup: pg.duplicatas.map((x, k) => ({ nDup: String(k + 1).padStart(3, "0"), dVenc: x.vencimento, vDup: reais(cent(x.valor)) })),
+			};
+		}
+	}
+
+	// Transporte
+	const tr = p.transportadora;
+	const trDoc = so(tr?.documento);
+	const transporta = tr && (tr.nome || trDoc)
+		? {
+				...(trDoc.length === 14 ? { CNPJ: trDoc } : trDoc.length === 11 ? { CPF: trDoc } : {}),
+				...(tr.nome ? { xNome: tr.nome.slice(0, 60) } : {}),
+				...(so(tr.ie) ? { IE: so(tr.ie) } : {}),
+				...(tr.endereco ? { xEnder: tr.endereco.slice(0, 60) } : {}),
+				...(tr.municipio ? { xMun: tr.municipio.slice(0, 60) } : {}),
+				...(tr.uf ? { UF: tr.uf } : {}),
+			}
+		: null;
+	const v = p.volumes;
+	const vol = v && (v.quantidade || v.pesoBruto || v.pesoLiquido)
+		? [{
+				...(v.quantidade ? { qVol: Math.round(v.quantidade) } : {}),
+				...(v.especie ? { esp: v.especie.slice(0, 60) } : {}),
+				...(v.pesoLiquido ? { pesoL: Math.round(v.pesoLiquido * 1000) / 1000 } : {}),
+				...(v.pesoBruto ? { pesoB: Math.round(v.pesoBruto * 1000) / 1000 } : {}),
+			}]
+		: null;
+
+	const infCpl = [crt !== 3 ? TEXTO_SIMPLES : "", p.informacoesComplementares?.trim() ?? ""].filter(Boolean).join(" ").slice(0, 5000);
+	const fone = so(e.fone);
+	return {
+		pedido: {
+			ambiente: tpAmbTexto(ambiente),
+			referencia: p.referencia,
+			infNFe: {
+				versao: "4.00",
+				ide: {
+					cUF: Number(cMun.slice(0, 2)),
+					natOp: (p.natOp || "VENDA DE MERCADORIA").slice(0, 60),
+					mod: 55,
+					serie: p.serie,
+					nNF: p.numero,
+					dhEmi: dataHoraSefaz(p.emitente.uf, agora),
+					dhSaiEnt: dataHoraSefaz(p.emitente.uf, agora),
+					tpNF: 1,
+					idDest: interestadual ? 2 : 1,
+					cMunFG: cMun,
+					tpImp: 1,
+					tpEmis: 1,
+					tpAmb: homolog ? 2 : 1,
+					finNFe: 1,
+					indFinal,
+					indPres: p.indPres,
+					// Fora da loja (internet, entrega): venda sem intermediador (marketplace)
+					...(p.indPres !== 1 ? { indIntermed: 0 } : {}),
+					procEmi: 0,
+					verProc: "PDV SigaExpress",
+				},
+				emit: { CNPJ: p.emitente.cnpj, IE: p.emitente.ie.replace(/\D/g, ""), CRT: crt },
+				dest: {
+					...(doc.length === 11 ? { CPF: doc } : { CNPJ: doc }),
+					// Na homologação a SEFAZ exige este texto no nome do destinatário
+					xNome: homolog ? "NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL" : d.nome.trim().slice(0, 60),
+					enderDest: {
+						xLgr: e.logradouro.trim().slice(0, 60), nro: e.numero.trim().slice(0, 60), ...(e.complemento?.trim() ? { xCpl: e.complemento.trim().slice(0, 60) } : {}),
+						xBairro: e.bairro.trim().slice(0, 60), cMun: e.codigoIbge, xMun: e.municipio.trim().slice(0, 60), UF: e.uf, CEP: so(e.cep),
+						cPais: "1058", xPais: "Brasil", ...(fone.length >= 10 ? { fone } : {}),
+					},
+					indIEDest,
+					...(indIEDest === 1 ? { IE: ie } : {}),
+					...(d.email?.trim() ? { email: d.email.trim().slice(0, 60) } : {}),
+				},
+				det,
+				total: {
+					ICMSTot: {
+						vBC: reais(t.vBC), vICMS: reais(t.vICMS), vICMSDeson: 0, vFCP: 0, vBCST: 0, vST: 0, vFCPST: 0, vFCPSTRet: 0,
+						vProd: reais(vProd), vFrete: reais(freteCent), vSeg: 0, vDesc: reais(vDesc), vII: 0, vIPI: 0, vIPIDevol: 0,
+						vPIS: reais(t.vPIS), vCOFINS: reais(t.vCOFINS), vOutro: 0, vNF: reais(vNF),
+					},
+					...(temIbsCbs
+						? {
+								IBSCBSTot: {
+									vBCIBSCBS: reais(t.vBCIBSCBS),
+									gIBS: {
+										gIBSUF: { vDif: 0, vDevTrib: 0, vIBSUF: reais(t.vIBSUF) },
+										gIBSMun: { vDif: 0, vDevTrib: 0, vIBSMun: reais(t.vIBSMun) },
+										vIBS: reais(t.vIBSUF + t.vIBSMun),
+										vCredPres: 0,
+										vCredPresCondSus: 0,
+									},
+									gCBS: { vDif: 0, vDevTrib: 0, vCBS: reais(t.vCBS), vCredPres: 0, vCredPresCondSus: 0 },
+								},
+							}
+						: {}),
+				},
+				transp: { modFrete: p.modFrete, ...(transporta ? { transporta } : {}), ...(vol ? { vol } : {}) },
+				...(cobr ? { cobr } : {}),
+				pag,
+				...(infCpl ? { infAdic: { infCpl } } : {}),
+			},
+		},
+		totalCent: vNF,
+	};
+}
+
+// ---------------------------------------------------------------------------
 // Provider
 // ---------------------------------------------------------------------------
 
@@ -509,10 +785,13 @@ export class AcbrProvider implements FiscalProvider {
 	private readonly api: ClienteAcbr;
 	private readonly cnpj: string;
 	private readonly esperas: number[];
-	constructor(api: ClienteAcbr, cnpj: string, esperas = ESPERAS) {
+	/** "nfce" (modelo 65, caixa) ou "nfe" (modelo 55, adicional de notas): mesmos caminhos na ACBr. */
+	readonly doc: "nfce" | "nfe";
+	constructor(api: ClienteAcbr, cnpj: string, esperas = ESPERAS, doc: "nfce" | "nfe" = "nfce") {
 		this.api = api;
 		this.cnpj = cnpj;
 		this.esperas = esperas;
+		this.doc = doc;
 	}
 
 	private get ambiente() {
@@ -555,7 +834,19 @@ export class AcbrProvider implements FiscalProvider {
 	async emitir(p: NfcePayload): Promise<EmissaoResultado> {
 		const m = montarNfceAcbr(p, this.ambiente);
 		if ("erro" in m) return { status: "REJEITADA", codigo: "PDV", motivo: m.erro! };
-		let r = await this.api.call("POST", "/nfce", m.pedido);
+		return this.enviar(m.pedido, p.referencia);
+	}
+
+	/** NF-e modelo 55 (use com doc = "nfe"). */
+	async emitirNfe(p: NfePayload): Promise<EmissaoResultado> {
+		const m = montarNfeAcbr(p, this.ambiente);
+		if ("erro" in m) return { status: "REJEITADA", codigo: "PDV", motivo: m.erro! };
+		return this.enviar(m.pedido, p.referencia);
+	}
+
+	private async enviar(pedido: { referencia: string }, referencia: string): Promise<EmissaoResultado> {
+		const p = { referencia };
+		let r = await this.api.call("POST", `/${this.doc}`, pedido);
 		if (r.status >= 500) throw new Error(`Ambiente criptografado indisponível (HTTP ${r.status})`);
 		if (r.status >= 400) {
 			const ja = await this.porReferencia(p.referencia);
@@ -563,7 +854,7 @@ export class AcbrProvider implements FiscalProvider {
 			if (ja.viva) return ja.viva.status === "PROCESSANDO" && ja.viva.providerRef ? this.aguardar(ja.viva.providerRef) : ja.viva;
 			// Só tentativas rejeitadas com esta referência: reenvia a nota corrigida com referência nova
 			if (ja.rejeitadas) {
-				r = await this.api.call("POST", "/nfce", { ...m.pedido, referencia: `${p.referencia}-${Date.now().toString(36)}` });
+				r = await this.api.call("POST", `/${this.doc}`, { ...pedido, referencia: `${p.referencia}-${Date.now().toString(36)}` });
 				if (r.status >= 500) throw new Error(`Ambiente criptografado indisponível (HTTP ${r.status})`);
 			}
 			if (r.status >= 400) return { status: "REJEITADA", codigo: codigoErro(r) ?? String(r.status), motivo: mensagemErro(r) };
@@ -575,7 +866,7 @@ export class AcbrProvider implements FiscalProvider {
 	/** Notas já enviadas com esta referência (id da venda): a viva (autorizada ou na fila), se houver. */
 	private async porReferencia(referencia: string): Promise<{ viva: EmissaoResultado | null; rejeitadas: boolean }> {
 		const q = new URLSearchParams({ cpf_cnpj: this.cnpj, ambiente: tpAmbTexto(this.ambiente), referencia, $top: "10" });
-		const r = await this.api.call("GET", `/nfce?${q}`);
+		const r = await this.api.call("GET", `/${this.doc}?${q}`);
 		const lista = r.status === 200 && Array.isArray(r.json.data) ? (r.json.data as DfeAcbr[]) : [];
 		const viva = lista.find((d) => d.status === "autorizado" || d.status === "pendente");
 		return { viva: viva ? await this.resultado(viva) : null, rejeitadas: lista.length > 0 && !viva };
@@ -583,7 +874,7 @@ export class AcbrProvider implements FiscalProvider {
 
 	async consultar(ref: { protocolo?: string | null; referencia: string; ambiente: Ambiente }): Promise<EmissaoResultado> {
 		if (!ref.protocolo) return (await this.porReferencia(ref.referencia)).viva ?? { status: "PROCESSANDO" };
-		const r = await this.api.call("GET", `/nfce/${encodeURIComponent(ref.protocolo)}`);
+		const r = await this.api.call("GET", `/${this.doc}/${encodeURIComponent(ref.protocolo)}`);
 		if (r.status >= 500 || r.status === 429) return { status: "PROCESSANDO", providerRef: ref.protocolo };
 		if (r.status >= 400) return { status: "REJEITADA", codigo: String(r.status), motivo: mensagemErro(r) };
 		return this.resultado(r.json as DfeAcbr);
@@ -592,7 +883,7 @@ export class AcbrProvider implements FiscalProvider {
 	/** XML autorizado (nfeProc). A 1ª leitura é grátis; o PDV guarda no R2 e não pede de novo. */
 	async obterXml(ref: { notaId: string | null; chave: string }): Promise<string | null> {
 		if (!ref.notaId) return null;
-		const r = await this.api.call("GET", `/nfce/${encodeURIComponent(ref.notaId)}/xml`, undefined, "application/xml");
+		const r = await this.api.call("GET", `/${this.doc}/${encodeURIComponent(ref.notaId)}/xml`, undefined, "application/xml");
 		const t = r.texto.trim();
 		return r.status === 200 && t.startsWith("<") ? t : null;
 	}
@@ -605,14 +896,14 @@ export class AcbrProvider implements FiscalProvider {
 
 	/** O "protocolo" do cancelamento em andamento é o id da nota: GET /nfce/{id}/cancelamento. */
 	async consultarCancelamento(protocolo: string): Promise<CancelResultado> {
-		const r = await this.api.call("GET", `/nfce/${encodeURIComponent(protocolo)}/cancelamento`);
+		const r = await this.api.call("GET", `/${this.doc}/${encodeURIComponent(protocolo)}/cancelamento`);
 		if (r.status >= 500 || r.status === 429) return { status: "PROCESSANDO", protocolo };
 		if (r.status >= 400) return { status: "RECUSADO", motivo: mensagemErro(r) };
 		return this.cancelamento(r.json as EventoAcbr, protocolo);
 	}
 
 	async cancelar(notaId: string, justificativa: string): Promise<CancelResultado> {
-		const r = await this.api.call("POST", `/nfce/${encodeURIComponent(notaId)}/cancelamento`, { justificativa });
+		const r = await this.api.call("POST", `/${this.doc}/${encodeURIComponent(notaId)}/cancelamento`, { justificativa });
 		if (r.status >= 500) throw new Error(`Ambiente criptografado indisponível (HTTP ${r.status})`);
 		if (r.status >= 400) return { status: "RECUSADO", motivo: mensagemErro(r) };
 		let res = this.cancelamento(r.json as EventoAcbr, notaId);
@@ -632,14 +923,14 @@ export class AcbrProvider implements FiscalProvider {
 	}
 
 	async consultarInutilizacao(protocolo: string): Promise<InutilizacaoResultado> {
-		const r = await this.api.call("GET", `/nfce/inutilizacoes/${encodeURIComponent(protocolo)}`);
+		const r = await this.api.call("GET", `/${this.doc}/inutilizacoes/${encodeURIComponent(protocolo)}`);
 		if (r.status >= 500 || r.status === 429) return { status: "PROCESSANDO", protocolo };
 		if (r.status >= 400) return { status: "RECUSADA", motivo: mensagemErro(r) };
 		return this.inutilizacao(r.json as EventoAcbr, protocolo);
 	}
 
 	async inutilizar(p: InutilizacaoPedido): Promise<InutilizacaoResultado> {
-		const r = await this.api.call("POST", "/nfce/inutilizacoes", {
+		const r = await this.api.call("POST", `/${this.doc}/inutilizacoes`, {
 			ambiente: tpAmbTexto(this.ambiente),
 			cnpj: this.cnpj,
 			ano: Number(new Date().toISOString().slice(2, 4)),
@@ -658,6 +949,28 @@ export class AcbrProvider implements FiscalProvider {
 			res = await this.consultarInutilizacao(e.id);
 		}
 		return res;
+	}
+
+	/** DANFE em PDF (NF-e). */
+	async obterPdf(notaId: string): Promise<ArrayBuffer | null> {
+		return this.api.binario(`/${this.doc}/${encodeURIComponent(notaId)}/pdf`);
+	}
+
+	/** Carta de correção (NF-e): registra o texto e espera a SEFAZ. */
+	async cartaCorrecao(notaId: string, correcao: string): Promise<{ status: "REGISTRADA"; protocolo?: string } | { status: "PROCESSANDO" } | { status: "RECUSADA"; motivo: string }> {
+		const r = await this.api.call("POST", `/${this.doc}/${encodeURIComponent(notaId)}/carta-correcao`, { correcao });
+		if (r.status >= 500) throw new Error(`Ambiente criptografado indisponível (HTTP ${r.status})`);
+		if (r.status >= 400) return { status: "RECUSADA", motivo: mensagemErro(r) };
+		let e = r.json as EventoAcbr;
+		for (const espera of this.esperas) {
+			if (e.status !== "pendente") break;
+			await sleep(espera);
+			const c = await this.api.call("GET", `/${this.doc}/${encodeURIComponent(notaId)}/carta-correcao`);
+			if (c.status === 200) e = c.json as EventoAcbr;
+		}
+		if (e.status === "registrado") return { status: "REGISTRADA", protocolo: e.numero_protocolo };
+		if (e.status === "pendente") return { status: "PROCESSANDO" };
+		return { status: "RECUSADA", motivo: [e.codigo_status, e.motivo_status || e.mensagem].filter(Boolean).join(" - ") || "Carta de correção recusada pela SEFAZ" };
 	}
 
 	/** Diagnóstico para a tela de configuração: token válido? empresa cadastrada com certificado? */
@@ -723,6 +1036,11 @@ export const acbrAdmin = {
 		const sefaz = d.csc ? { id_csc: d.csc.id, csc: d.csc.codigo } : sefazAtual;
 		await api.exigir("PUT", `/empresas/${d.cnpj}/nfce`, { CRT: d.crt, ambiente: tpAmbTexto(api.creds.ambiente), sefaz: sefaz ?? {} });
 		return { cscConfigurado: !!sefaz?.csc };
+	},
+
+	/** Liga a NF-e da empresa neste ambiente (regime tributário). Não precisa de CSC. */
+	async configurarNfe(api: ClienteAcbr, cnpj: string, crt: 1 | 3 | 4) {
+		await api.exigir("PUT", `/empresas/${cnpj}/nfe`, { CRT: crt, ambiente: tpAmbTexto(api.creds.ambiente) });
 	},
 
 	/** Envia o certificado A1 (base64 + senha). Devolve a validade (AAAA-MM-DD). */

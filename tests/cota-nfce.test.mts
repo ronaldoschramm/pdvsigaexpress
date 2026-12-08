@@ -24,9 +24,16 @@ const ok = (c: unknown, m: string) => {
 const sq = new DatabaseSync(":memory:");
 sq.exec(`CREATE TABLE fiscal_docs (id TEXT PRIMARY KEY, tenant_id TEXT, sale_id TEXT, status TEXT, ambiente TEXT, autorizado_em TEXT,
 	criado_em TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')))`);
+// NF-e (adicional de notas): soma na mesma franquia pela visão notas_fiscais (migrations/0025)
+sq.exec(`CREATE TABLE nfe_docs (id TEXT PRIMARY KEY, tenant_id TEXT, status TEXT, ambiente TEXT, autorizado_em TEXT, credito_id TEXT,
+	criado_em TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')))`);
 sq.exec(`CREATE TABLE tenants (id TEXT PRIMARY KEY, plano TEXT, nfce_mes_custom INTEGER); INSERT INTO tenants VALUES ('loja1', 'ESSENCIAL', NULL)`);
 const mig = readFileSync(new URL("../migrations/0019_nfce_creditos.sql", import.meta.url), "utf8");
 sq.exec(mig);
+{
+	const m25 = readFileSync(new URL("../migrations/0025_nfe.sql", import.meta.url), "utf8");
+	sq.exec(m25.slice(m25.indexOf("CREATE VIEW")));
+}
 
 // D1 mínimo sobre node:sqlite
 const stmt = (sql: string, args: unknown[] = []) => ({
@@ -50,9 +57,10 @@ sq.exec(`INSERT INTO fiscal_docs (id, tenant_id, sale_id, status, ambiente, auto
 let c = await cotaNfce(db, T);
 ok(c.franquia === 20 && c.usadas === 19 && c.disponivel === 1, "19 de 20 usadas (homologação não conta)");
 ok((await consumirNota(db, T, "d20")) === null, "20ª nota sai da franquia");
-doc("d20");
+// A 20ª é uma NF-e: soma com as NFC-e na mesma franquia
+sq.exec(`INSERT INTO nfe_docs (id, tenant_id, status, ambiente, autorizado_em) VALUES ('d20', '${T}', 'AUTORIZADA', 'PRODUCAO', '${agora}')`);
 c = await cotaNfce(db, T);
-ok(c.disponivel === 0 && c.saldo === 0, "franquia esgotada, sem avulsas: 0 disponível");
+ok(c.usadas === 20 && c.disponivel === 0 && c.saldo === 0, "19 NFC-e + 1 NF-e esgotam a franquia de 20");
 
 const daqui = (dias: number) => new Date(Date.now() + dias * 864e5).toISOString();
 lote("velho", 5, "ATIVO", daqui(-1));
@@ -78,7 +86,7 @@ c = await cotaNfce(db, T);
 ok(c.usadas === 20 && c.saldo === 4 && c.disponivel === 4, "notas avulsas não comem a franquia (20 usadas, 4 avulsas)");
 
 // mês seguinte: franquia volta, avulsas continuam
-sq.exec(`UPDATE fiscal_docs SET autorizado_em = '2000-01-15T12:00:00.000Z'`);
+sq.exec(`UPDATE fiscal_docs SET autorizado_em = '2000-01-15T12:00:00.000Z'; UPDATE nfe_docs SET autorizado_em = '2000-01-15T12:00:00.000Z'`);
 c = await cotaNfce(db, T);
 ok(c.usadas === 0 && c.saldo === 4 && c.disponivel === 24, "virou o mês: franquia de 20 volta e as 4 avulsas continuam");
 ok((await consumirNota(db, T, "n1")) === null, "com franquia, não gasta avulsa");

@@ -16,6 +16,16 @@ const TEXTO: Record<string, { titulo: string; itens: string[] }> = {
 			"Lembretes de pagamento por e-mail para os clientes (inclusive do fiado)",
 		],
 	},
+	NOTAS: {
+		titulo: "Nota fiscal NF-e",
+		itens: [
+			"NF-e (modelo 55) para empresas, entregas e vendas para outros estados",
+			"Destinatário com endereço, frete, transportadora e volumes",
+			"Venda a prazo com parcelas (duplicatas) que entram no Financeiro",
+			"DANFE em PDF, XML, cancelamento e carta de correção",
+			"Usa as notas do seu plano: NFC-e e NF-e somam na mesma franquia do mês",
+		],
+	},
 };
 
 /** Configurações › Adicionais: teste grátis, contratar e cancelar módulos pagos. */

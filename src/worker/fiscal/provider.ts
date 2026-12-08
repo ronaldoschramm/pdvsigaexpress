@@ -43,6 +43,40 @@ export interface NfcePayload {
 	informacoesComplementares?: string | null;
 }
 
+/** Endereço do destinatário (NF-e). */
+export interface EnderecoNfe {
+	logradouro: string; numero: string; complemento?: string | null; bairro: string;
+	codigoIbge: string; municipio: string; uf: string; cep: string; fone?: string | null;
+}
+
+/** NF-e modelo 55 (tela Notas). Valores em reais, como na NFC-e. */
+export interface NfePayload {
+	ambiente: Ambiente;
+	serie: number;
+	numero: number;
+	referencia: string; // id da NF-e no PDV (idempotência no emissor)
+	emitente: NfcePayload["emitente"];
+	natOp: string;
+	/** 1 = consumidor final; 0 = revenda/industrialização (contribuinte). */
+	indFinal: 0 | 1;
+	/** 1 presencial, 2 internet, 9 outros (entrega, telefone…). */
+	indPres: 1 | 2 | 9;
+	destinatario: {
+		documento: string; nome: string;
+		/** 1 contribuinte com IE, 2 isento, 9 não contribuinte. */
+		indIEDest: 1 | 2 | 9; ie?: string | null; email?: string | null;
+		endereco: EnderecoNfe;
+	};
+	itens: NfceItem[];
+	frete: number;
+	/** 0 por conta do emitente, 1 do destinatário, 2 de terceiros, 9 sem frete. */
+	modFrete: 0 | 1 | 2 | 9;
+	transportadora?: { documento?: string | null; nome?: string | null; ie?: string | null; endereco?: string | null; municipio?: string | null; uf?: string | null } | null;
+	volumes?: { quantidade?: number | null; especie?: string | null; pesoLiquido?: number | null; pesoBruto?: number | null } | null;
+	pagamento: { tipo: "AVISTA" | "PRAZO" | "SEM_PAGAMENTO"; forma: string; duplicatas: { numero: string; vencimento: string; valor: number }[] };
+	informacoesComplementares?: string | null;
+}
+
 export type EmissaoResultado =
 	| { status: "AUTORIZADA"; chave: string; numero?: number; protocolo?: string; qrcodeUrl?: string; danfeUrl?: string; xml?: string; providerRef?: string; notaId?: string }
 	| { status: "REJEITADA"; codigo: string; motivo: string; correcao?: string }
@@ -113,6 +147,19 @@ export class MockProvider implements FiscalProvider {
 		if (ruim) return { status: "REJEITADA", codigo: "778", motivo: `Informado NCM inexistente [nItem:${ruim.seq}]` };
 		const chave = `35${new Date().toISOString().slice(2, 7).replace("-", "")}${p.emitente.cnpj}65${String(p.serie).padStart(3, "0")}${String(p.numero).padStart(9, "0")}1${String(p.numero).padStart(8, "0")}`.padEnd(44, "0").slice(0, 44);
 		return { status: "AUTORIZADA", chave, protocolo: `MOCK${Date.now()}`, qrcodeUrl: `https://www.homologacao.nfce.fazenda.sp.gov.br/qrcode?p=${chave}` };
+	}
+	/** NF-e do modo treino: autoriza na hora (NCM 00000000 simula uma rejeição). */
+	async emitirNfe(p: NfePayload): Promise<EmissaoResultado> {
+		const ruim = p.itens.find((i) => i.ncm === "00000000");
+		if (ruim) return { status: "REJEITADA", codigo: "778", motivo: `Informado NCM inexistente [nItem:${ruim.seq}]` };
+		const chave = `35${new Date().toISOString().slice(2, 7).replace("-", "")}${p.emitente.cnpj}55${String(p.serie).padStart(3, "0")}${String(p.numero).padStart(9, "0")}1${String(p.numero).padStart(8, "0")}`.padEnd(44, "0").slice(0, 44);
+		const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<!-- NF-e SIMULADA (modo treino): sem valor fiscal -->
+<nfeProc simulado="true"><chNFe>${chave}</chNFe></nfeProc>`;
+		return { status: "AUTORIZADA", chave, numero: p.numero, protocolo: `MOCK${Date.now()}`, xml };
+	}
+	async cartaCorrecao(): Promise<{ status: "REGISTRADA"; protocolo?: string }> {
+		return { status: "REGISTRADA", protocolo: `MOCKCCE${Date.now()}` };
 	}
 	async obterXml(ref: { notaId: string | null; chave: string }): Promise<string | null> {
 		return `<?xml version="1.0" encoding="UTF-8"?>

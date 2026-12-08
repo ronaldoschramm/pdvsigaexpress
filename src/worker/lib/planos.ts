@@ -29,9 +29,9 @@ export interface TabelaPlanos {
 
 export type CodigoModulo = "FINANCEIRO" | "NOTAS";
 export const CODIGOS_MODULO: CodigoModulo[] = ["FINANCEIRO", "NOTAS"];
-export const NOME_MODULO: Record<CodigoModulo, string> = { FINANCEIRO: "Financeiro", NOTAS: "NF-e e NFS-e" };
-/** Adicionais já disponíveis para contratar (NOTAS entra na fase 4). */
-export const MODULOS_DISPONIVEIS: CodigoModulo[] = ["FINANCEIRO"];
+export const NOME_MODULO: Record<CodigoModulo, string> = { FINANCEIRO: "Financeiro", NOTAS: "Nota fiscal NF-e" };
+/** Adicionais já disponíveis para contratar. */
+export const MODULOS_DISPONIVEIS: CodigoModulo[] = ["FINANCEIRO", "NOTAS"];
 
 export const PLANOS_PADRAO: TabelaPlanos = {
 	planos: {
@@ -132,9 +132,9 @@ export function contaDoMes(plano: string | null | undefined, nfce: number, custo
 }
 
 /**
- * NFC-e de produção autorizadas no intervalo que saíram da FRANQUIA do plano (cancelada depois também conta:
+ * Notas de produção (NFC-e e NF-e) autorizadas no intervalo que saíram da FRANQUIA do plano (cancelada depois também conta:
  * foi emitida). As pagas com nota avulsa (credito_id) não entram.
  */
-export const SQL_NFCE_MES = `SELECT COUNT(*) AS n FROM fiscal_docs
+export const SQL_NFCE_MES = `SELECT COUNT(*) AS n FROM notas_fiscais
   WHERE tenant_id = ?1 AND ambiente = 'PRODUCAO' AND status IN ('AUTORIZADA','CANCELANDO','CANCELADA') AND credito_id IS NULL
     AND autorizado_em >= ?2 AND autorizado_em < ?3`;

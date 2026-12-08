@@ -6,6 +6,7 @@ import { webhookFinanceiro } from "./routes/webhook-financeiro";
 import { financeiroRoutes } from "./routes/financeiro";
 import { adminModulos, modulosRoutes } from "./routes/modulos";
 import { conciliacaoRoutes } from "./routes/conciliacao";
+import { nfeRoutes } from "./routes/nfe";
 import { enviarLembretes } from "./lib/lembretes";
 import { cobrarNotasExtras } from "./lib/extras";
 import { carregarPlanos, CODIGOS_PLANO, resumoPlano, tabelaPlanos } from "./lib/planos";
@@ -87,6 +88,7 @@ app.route("/tenant/cupom", cupomRoutes);
 app.route("/tenant/numeracao", numeracaoRoutes);
 app.route("/tenant/plano", planoRoutes);
 app.route("/tenant/modulos", modulosRoutes);
+app.route("/nfe", nfeRoutes);
 app.route("/financeiro/conciliacao", conciliacaoRoutes);
 app.route("/financeiro", financeiroRoutes);
 app.route("/tenant/nfce-creditos", creditosRoutes);
@@ -128,6 +130,17 @@ export default {
 		for (const s of canc.results) {
 			const stub = env.TENANT.get(env.TENANT.idFromName(s.tenant_id));
 			ctx.waitUntil(stub.cancelar(s.tenant_id, s.id, null, "").catch((e) => console.error("cron cancelar", s.id, e)));
+		}
+
+		// NF-e (adicional de notas) aguardando a SEFAZ: emissão ou cancelamento
+		const nfes = await env.DB.prepare(
+			`SELECT tenant_id, id, status FROM nfe_docs WHERE status IN ('PROCESSANDO','CANCELANDO') AND numero IS NOT NULL
+			    AND atualizado_em > strftime('%Y-%m-%dT%H:%M:%fZ','now','-3 day') LIMIT 50`,
+		).all<{ tenant_id: string; id: string; status: string }>();
+		for (const n of nfes.results) {
+			const stub = env.TENANT.get(env.TENANT.idFromName(n.tenant_id));
+			const p = n.status === "PROCESSANDO" ? stub.emitirNfe(n.tenant_id, n.id) : stub.cancelarNfe(n.tenant_id, n.id, "");
+			ctx.waitUntil(p.catch((e) => console.error("cron nfe", n.id, e)));
 		}
 
 		// Inutilizações que ficaram aguardando a SEFAZ
