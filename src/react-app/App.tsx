@@ -14,6 +14,7 @@ import Relatorios from "./pages/Relatorios";
 import Estoque from "./pages/Estoque";
 import Clientes from "./pages/Clientes";
 import Painel from "./pages/Painel";
+import MenuModulos from "./components/MenuModulos";
 import OrdensServico from "./pages/OrdensServico";
 import AdminLojas from "./pages/AdminLojas";
 import AdminPlanos from "./pages/AdminPlanos";
@@ -121,6 +122,9 @@ function AppLogado() {
 	if (me === undefined) return <div className="grid h-full place-items-center text-slate-500">Carregando…</div>;
 	if (me === null) return <Login onEntrou={carregar} />;
 
+	const gerente = me.user.papel === "GERENTE";
+	const temNotas = gerente && !!me.modulos?.includes("NOTAS");
+
 	const sair = async () => {
 		await api("/auth/logout", { method: "POST" }).catch(() => undefined);
 		await kvSet("me", null);
@@ -148,13 +152,10 @@ function AppLogado() {
 						[
 							["painel", "Painel", me.user.papel === "GERENTE"],
 							["pdv", "Caixa", true],
-							["os", "OS", !!me.modulos?.includes("OS")],
 							["produtos", "Produtos", me.user.papel === "GERENTE"],
 							["estoque", "Estoque", me.user.papel === "GERENTE"],
-							["clientes", "Clientes", me.user.papel === "GERENTE"],
+							["clientes", "Clientes", me.user.papel === "GERENTE" && !temNotas],
 							["relatorios", "Relatórios", me.user.papel === "GERENTE"],
-							["financeiro", "Financeiro", me.user.papel === "GERENTE" && !!me.modulos?.includes("FINANCEIRO")],
-							["notas", "Notas", me.user.papel === "GERENTE" && !!me.modulos?.includes("NOTAS")],
 							["lojas", "Lojas", me.user.papel === "GERENTE" && !!me.user.admin],
 							["planos", "Planos", me.user.papel === "GERENTE" && !!me.user.admin],
 						] as const
@@ -169,6 +170,23 @@ function AppLogado() {
 								{rotulo}
 							</button>
 						))}
+					<MenuModulos
+						itens={[
+							...(gerente && me.modulos?.includes("FINANCEIRO") ? [{ id: "financeiro", rotulo: "Financeiro", ativo: tela === "financeiro", onClick: () => setTela("financeiro") }] : []),
+							...(temNotas
+								? [{
+										id: "faturamento",
+										rotulo: "Faturamento",
+										filhos: [
+											{ id: "notas", rotulo: "Notas fiscais (NF-e e NFS-e)", ativo: tela === "notas", onClick: () => setTela("notas") },
+											{ id: "clientes", rotulo: "Clientes", ativo: tela === "clientes", onClick: () => setTela("clientes") },
+										],
+									}]
+								: []),
+							...(me.modulos?.includes("OS") ? [{ id: "os", rotulo: "Ordem de serviço", ativo: tela === "os", onClick: () => setTela("os") }] : []),
+						]}
+						rodape={gerente ? { rotulo: "Conhecer e contratar adicionais", onClick: () => setTela("config") } : undefined}
+					/>
 				</nav>
 				<div className="hidden md:block">
 					<Relogio />
