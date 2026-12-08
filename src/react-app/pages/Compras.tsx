@@ -617,6 +617,30 @@ function Fornecedores({ lista, gerente, veCusto, onMudou }: { lista: Fornecedor[
 	const [editando, setEditando] = useState<Partial<Fornecedor> | null>(null);
 	const [vendidos, setVendidos] = useState<{ id: string; produtos: { product_id: string; descricao: string; unidade: string; codigo_fornecedor: string | null; fator: number; ultimo_custo_cent?: number; ultima_compra_em: string | null }[] } | null>(null);
 	const [erro, setErro] = useState("");
+	const [busca, setBusca] = useState<{ carregando: boolean; aviso: string; razao?: string } | null>(null);
+	async function buscarCnpj() {
+		const cnpj = so(editando?.documento);
+		if (cnpj.length !== 14) return setBusca({ carregando: false, aviso: "Digite os 14 números do CNPJ." });
+		setBusca({ carregando: true, aviso: "" });
+		try {
+			const r = await api<{ dados: { razaoSocial: string; nomeFantasia: string | null; situacao: string | null; telefone: string | null; email: string | null; endereco: string | null; municipio: string | null; uf: string | null }; jaCadastrado: { id: string; nome: string } | null }>(`/compras/cnpj/${cnpj}`);
+			const d = r.dados;
+			setEditando((v) => ({
+				...v,
+				nome: v?.nome?.trim() ? v.nome : d.nomeFantasia || d.razaoSocial,
+				telefone: v?.telefone?.trim() ? v.telefone : d.telefone,
+				email: v?.email?.trim() ? v.email : d.email,
+				obs: v?.obs?.trim() ? v.obs : [d.nomeFantasia && d.nomeFantasia !== d.razaoSocial ? d.razaoSocial : null, d.endereco, d.municipio && `${d.municipio}/${d.uf ?? ""}`].filter(Boolean).join(" · ") || null,
+			}));
+			const avisos = [
+				d.situacao && d.situacao !== "ATIVA" ? `Atenção: situação na Receita Federal: ${d.situacao}.` : "",
+				r.jaCadastrado && r.jaCadastrado.id !== editando?.id ? `Este CNPJ já está cadastrado como “${r.jaCadastrado.nome}”.` : "",
+			].filter(Boolean).join(" ");
+			setBusca({ carregando: false, aviso: avisos, razao: d.razaoSocial });
+		} catch (x) {
+			setBusca({ carregando: false, aviso: (x as Error).message });
+		}
+	}
 	async function salvar() {
 		setErro("");
 		const e = editando!;
@@ -631,7 +655,7 @@ function Fornecedores({ lista, gerente, veCusto, onMudou }: { lista: Fornecedor[
 	const up = (x: Partial<Fornecedor>) => setEditando((v) => ({ ...v, ...x }));
 	return (
 		<div className="space-y-3">
-			{gerente && <button onClick={() => setEditando({ ativo: 1 })} className={`${btn} bg-slate-900 text-white`}>+ Novo fornecedor</button>}
+			{gerente && <button onClick={() => { setBusca(null); setEditando({ ativo: 1 }); }} className={`${btn} bg-slate-900 text-white`}>+ Novo fornecedor</button>}
 			<div className="overflow-x-auto rounded-2xl bg-white shadow-sm ring-1 ring-slate-200">
 				<table className="w-full text-sm">
 					<thead className="bg-slate-50 text-left text-xs text-slate-500"><tr><th className="p-3">Fornecedor</th><th className="p-3">Contato</th><th className="p-3">Prazo</th><th className="p-3">Pagamento</th><th className="p-3 text-right">Produtos</th><th className="p-3">Última compra</th><th /></tr></thead>
@@ -644,7 +668,7 @@ function Fornecedores({ lista, gerente, veCusto, onMudou }: { lista: Fornecedor[
 								<td className="p-3">{f.condicao}</td>
 								<td className="p-3 text-right"><button onClick={() => api<NonNullable<typeof vendidos>>(`/compras/fornecedores/${f.id}/produtos`).then((r) => setVendidos({ ...r, id: f.id }))} className="font-semibold text-sky-800 underline">{f.produtos ?? 0}</button></td>
 								<td className="p-3">{dataBr(f.ultima_compra)}</td>
-								<td className="p-3 text-right">{gerente && <button onClick={() => setEditando(f)} className="text-sm font-semibold text-sky-800">Editar</button>}</td>
+								<td className="p-3 text-right">{gerente && <button onClick={() => { setBusca(null); setEditando(f); }} className="text-sm font-semibold text-sky-800">Editar</button>}</td>
 							</tr>
 						))}
 						{!lista.length && <tr><td colSpan={7} className="p-6 text-center text-slate-500">Nenhum fornecedor. Eles também são cadastrados sozinhos ao importar o XML de uma nota de compra.</td></tr>}
@@ -655,7 +679,14 @@ function Fornecedores({ lista, gerente, veCusto, onMudou }: { lista: Fornecedor[
 				<Modal titulo={editando.id ? "Editar fornecedor" : "Novo fornecedor"} onFechar={() => setEditando(null)}>
 					<div className="grid gap-3 sm:grid-cols-2">
 						<label className="text-sm sm:col-span-2">Nome<input value={editando.nome ?? ""} onChange={(e) => up({ nome: e.target.value })} className={inp} /></label>
-						<label className="text-sm">CNPJ / CPF<input value={editando.documento ?? ""} onChange={(e) => up({ documento: e.target.value })} className={inp} /></label>
+						<label className="text-sm">CNPJ / CPF
+							<div className="flex gap-1">
+								<input value={editando.documento ?? ""} onChange={(e) => up({ documento: e.target.value })} onKeyDown={(e) => e.key === "Enter" && buscarCnpj()} inputMode="numeric" className={inp} />
+								<button type="button" disabled={busca?.carregando} onClick={buscarCnpj} className="shrink-0 rounded-lg bg-sky-50 px-3 text-sm font-semibold text-sky-800 ring-1 ring-sky-200 disabled:opacity-50" title="Preenche nome, telefone e e-mail com os dados da Receita Federal">
+									{busca?.carregando ? "…" : "Buscar"}
+								</button>
+							</div>
+						</label>
 						<label className="text-sm">Vendedor / contato<input value={editando.contato ?? ""} onChange={(e) => up({ contato: e.target.value })} className={inp} /></label>
 						<label className="text-sm">WhatsApp<input value={editando.telefone ?? ""} onChange={(e) => up({ telefone: e.target.value })} inputMode="tel" className={inp} placeholder="(11) 98888-7777" /></label>
 						<label className="text-sm">E-mail<input value={editando.email ?? ""} onChange={(e) => up({ email: e.target.value })} className={inp} /></label>
@@ -664,6 +695,8 @@ function Fornecedores({ lista, gerente, veCusto, onMudou }: { lista: Fornecedor[
 						<label className="text-sm sm:col-span-2">Observação<input value={editando.obs ?? ""} onChange={(e) => up({ obs: e.target.value })} className={inp} /></label>
 						{editando.id && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={editando.ativo !== 0} onChange={(e) => up({ ativo: e.target.checked ? 1 : 0 })} />Ativo</label>}
 					</div>
+					{busca?.razao && <p className="text-xs text-slate-500">Receita Federal: {busca.razao}. Confira os dados e salve.</p>}
+					{busca?.aviso && <p className="rounded-lg bg-amber-50 p-2 text-sm text-amber-900">{busca.aviso}</p>}
 					{erro && <p className="text-sm text-red-700">{erro}</p>}
 					<button onClick={salvar} className={`${btn} w-full bg-slate-900 text-white`}>Salvar</button>
 				</Modal>

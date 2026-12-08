@@ -8,7 +8,7 @@ import { uuid } from "../lib/crypto";
 import type { TenantDb } from "../lib/tenant-db";
 import { hojeBrasilia, somaDias } from "../lib/cobranca";
 import {
-	configComprasSchema, conferir, custoMedio, custosComFrete, fornecedorSchema, margemAtualBp, PEDIDO_ABERTO, pedidoSchema, precoSugerido,
+	cnpjValido, configComprasSchema, conferir, lerBrasilApi, lerCnpjWs, type DadosCnpj, custoMedio, custosComFrete, fornecedorSchema, margemAtualBp, PEDIDO_ABERTO, pedidoSchema, precoSugerido,
 	quantidadeSugerida, recebimentoSchema, sqlCustoMedio, type Divergencia, type StatusPedido,
 } from "../lib/compras";
 
@@ -289,6 +289,33 @@ export const comprasRoutes = new Hono<AppEnv>()
 			throw e;
 		}
 		return c.json({ ok: true });
+	})
+	/**
+	 * Dados públicos da empresa pelo CNPJ (Receita Federal, via BrasilAPI; reserva: publica.cnpj.ws).
+	 * Só o CNPJ do fornecedor sai daqui, nada da loja.
+	 */
+	.get("/cnpj/:cnpj", requireGerente, async (c) => {
+		const cnpj = c.req.param("cnpj").replace(/\D/g, "");
+		if (!cnpjValido(cnpj)) throw new HTTPException(400, { message: "CNPJ inválido: confira os números" });
+		const ja = await c.get("tdb").first<{ id: string; nome: string }>("SELECT id, nome FROM compras_fornecedores WHERE tenant_id = ?1 AND documento = ?2", cnpj);
+		const fontes: [string, (j: Record<string, unknown>) => DadosCnpj | null][] = [
+			[`https://brasilapi.com.br/api/cnpj/v1/${cnpj}`, lerBrasilApi],
+			[`https://publica.cnpj.ws/cnpj/${cnpj}`, lerCnpjWs],
+		];
+		let naoExiste = false;
+		for (const [url, ler] of fontes) {
+			try {
+				const r = await fetch(url, { headers: { accept: "application/json", "user-agent": "pdv-compras/1.0" }, signal: AbortSignal.timeout(8000) });
+				if (r.status === 404) { naoExiste = true; continue; }
+				if (!r.ok) continue;
+				const dados = ler((await r.json()) as Record<string, unknown>);
+				if (dados) return c.json({ dados, jaCadastrado: ja });
+			} catch {
+				/* fonte fora do ar: tenta a próxima */
+			}
+		}
+		if (naoExiste) throw new HTTPException(404, { message: "CNPJ não encontrado na Receita Federal" });
+		throw new HTTPException(503, { message: "A consulta do CNPJ está fora do ar agora. Preencha à mão ou tente daqui a pouco." });
 	})
 	/** Produtos que o fornecedor vende (aprendidos nas compras) */
 	.get("/fornecedores/:id/produtos", async (c) => {

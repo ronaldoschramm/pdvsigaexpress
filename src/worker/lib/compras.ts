@@ -190,3 +190,45 @@ export const configComprasSchema = z.object({
 	diasCobertura: z.number().int().min(1).max(365),
 	operadorVeCusto: z.boolean(),
 });
+
+// ----- busca do fornecedor pelo CNPJ -----
+
+/** Confere os dígitos verificadores do CNPJ. */
+export function cnpjValido(c: string) {
+	const d = c.replace(/\D/g, "");
+	if (d.length !== 14 || /^(\d)\1{13}$/.test(d)) return false;
+	const dv = (base: string) => {
+		const pesos = base.length === 12 ? [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2] : [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+		const r = [...base].reduce((a, n, k) => a + Number(n) * pesos[k], 0) % 11;
+		return r < 2 ? 0 : 11 - r;
+	};
+	return dv(d.slice(0, 12)) === Number(d[12]) && dv(d.slice(0, 13)) === Number(d[13]);
+}
+
+export interface DadosCnpj { razaoSocial: string; nomeFantasia: string | null; situacao: string | null; telefone: string | null; email: string | null; endereco: string | null; municipio: string | null; uf: string | null }
+
+const limpo = (s: unknown) => (typeof s === "string" && s.trim() ? s.trim() : null);
+const fone = (s: unknown) => { const d = String(s ?? "").replace(/\D/g, ""); return d.length >= 10 ? d : null; };
+const juntar = (...p: unknown[]) => p.map(limpo).filter(Boolean).join(", ") || null;
+
+/** Resposta da BrasilAPI (/api/cnpj/v1). */
+export function lerBrasilApi(j: Record<string, unknown>): DadosCnpj | null {
+	const razao = limpo(j.razao_social);
+	if (!razao) return null;
+	return {
+		razaoSocial: razao, nomeFantasia: limpo(j.nome_fantasia), situacao: limpo(j.descricao_situacao_cadastral), telefone: fone(j.ddd_telefone_1) ?? fone(j.ddd_telefone_2),
+		email: limpo(j.email)?.toLowerCase() ?? null, endereco: juntar(j.logradouro, j.numero, j.bairro), municipio: limpo(j.municipio), uf: limpo(j.uf),
+	};
+}
+
+/** Resposta do publica.cnpj.ws (reserva, se a BrasilAPI falhar). */
+export function lerCnpjWs(j: Record<string, unknown>): DadosCnpj | null {
+	const razao = limpo(j.razao_social);
+	const e = (j.estabelecimento ?? {}) as Record<string, unknown>;
+	if (!razao) return null;
+	return {
+		razaoSocial: razao, nomeFantasia: limpo(e.nome_fantasia), situacao: limpo(e.situacao_cadastral)?.toUpperCase() ?? null,
+		telefone: fone(`${e.ddd1 ?? ""}${e.telefone1 ?? ""}`), email: limpo(e.email)?.toLowerCase() ?? null, endereco: juntar(e.logradouro, e.numero, e.bairro),
+		municipio: limpo((e.cidade as Record<string, unknown> | undefined)?.nome), uf: limpo((e.estado as Record<string, unknown> | undefined)?.sigla),
+	};
+}

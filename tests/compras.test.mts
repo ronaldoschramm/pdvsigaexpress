@@ -1,5 +1,5 @@
 // Regras puras do adicional Compras. Rodar: node tests/compras.test.mts
-import { conferir, custoMedio, custosComFrete, emEmbalagens, margemAtualBp, mensagemPedido, precoPelaMargem, precoSugerido, quantidadeSugerida } from "../src/worker/lib/compras.ts";
+import { cnpjValido, lerBrasilApi, lerCnpjWs, conferir, custoMedio, custosComFrete, emEmbalagens, margemAtualBp, mensagemPedido, precoPelaMargem, precoSugerido, quantidadeSugerida } from "../src/worker/lib/compras.ts";
 
 let falhas = 0;
 const ok = (c: boolean, m: string) => { console.log(c ? "ok -" : "FALHOU:", m); if (!c) falhas++; };
@@ -33,5 +33,12 @@ ok(d.length === 3 && d.some((v) => v.productId === "b" && v.recebido === 4_000 &
 const m = mensagemPedido({ numero: 3, previsao: "2026-12-20", condicao: "28 dias" }, [{ descricao: "Água 500ml", qtdMilesimos: 24_000, fator: 12, codigoFornecedor: "A1", custoCent: 150 }], { nome: "Loja X" }, true);
 ok(/pedido de compra nº 3/.test(m) && /2 cx c\/ 12 × Água 500ml \(cód\. A1\) — R\$\s?18,00\/cx/.test(m) && /20\/12\/2026/.test(m) && /28 dias/.test(m), "mensagem do pedido para o WhatsApp");
 ok(!/R\$/.test(mensagemPedido({ numero: 1 }, [{ descricao: "X", qtdMilesimos: 2_000, fator: 1, custoCent: 100 }], { nome: "L" }, false)), "pedido sem preços quando escolhido");
+
+ok(cnpjValido("00.000.000/0001-91") && cnpjValido("11222333000181") && !cnpjValido("11222333000182") && !cnpjValido("11111111111111") && !cnpjValido("123"), "validação do CNPJ");
+const b = lerBrasilApi({ razao_social: "DISTRIBUIDORA X LTDA", nome_fantasia: "", descricao_situacao_cadastral: "ATIVA", ddd_telefone_1: "1133334444", email: "Compras@X.com.br", logradouro: "RUA A", numero: "10", bairro: "CENTRO", municipio: "SAO PAULO", uf: "SP" });
+ok(b?.razaoSocial === "DISTRIBUIDORA X LTDA" && b.nomeFantasia === null && b.telefone === "1133334444" && b.email === "compras@x.com.br" && b.endereco === "RUA A, 10, CENTRO", "leitura da BrasilAPI");
+const w = lerCnpjWs({ razao_social: "Y SA", estabelecimento: { nome_fantasia: "Y", situacao_cadastral: "Baixada", ddd1: "21", telefone1: "22223333", cidade: { nome: "Rio" }, estado: { sigla: "RJ" } } });
+ok(w?.nomeFantasia === "Y" && w.situacao === "BAIXADA" && w.telefone === "2122223333" && w.uf === "RJ", "leitura da fonte reserva");
+ok(lerBrasilApi({}) === null && lerCnpjWs({ estabelecimento: {} }) === null, "resposta vazia não vira cadastro");
 
 process.exitCode = falhas ? 1 : 0;

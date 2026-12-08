@@ -47,6 +47,11 @@ ok(r.status === 200 && !!forn, "fornecedor cadastrado");
 ok((await G("/compras/fornecedores", { body: { documento: cnpjForn, nome: "Repetido" } })).status === 409, "mesmo CNPJ não cadastra duas vezes");
 ok((await G("/compras/fornecedores", { body: { documento: "123", nome: "Doc ruim" } })).status === 400, "CPF/CNPJ inválido recusado");
 
+// Busca pelo CNPJ (dados públicos da Receita)
+ok((await G("/compras/cnpj/11222333000182")).status === 400, "CNPJ com dígito errado nem é consultado");
+r = await G("/compras/cnpj/00000000000191");
+if (r.status === 503) console.log("ok - (consulta do CNPJ fora do ar agora: pulada)");
+else ok(r.status === 200 && /BANCO DO BRASIL/i.test(r.json.dados.razaoSocial) && r.json.jaCadastrado === null, `busca do CNPJ traz a razão social (${r.status} ${r.json?.dados?.razaoSocial ?? r.json?.erro})`);
 const novoProd = async (descricao, precoCent, ean) => (await G("/products", { body: { descricao, precoCent, ncm: "22021000", ean, estoqueInicialMilesimos: 0 } })).json.id;
 const agua = await novoProd(`Água 500ml ${sfx}`, 300, null);
 const suco = await novoProd(`Suco uva ${sfx}`, 500, null);
@@ -82,6 +87,7 @@ r = await O(`/compras/pedidos/${ped}`);
 ok(r.status === 200 && !("custo_cent" in r.json.itens[0]) && !("total_cent" in r.json.pedido), "operador vê o pedido sem custos");
 ok((await O(`/compras/pedidos/${ped}/enviar`, { method: "POST" })).status === 403, "operador não envia pedido");
 ok((await O("/compras/fornecedores", { body: { nome: "X Ltda" } })).status === 403, "operador não cadastra fornecedor");
+ok((await O("/compras/cnpj/00000000000191")).status === 403, "operador não consulta CNPJ");
 ok((await O("/compras/precos")).status === 403 && (await O("/compras/relatorio")).status === 403, "operador não vê preços sugeridos nem relatório");
 r = await O("/compras/pedidos", { body: { fornecedorId: forn, itens: [{ productId: suco, qtdMilesimos: 1000, custoCent: 1 }] } });
 const pedOp = r.json.id;
