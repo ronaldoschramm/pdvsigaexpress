@@ -136,6 +136,14 @@ try {
 	ok(asaasConta?.saldo_cent === 8000, "dinheiro na carteira Asaas");
 	ok((await webhook("PAYMENT_REFUNDED", pay)) === 200 && (await L(`/financeiro/titulos/${tFiado}`)).json.titulo.status === "ABERTO" && (await L(`/clientes/${cli.id}/extrato`)).json.cliente.saldo_cent === 8000, "estorno no Asaas reabre a conta e a dívida");
 
+	// WhatsApp do lojista (link wa.me com a mensagem pronta)
+	ok((await L(`/financeiro/titulos/${tFiado}/whatsapp`, { method: "POST" })).status === 422, "WhatsApp sem celular: pede o celular");
+	await L(`/financeiro/titulos/${tFiado}`, { method: "PUT", body: { descricao: "Fiado", valorCent: 8000, vencimento: dia(3), pessoa: { telefone: "(11) 97777-6666" } } });
+	r = await L(`/financeiro/titulos/${tFiado}/whatsapp`, { method: "POST" });
+	ok(r.status === 200 && r.json.link.startsWith("https://wa.me/5511977776666?text=") && r.json.texto.includes("Zé do Fiado") && r.json.texto.includes("80,00"), "WhatsApp: link com o celular e a mensagem do lembrete");
+	await L(`/financeiro/titulos/${tFiado}/whatsapp`, { method: "POST" });
+	ok((await L(`/financeiro/titulos/${tFiado}`)).json.lembretes.filter((l) => l.canal === "WHATSAPP").length === 1, "WhatsApp fica no histórico (sem repetir no mesmo dia)");
+
 	// fiado pago no caixa abate a conta a receber e cancela o boleto
 	r = await L(`/financeiro/titulos/${tFiado}/cobranca`, { method: "POST" });
 	const pay2 = fake.pays.at(-1);

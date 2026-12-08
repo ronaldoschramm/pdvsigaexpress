@@ -105,6 +105,17 @@ export function textoLembrete(p: {
 	return { assunto, texto: linhas.join("\n") };
 }
 
+/**
+ * Link "clique para conversar" do WhatsApp com a mensagem pronta (sem API da Meta: abre o WhatsApp
+ * do próprio lojista e ele só toca em enviar). Telefone brasileiro com DDD; devolve null se inválido.
+ */
+export function linkWhatsapp(telefone: string | null | undefined, texto: string): string | null {
+	let n = (telefone ?? "").replace(/\D/g, "").replace(/^0+/, "");
+	if (n.length === 10 || n.length === 11) n = `55${n}`;
+	if (!/^55\d{10,11}$/.test(n)) return null;
+	return `https://wa.me/${n}?text=${encodeURIComponent(texto)}`;
+}
+
 /** Plano de contas e contas iniciais de uma loja que liga o Financeiro. */
 export const CATEGORIAS_PADRAO: { nome: string; tipo: "RECEITA" | "DESPESA" }[] = [
 	{ nome: "Vendas", tipo: "RECEITA" },

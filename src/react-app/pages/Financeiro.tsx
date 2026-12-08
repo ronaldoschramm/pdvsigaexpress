@@ -20,6 +20,43 @@ const centStr = (c: number) => (c / 100).toFixed(2).replace(".", ",");
 const inp = "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm";
 const btn = "rounded-xl px-4 py-2 text-sm font-semibold disabled:opacity-50";
 
+/**
+ * Abre o WhatsApp do lojista com o lembrete pronto. A aba é aberta já no clique
+ * (senão o navegador bloqueia como pop-up) e recebe o endereço quando o servidor responde.
+ */
+async function enviarWhatsapp(id: string): Promise<string | null> {
+	const aba = window.open("about:blank", "_blank");
+	try {
+		const r = await api<{ link: string }>(`/financeiro/titulos/${id}/whatsapp`, { method: "POST" });
+		if (aba) aba.location.href = r.link;
+		else window.location.href = r.link;
+		return null;
+	} catch (e) {
+		aba?.close();
+		return (e as Error).message;
+	}
+}
+
+function BotaoWhats({ id, onErro, onFeito, grande = false }: { id: string; onErro: (m: string) => void; onFeito?: () => void; grande?: boolean }) {
+	const [ocupado, setOcupado] = useState(false);
+	return (
+		<button
+			disabled={ocupado}
+			title="Mandar lembrete pelo WhatsApp"
+			onClick={async () => {
+				setOcupado(true);
+				const erro = await enviarWhatsapp(id);
+				setOcupado(false);
+				if (erro) onErro(erro);
+				else onFeito?.();
+			}}
+			className={`${btn} bg-[#25D366] text-white hover:brightness-95 ${grande ? "" : "px-3"}`}
+		>
+			{grande ? "Enviar no WhatsApp" : "WhatsApp"}
+		</button>
+	);
+}
+
 function useDados() {
 	const [contas, setContas] = useState<Conta[]>([]);
 	const [categorias, setCategorias] = useState<Categoria[]>([]);
@@ -211,6 +248,7 @@ function Titulos({ tipo, contas, categorias }: { tipo: "RECEBER" | "PAGAR"; cont
 										<b className="tabular-nums">{brl(t.status === "PAGO" ? (t.pago_cent ?? t.valor_cent) : t.valor_cent)}</b>
 										{t.atualizado && t.atualizado.diasAtraso > 0 && <div className="text-xs text-red-700">c/ encargos {brl(t.atualizado.totalCent)}</div>}
 									</div>
+									{rec && t.status === "ABERTO" && t.pessoa_telefone && <BotaoWhats id={t.id} onErro={setErro} />}
 									{t.status === "ABERTO" && (
 										<button onClick={() => setBaixando(t)} className={`${btn} bg-emerald-600 text-white hover:bg-emerald-500`}>{rec ? "Receber" : "Pagar"}</button>
 									)}
@@ -390,7 +428,7 @@ function Baixa({ t, contas, onFechar, onFeito }: { t: Titulo; contas: Conta[]; o
 interface DetalheResp {
 	titulo: Titulo;
 	cobrancas: { id: string; status: string; valor_cent: number; vencimento: string; link: string | null; boleto_url: string | null; linha_digitavel: string | null; pix_copia_cola: string | null; criado_em: string }[];
-	lembretes: { etapa: number; destino: string; status: string; criado_em: string }[];
+	lembretes: { etapa: number; canal: string; destino: string; status: string; criado_em: string }[];
 	movimentos: { valor_cent: number; data: string; forma: string | null }[];
 }
 
@@ -450,15 +488,20 @@ function Detalhe({ id, onFechar }: { id: string; contas: Conta[]; onFechar: () =
 					)}
 					{d.lembretes.length > 0 && (
 						<div>
-							<div className="font-medium">Lembretes enviados</div>
+							<div className="font-medium">Lembretes</div>
 							<ul className="text-xs text-slate-600">
-								{d.lembretes.map((l, i) => <li key={i}>{dataBr(l.criado_em.slice(0, 10))} · {l.etapa < 0 ? `${-l.etapa} dia(s) antes` : l.etapa === 0 ? "no vencimento" : `${l.etapa} dia(s) de atraso`} · {l.destino} · {l.status === "ENVIADO" ? "enviado" : "falhou"}</li>)}
+								{d.lembretes.map((l, i) => <li key={i}>{dataBr(l.criado_em.slice(0, 10))} · {l.canal === "WHATSAPP" ? "WhatsApp" : "e-mail"} · {l.etapa < 0 ? `${-l.etapa} dia(s) antes` : l.etapa === 0 ? "no vencimento" : `${l.etapa} dia(s) de atraso`} · {l.destino} · {l.canal === "WHATSAPP" ? "aberto no WhatsApp" : l.status === "ENVIADO" ? "enviado" : "falhou"}</li>)}
 							</ul>
 						</div>
 					)}
 					<Erro msg={erro} />
 					<div className="flex flex-wrap gap-2">
 						{t.status === "ABERTO" && <button disabled={ocupado} onClick={() => setEditando(true)} className={`${btn} bg-white ring-1 ring-slate-300`}>Editar</button>}
+						{t.status === "ABERTO" && t.tipo === "RECEBER" && (
+							t.pessoa_telefone ? <BotaoWhats id={t.id} grande onErro={setErro} onFeito={carregar} /> : (
+								<button disabled={ocupado} onClick={() => setEditando(true)} className={`${btn} bg-white text-emerald-700 ring-1 ring-slate-300`}>WhatsApp: informar celular</button>
+							)
+						)}
 						{t.status === "ABERTO" && t.tipo === "RECEBER" && !cob && (
 							<button disabled={ocupado} onClick={() => acao("/cobranca")} className={`${btn} bg-sky-600 text-white`}>Emitir boleto/Pix</button>
 						)}

@@ -1,5 +1,5 @@
 // Regras do adicional Financeiro. Rodar: node tests/financeiro.test.mts
-import { diasEntre, encargos, etapaDeHoje, lerEtapas, parcelar, situacaoTitulo, somaMeses, textoLembrete } from "../src/worker/lib/financeiro.ts";
+import { diasEntre, encargos, etapaDeHoje, lerEtapas, linkWhatsapp, parcelar, situacaoTitulo, somaMeses, textoLembrete } from "../src/worker/lib/financeiro.ts";
 
 let falhas = 0;
 const ok = (c: boolean, m: string) => { console.log(c ? "ok -" : "FALHOU:", m); if (!c) falhas++; };
@@ -34,5 +34,9 @@ const antes = textoLembrete({ loja: "Loja Exemplo", cliente: "Maria", descricao:
 ok(antes.assunto.includes("lembrete") && antes.texto.includes("R$") && antes.texto.includes("189,90") && antes.texto.includes("18/12/2026") && antes.texto.includes("https://pag.exemplo/abc"), "lembrete antes do vencimento com valor, data e link");
 const depois = textoLembrete({ loja: "Loja Exemplo", cliente: "Maria", descricao: "Fiado", valorCent: 5000, vencimento: "2026-12-01", etapa: 1 });
 ok(depois.assunto.includes("atraso") && depois.texto.includes("venceu") && !/\n\n\n/.test(depois.texto), "lembrete de atraso, sem linhas vazias repetidas");
+
+ok(linkWhatsapp("(11) 98888-7777", "Olá, Maria! R$ 10,00") === "https://wa.me/5511988887777?text=Ol%C3%A1%2C%20Maria!%20R%24%2010%2C00", "WhatsApp: celular com DDD ganha o 55 e o texto vai codificado");
+ok(linkWhatsapp("5511988887777", "x")?.startsWith("https://wa.me/5511988887777") && linkWhatsapp("011 3333-4444", "x")?.startsWith("https://wa.me/551133334444"), "WhatsApp: aceita já com 55 e com zero na frente do DDD");
+ok(linkWhatsapp("98888-7777", "x") === null && linkWhatsapp(null, "x") === null, "WhatsApp: sem DDD ou vazio não gera link");
 
 process.exitCode = falhas ? 1 : 0;

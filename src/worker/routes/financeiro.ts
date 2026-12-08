@@ -7,7 +7,7 @@ import { requireModulo } from "../lib/modulos";
 import { hojeBrasilia, somaDias } from "../lib/cobranca";
 import { encryptSecret, randomToken, uuid } from "../lib/crypto";
 import type { TenantDb } from "../lib/tenant-db";
-import { encargos, lerEtapas, parcelar, situacaoTitulo } from "../lib/financeiro";
+import { diasEntre, encargos, lerEtapas, linkWhatsapp, parcelar, situacaoTitulo, textoLembrete } from "../lib/financeiro";
 import { asaasDaLoja, baseAsaas, cadastrarWebhookAsaas, chamarAsaas, emitirCobrancaAsaas } from "../lib/asaas-loja";
 
 /**
@@ -499,6 +499,38 @@ export const financeiroRoutes = new Hono<AppEnv>()
 			id, t.id, r.cobranca.id, t.valor_cent, t.vencimento, r.cobranca.invoiceUrl ?? null, r.cobranca.bankSlipUrl ?? null, r.linha, r.pix,
 		);
 		return c.json({ ok: true, cobranca: { id, link: r.cobranca.invoiceUrl ?? null, boletoUrl: r.cobranca.bankSlipUrl ?? null, linha: r.linha, pix: r.pix } }, 201);
+	})
+
+	/**
+	 * Lembrete pelo WhatsApp do lojista: devolve o link wa.me com a mensagem pronta
+	 * (mesmo texto da régua, com link/Pix do boleto se houver) e registra no histórico.
+	 */
+	.post("/titulos/:id/whatsapp", async (c) => {
+		const tdb = c.get("tdb");
+		const t = await titulo(tdb, c.req.param("id"));
+		if (t.tipo !== "RECEBER" || t.status !== "ABERTO") throw new HTTPException(409, { message: "Só dá para lembrar uma conta a receber em aberto" });
+		const hoje = hojeBrasilia();
+		const loja = await tdb.tenant<{ razao_social: string; nome_fantasia: string | null }>("razao_social, nome_fantasia");
+		const cob = await tdb.first<{ link: string | null; pix_copia_cola: string | null }>(
+			"SELECT link, pix_copia_cola FROM fin_cobrancas WHERE tenant_id = ?1 AND titulo_id = ?2 AND status = 'PENDENTE' ORDER BY criado_em DESC LIMIT 1", t.id,
+		);
+		const cfg = await config(tdb);
+		const atraso = encargos(t.valor_cent, t.vencimento, hoje, t.multa_pct ?? cfg.multa_pct, t.juros_mes_pct ?? cfg.juros_mes_pct);
+		const etapa = diasEntre(t.vencimento, hoje);
+		const msg = textoLembrete({
+			loja: loja?.nome_fantasia || loja?.razao_social || "Loja", cliente: t.pessoa_nome || "cliente",
+			descricao: `${t.descricao}${t.parcelas > 1 ? ` (${t.parcela}/${t.parcelas})` : ""}`,
+			// sem boleto emitido, o atraso já vai com multa e juros; com boleto, o banco calcula
+			valorCent: cob ? t.valor_cent : atraso.totalCent, vencimento: t.vencimento, etapa, link: cob?.link, pix: cob?.pix_copia_cola,
+		});
+		const link = linkWhatsapp(t.pessoa_telefone, msg.texto);
+		if (!link) throw new HTTPException(422, { message: "Informe o celular do cliente com DDD nesta conta (Editar) para mandar pelo WhatsApp." });
+		await tdb.run(
+			`INSERT INTO fin_lembretes (tenant_id, id, titulo_id, etapa, canal, destino, status) VALUES (?1, ?2, ?3, ?4, 'WHATSAPP', ?5, 'ENVIADO')
+			 ON CONFLICT(tenant_id, titulo_id, etapa, canal) DO UPDATE SET destino = excluded.destino, criado_em = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
+			uuid(), t.id, etapa, t.pessoa_telefone,
+		);
+		return c.json({ ok: true, link, texto: msg.texto });
 	})
 
 	.post("/titulos/:id/cobranca/cancelar", async (c) => {
