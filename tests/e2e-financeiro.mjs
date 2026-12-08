@@ -249,6 +249,10 @@ try {
 	ok((await M(`/financeiro/titulos/${tFiado}`)).status === 404, "título de outra loja: 404");
 	ok((await M("/tenant/modulos/financeiro/cancelar", { method: "POST" })).status === 409, "cortesia só a administração desliga");
 	ok((await ADM(`/admin/lojas/${mId}/modulos/financeiro`, { method: "PUT", body: { acao: "DESLIGAR" } })).status === 200 && (await M("/financeiro/titulos")).status === 404, "administração desliga: some de novo");
+	ok((await M("/nfse")).status === 404, "sem o adicional de notas: NFS-e 404");
+	ok((await ADM(`/admin/lojas/${mId}/modulos/notas`, { method: "PUT", body: { acao: "TESTE", dias: 10 } })).status === 200 && (await M("/nfse")).status === 200 && (await M("/nfe")).status === 200, "administração dá teste de NF-e/NFS-e: telas liberadas");
+	ok((await ADM("/admin/lojas")).json.lojas.find((l) => l.id === mId)?.modulos?.find((m) => m.modulo === "NOTAS")?.status === "TESTE", "tela Lojas mostra o adicional de notas");
+	ok((await ADM(`/admin/lojas/${mId}/modulos/notas`, { method: "PUT", body: { acao: "DESLIGAR" } })).status === 200 && (await M("/nfse")).status === 404, "administração desliga as notas");
 	ok((await L("/tenant/modulos/financeiro/cancelar", { method: "POST" })).status === 200 && (await L("/financeiro/resumo")).status === 404 && (await L("/auth/me")).json.modulos.length === 0, "loja cancela o teste: menu some");
 	const lojas = (await ADM("/admin/lojas")).json.lojas;
 	ok(lojas.find((l) => l.id === me.tenant.id)?.modulos?.[0]?.status === "CANCELADO", "tela Lojas mostra a situação do adicional");

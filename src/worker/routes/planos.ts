@@ -196,7 +196,7 @@ export const adminRoutes = new Hono<AppEnv>()
 	.get("/lojas", async (c) => {
 		const { mes, de, ate } = mesBrasilia();
 		const { results } = await c.env.DB.prepare(
-			`SELECT t.id, t.cnpj, t.razao_social, t.nome_fantasia, t.uf, t.plano, t.nfce_mes_custom, t.usuarios_custom, t.ambiente, t.emissor, t.regime, t.regime_normal, t.criado_em, t.cobranca, t.teste_ate, t.dia_vencimento,
+			`SELECT t.id, t.cnpj, t.razao_social, t.nome_fantasia, t.uf, t.plano, t.cortesia_motivo, t.nfce_mes_custom, t.usuarios_custom, t.ambiente, t.emissor, t.regime, t.regime_normal, t.criado_em, t.cobranca, t.teste_ate, t.dia_vencimento,
 			        (SELECT MIN(b.vencimento) FROM billing_payments b WHERE b.tenant_id = t.id
 			            AND (b.status = 'OVERDUE' OR (b.status = 'PENDING' AND b.vencimento < ?3))) AS atraso,
 			        (SELECT COUNT(*) FROM users u WHERE u.tenant_id = t.id AND u.ativo = 1) AS usuarios,
@@ -214,7 +214,8 @@ export const adminRoutes = new Hono<AppEnv>()
 			...l, plano: codigoPlano(l.plano), nfceMes: franquiaNfce(l.plano, l.nfce_mes_custom), usuariosMax: limiteUsuarios(l.plano, l.usuarios_custom), conta: contaDoMes(l.plano, l.nfce, l.nfce_mes_custom), situacao: situacao(l.cobranca, l.teste_ate, l.atraso),
 			modulos: JSON.parse((l as { modulos_json?: string }).modulos_json ?? "[]") as { modulo: string; status: string; teste_ate: string | null }[],
 		}));
-		return c.json({ mes, ...catalogo(), lojas, totalCent: lojas.reduce((a, l) => a + l.conta.totalCent, 0) });
+		// lojas em cortesia (isentas) não entram no total a receber
+		return c.json({ mes, ...catalogo(), lojas, totalCent: lojas.reduce((a, l) => a + (l.cobranca === "ISENTA" ? 0 : l.conta.totalCent), 0) });
 	})
 	/**
 	 * Plano da loja escolhido pelo administrador.
@@ -524,18 +525,33 @@ export const adminRoutes = new Hono<AppEnv>()
 		}
 		return c.json({ atualizadas, falhas, ...(await assinaturasDesatualizadas(c.env.DB, t)) });
 	})
-	/** Isentar a loja ou dar/estender o teste grátis (lojas sem assinatura no Asaas). */
+	/**
+	 * Plano em cortesia (ISENTA: cliente estratégico, não cobra mensalidade nem notas extras) ou dar/estender
+	 * o teste grátis. Loja assinante só vira cortesia com `cancelarAssinatura`: a assinatura no Asaas é
+	 * removida (o Asaas remove junto as mensalidades em aberto).
+	 */
 	.put("/lojas/:id/cobranca", async (c) => {
 		const d = z
-			.object({ cobranca: z.enum(["ISENTA", "TESTE"]), testeAte: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() })
+			.object({
+				cobranca: z.enum(["ISENTA", "TESTE"]),
+				testeAte: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+				motivo: z.string().trim().max(200).optional(),
+				cancelarAssinatura: z.boolean().optional(),
+			})
 			.refine((x) => x.cobranca !== "TESTE" || !!x.testeAte, "Informe até quando vai o teste")
 			.parse(await c.req.json());
 		const id = c.req.param("id");
-		const t = await c.env.DB.prepare("SELECT cobranca FROM tenants WHERE id = ?1").bind(id).first<{ cobranca: string }>();
+		const t = await c.env.DB.prepare("SELECT cobranca, asaas_subscription_id FROM tenants WHERE id = ?1").bind(id).first<{ cobranca: string; asaas_subscription_id: string | null }>();
 		if (!t) throw new HTTPException(404, { message: "Loja não encontrada" });
-		if (t.cobranca === "ASSINANTE") throw new HTTPException(409, { message: "Loja com assinatura no Asaas: cancele a assinatura no Asaas antes de isentar." });
+		if (t.cobranca === "ASSINANTE") {
+			if (d.cobranca !== "ISENTA" || !d.cancelarAssinatura) throw new HTTPException(409, { message: "Loja com assinatura no Asaas: para dar cortesia, confirme o cancelamento da assinatura." });
+			if (t.asaas_subscription_id) await asaas(c.env, "DELETE", `/subscriptions/${encodeURIComponent(t.asaas_subscription_id)}`);
+			await c.env.DB.prepare("UPDATE tenants SET asaas_subscription_id = NULL WHERE id = ?1").bind(id).run();
+		}
 		await c.env.DB.batch([
-			c.env.DB.prepare("UPDATE tenants SET cobranca = ?2, teste_ate = COALESCE(?3, teste_ate) WHERE id = ?1").bind(id, d.cobranca, d.testeAte ?? null),
+			c.env.DB.prepare("UPDATE tenants SET cobranca = ?2, teste_ate = COALESCE(?3, teste_ate), cortesia_motivo = ?4 WHERE id = ?1").bind(
+				id, d.cobranca, d.testeAte ?? null, d.cobranca === "ISENTA" ? d.motivo || null : null,
+			),
 			c.env.DB.prepare("INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, 'COBRANCA_ALTERADA', ?1, ?4)").bind(
 				id, crypto.randomUUID(), c.get("auth").userId, JSON.stringify({ ...d, por: c.get("auth").nome }),
 			),

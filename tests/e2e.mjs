@@ -732,6 +732,13 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 				if (updatePendingPayments) m.pays.filter((p) => p.subscription === s.id && p.status === "PENDING").forEach((p) => Object.assign(p, { value: b.value, description: b.description }));
 				return env(200, s);
 			}
+			if ((x = u.pathname.match(/^\/v3\/subscriptions\/([^/]+)$/)) && req.method === "DELETE") {
+				const s = m.subs.find((s) => s.id === x[1]);
+				if (!s) return env(404, { errors: [{ description: "assinatura inexistente" }] });
+				s.deleted = true;
+				m.pays = m.pays.filter((p) => !(p.subscription === s.id && p.status === "PENDING"));
+				return env(200, { deleted: true, id: s.id });
+			}
 			if ((x = u.pathname.match(/^\/v3\/subscriptions\/([^/]+)\/payments$/))) return env(200, { data: m.pays.filter((p) => p.subscription === x[1]) });
 			if (u.pathname === "/v3/payments" && req.method === "GET") return env(200, { data: m.pays.filter((p) => p.customer === u.searchParams.get("customer")) });
 			if (u.pathname === "/v3/payments" && req.method === "POST") return env(200, novoPay({ ...b }));
@@ -828,6 +835,19 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 			r = await ADM(`/admin/lojas/${fid}/vencimento`, { method: "PUT", body: { dia: 5 } });
 			ok(r.status === 200 && sub.nextDueDate === r.json.proximoVencimento && r.json.proximoVencimento.endsWith("-05") && r.json.proximoVencimento > dia(14), `assinante: Asaas passa a vencer todo dia 5, depois da mensalidade já gerada (${r.status} ${JSON.stringify(r.json)} sub=${sub.nextDueDate})`);
 			ok((await ADM(`/admin/lojas/${fid}/vencimento`, { method: "PUT", body: { dia: null } })).status === 200 && (await F("/tenant/plano")).json.cobranca.diaVencimento === null, "voltar ao vencimento automático");
+
+			// Plano em cortesia (cliente estratégico) para uma loja que já paga
+			ok((await ADM(`/admin/lojas/${hid}/cobranca`, { method: "PUT", body: { cobranca: "ISENTA", motivo: "Cliente estratégico" } })).status === 409, "assinante: cortesia só confirmando o cancelamento da assinatura");
+			r = await ADM(`/admin/lojas/${hid}/cobranca`, { method: "PUT", body: { cobranca: "ISENTA", motivo: "Cliente estratégico - rede de lojas", cancelarAssinatura: true } });
+			ok(r.status === 200 && subH?.deleted === true && !m.pays.some((p) => p.subscription === subH.id && p.status === "PENDING"), `cortesia cancela a assinatura no Asaas (${r.status} ${JSON.stringify(r.json)})`);
+			let lojasAdm = (await ADM("/admin/lojas")).json;
+			const lojaH = lojasAdm.lojas.find((l) => l.id === hid);
+			ok(lojaH?.cobranca === "ISENTA" && lojaH.cortesia_motivo === "Cliente estratégico - rede de lojas" && lojaH.situacao.estado === "ISENTA", "tela Lojas: cortesia com o motivo");
+			ok(lojasAdm.totalCent === lojasAdm.lojas.reduce((a, l) => a + (l.cobranca === "ISENTA" ? 0 : l.conta.totalCent), 0), "loja em cortesia fora do total a receber");
+			ok((await H("/tenant/plano")).json.cobranca.estado === "ISENTA" && (await H("/products")).status === 200, "loja em cortesia usa normalmente");
+			ok((await ADM(`/admin/lojas/${hid}/cobranca`, { method: "PUT", body: { cobranca: "TESTE", testeAte: dia(13) } })).status === 200, "encerrar cortesia: volta para teste");
+			lojasAdm = (await ADM("/admin/lojas")).json;
+			ok(lojasAdm.lojas.find((l) => l.id === hid)?.cortesia_motivo === null && (await H("/tenant/plano/assinar", { body: { plano: "BASICO" } })).status === 200, "sem cortesia: motivo limpo e a loja assina de novo");
 
 			// Administrador assina pela loja
 			const I = client(true);
