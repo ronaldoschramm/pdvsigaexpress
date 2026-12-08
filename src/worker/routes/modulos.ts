@@ -138,7 +138,7 @@ export const adminModulos = new Hono<AppEnv>().put("/:modulo", async (c) => {
 	const m = moduloParam(c);
 	const id = c.req.param("id")!;
 	const d = z
-		.object({ acao: z.enum(["CORTESIA", "TESTE", "DESLIGAR"]), dias: z.number().int().min(1).max(365).optional() })
+		.object({ acao: z.enum(["CORTESIA", "TESTE", "DESLIGAR"]), dias: z.number().int().min(1).max(365).optional(), cancelarAssinatura: z.boolean().optional() })
 		.parse(await c.req.json());
 	const t = await c.env.DB.prepare("SELECT 1 FROM tenants WHERE id = ?1").bind(id).first();
 	if (!t) throw new HTTPException(404, { message: "Loja não encontrada" });
@@ -152,7 +152,12 @@ export const adminModulos = new Hono<AppEnv>().put("/:modulo", async (c) => {
 		]);
 		return c.json({ ok: true });
 	}
-	if (atual?.status === "ATIVO") throw new HTTPException(409, { message: "A loja já paga este adicional. Desligue antes de dar cortesia ou teste." });
+	if (atual?.status === "ATIVO") {
+		// Pago → cortesia/teste: só confirmando; a assinatura do adicional no Asaas é cancelada
+		if (!d.cancelarAssinatura) throw new HTTPException(409, { message: "A loja já paga este adicional: confirme o cancelamento da assinatura dele para liberar como cortesia ou teste." });
+		if (atual.asaas_subscription_id && asaasConfigurado(c.env)) await asaas(c.env, "DELETE", `/subscriptions/${encodeURIComponent(atual.asaas_subscription_id)}`);
+		await c.env.DB.prepare("UPDATE tenant_modulos SET asaas_subscription_id = NULL WHERE tenant_id = ?1 AND modulo = ?2").bind(id, m).run();
+	}
 	const ate = d.acao === "TESTE" ? somaDias(hojeBrasilia(), (d.dias ?? tabelaPlanos().modulos[m].testeDias) - 1) : null;
 	await c.env.DB.batch([
 		c.env.DB.prepare(

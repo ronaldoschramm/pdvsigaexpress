@@ -200,8 +200,12 @@ A assinatura será CANCELADA no Asaas (as mensalidades em aberto somem junto). C
 		const dias = acao === "TESTE" ? Number(prompt(`Teste de ${nome} por quantos dias?`, "7")) : undefined;
 		if (acao === "TESTE" && !(dias && dias > 0)) return;
 		if (acao === "DESLIGAR" && !confirm(`Desligar ${nome} de ${l.nome_fantasia || l.razao_social}? Se a loja paga, a assinatura do adicional é cancelada.`)) return;
+		const pago = l.modulos?.find((m) => m.modulo === modulo)?.status === "ATIVO";
+		if (pago && acao !== "DESLIGAR" && !confirm(`${l.nome_fantasia || l.razao_social} paga ${nome}.
+
+A assinatura deste adicional será CANCELADA no Asaas (a mensalidade em aberto some junto) e ele fica ${acao === "CORTESIA" ? "como cortesia" : `em teste por ${dias} dias`}. Continuar?`)) return;
 		try {
-			await api(`/admin/lojas/${l.id}/modulos/${modulo.toLowerCase()}`, { method: "PUT", body: { acao, dias } });
+			await api(`/admin/lojas/${l.id}/modulos/${modulo.toLowerCase()}`, { method: "PUT", body: { acao, dias, cancelarAssinatura: pago } });
 			setMsg({ ok: true, texto: `${l.nome_fantasia || l.razao_social}: ${nome} ${acao === "CORTESIA" ? "liberado como cortesia" : acao === "TESTE" ? `em teste por ${dias} dias` : "desligado"}.` });
 			await carregar();
 		} catch (e) {

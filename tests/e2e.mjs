@@ -849,6 +849,18 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 			lojasAdm = (await ADM("/admin/lojas")).json;
 			ok(lojasAdm.lojas.find((l) => l.id === hid)?.cortesia_motivo === null && (await H("/tenant/plano/assinar", { body: { plano: "BASICO" } })).status === 200, "sem cortesia: motivo limpo e a loja assina de novo");
 
+			// Adicional pago → cortesia direto pela administração (cancela a assinatura do adicional)
+			r = await H("/tenant/modulos/notas/contratar", { method: "POST" });
+			const subNotas = m.subs.filter((x) => (x.externalReference ?? "").endsWith(":modulo:NOTAS")).at(-1);
+			ok(r.status === 200 && subNotas && (await ADM("/admin/lojas")).json.lojas.find((l) => l.id === hid)?.modulos?.find((x) => x.modulo === "NOTAS")?.status === "ATIVO", `loja contrata NF-e/NFS-e (pago) (${r.status} ${JSON.stringify(r.json)})`);
+			ok((await ADM(`/admin/lojas/${hid}/modulos/notas`, { method: "PUT", body: { acao: "CORTESIA" } })).status === 409, "pago: cortesia só confirmando o cancelamento");
+			r = await ADM(`/admin/lojas/${hid}/modulos/notas`, { method: "PUT", body: { acao: "CORTESIA", cancelarAssinatura: true } });
+			{
+				const stNotas = (await ADM("/admin/lojas")).json.lojas.find((l) => l.id === hid)?.modulos?.find((x) => x.modulo === "NOTAS")?.status;
+				const tela = await H("/nfse");
+				ok(r.status === 200 && subNotas?.deleted === true && stNotas === "CORTESIA" && tela.status === 200, `pago → cortesia: assinatura do adicional cancelada, telas continuam liberadas (${r.status} ${JSON.stringify(r.json)} deleted=${subNotas?.deleted} status=${stNotas} nfse=${tela.status} ${JSON.stringify(tela.json).slice(0, 120)})`);
+			}
+
 			// Administrador assina pela loja
 			const I = client(true);
 			const cnpjI = `66554430${sfx}`;
