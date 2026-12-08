@@ -175,6 +175,47 @@ export const clienteRoutes = new Hono<AppEnv>()
 		return c.json({ ok: true, id: moveId, cliente }, 201);
 	})
 
+	/**
+	 * Lançar no fiado sem produto ("pendura" no caderno): valor e descrição. Operador também lança,
+	 * dentro do limite do cliente; o gerente pode passar do limite. Não mexe no caixa nem no estoque.
+	 */
+	.post("/:id/lancamento", async (c) => {
+		const d = z
+			.object({ valorCent: cent.min(1, "Informe o valor"), descricao: z.string().trim().min(3, "Diga o que foi levado (ex.: compras do mês)").max(120) })
+			.parse(await c.req.json());
+		const tdb = c.get("tdb");
+		const id = c.req.param("id");
+		const { userId, papel } = c.get("auth");
+		const gerente = papel === "GERENTE" ? 1 : 0;
+		const sessao = await sessaoAberta(tdb, userId);
+		const moveId = uuid();
+		const r = await tdb.batch([
+			tdb.prepare(
+				`UPDATE customers SET saldo_cent = saldo_cent + ?3, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+				  WHERE tenant_id = ?1 AND id = ?2 AND ativo = 1 AND (?4 = 1 OR limite_cent IS NULL OR saldo_cent + ?3 <= limite_cent)`,
+				id, d.valorCent, gerente,
+			),
+			tdb.prepare(
+				`INSERT INTO customer_moves (tenant_id, id, customer_id, tipo, valor_cent, session_id, user_id, obs)
+				 SELECT ?1, ?2, ?3, 'COMPRA', ?4, ?5, ?6, ?7 FROM customers WHERE tenant_id = ?1 AND id = ?3 AND changes() > 0`,
+				moveId, id, d.valorCent, sessao?.id ?? null, userId, d.descricao,
+			),
+		]);
+		if (!r[0].meta.changes) {
+			const cli = await tdb.first<{ saldo_cent: number; limite_cent: number | null; ativo: number }>(
+				"SELECT saldo_cent, limite_cent, ativo FROM customers WHERE tenant_id = ?1 AND id = ?2", id,
+			);
+			if (!cli || !cli.ativo) throw new HTTPException(404, { message: "Cliente não encontrado" });
+			const reais = (v: number) => (v / 100).toFixed(2).replace(".", ",");
+			throw new HTTPException(422, {
+				message: `Passa do limite de fiado do cliente: disponível R$ ${reais(Math.max((cli.limite_cent ?? 0) - cli.saldo_cent, 0))} (deve R$ ${reais(cli.saldo_cent)} de R$ ${reais(cli.limite_cent ?? 0)}). Só o gerente pode passar do limite.`,
+			});
+		}
+		await tdb.run("INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, 'FIADO_LANCAMENTO', ?4, ?5)", uuid(), userId, id, JSON.stringify(d));
+		const cliente = await tdb.first(`SELECT ${COLS} FROM customers WHERE tenant_id = ?1 AND id = ?2`, id);
+		return c.json({ ok: true, id: moveId, cliente }, 201);
+	})
+
 	/** Ajuste do gerente: saldo trazido do caderno (positivo) ou desconto/perdão de dívida (negativo). Não mexe no caixa. */
 	.post("/:id/ajuste", requireGerente, async (c) => {
 		const d = z

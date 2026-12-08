@@ -628,6 +628,23 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 	r = await N(`/clientes/${ze.id}/compra/${f1.id}`);
 	ok(r.status === 200 && r.json.itens[0].descricao === "Arroz 5kg", "itens de uma compra no fiado");
 
+	// Lançar no fiado sem produto (F7 › Lançar no fiado)
+	ok((await N(`/clientes/${ze.id}/lancamento`, { body: { valorCent: 1000, descricao: "x" } })).status === 400, "lançamento sem descrição recusado");
+	const opN = (await N("/users", { body: { nome: "Olga Caixa", pin: "8642" } })).json.id;
+	const K = client();
+	await K("/auth/login", { body: { email: `nina${sfx}@n.test`, senha: "senha1234" } });
+	await K("/auth/pin", { body: { userId: opN, pin: "8642" } });
+	r = await K(`/clientes/${ze.id}/lancamento`, { body: { valorCent: 18000, descricao: "Compras do mês" } });
+	ok(r.status === 422 && /limite/.test(r.json.erro ?? "") && (await saldo()) === 2500, `operador não passa do limite (${r.status} ${r.json.erro})`);
+	r = await K(`/clientes/${ze.id}/lancamento`, { body: { valorCent: 2000, descricao: "Botijão de gás" } });
+	ok(r.status === 201 && r.json.cliente.saldo_cent === 4500, "operador lança R$ 20 no fiado sem produto");
+	const lanc = (await N(`/clientes/${ze.id}/extrato`)).json.movimentos.find((m) => m.obs === "Botijão de gás");
+	ok(lanc?.tipo === "COMPRA" && lanc.valor_cent === 2000 && !lanc.sale_id && lanc.usuario === "Olga Caixa", "lançamento no extrato como compra, com a descrição e quem lançou");
+	r = await N(`/clientes/${ze.id}/lancamento`, { body: { valorCent: 20000, descricao: "Material da reforma" } });
+	ok(r.status === 201 && r.json.cliente.saldo_cent === 24500, "gerente pode passar do limite");
+	ok((await O(`/clientes/${ze.id}/lancamento`, { body: { valorCent: 100, descricao: "Outra loja" } })).status === 404, "outra loja não lança no fiado deste cliente");
+	await N(`/clientes/${ze.id}/ajuste`, { body: { valorCent: -22000, obs: "desfaz o teste de lançamento" } }); // volta a R$ 25 para o painel abaixo
+
 	// NFC-e no fiado (crédito loja)
 	const ff = fiado(crypto.randomUUID(), 2500, { tipo: "FISCAL" });
 	await N("/sales/sync", { body: { sales: [ff] } });

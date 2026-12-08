@@ -14,7 +14,7 @@ import { caixaAtual } from "../lib/estado";
 import { normalizarChavePix } from "../lib/pix";
 import { CobrancaPix, EnviarWhatsApp } from "../components/PixWhats";
 import { useClientes, disponivel, type Cliente } from "../lib/clientes";
-import { NovoClienteRapido, ReceberFiado, ReciboFiado, SeletorCliente, type Recibo } from "../components/Fiado";
+import { LancarFiado, NovoClienteRapido, ReceberFiado, ReciboFiado, SeletorCliente, type Recibo } from "../components/Fiado";
 import { AbrirCaixa, ImpressaoFechamento, JanelaCaixa, type CaixaAberto, type Relatorio } from "../components/Caixa";
 
 interface ItemCarrinho {
@@ -91,6 +91,7 @@ export default function Pdv({ me }: { me: Me }) {
 	const [modal, setModal] = useState<null | "cpf" | "desconto" | "qtd" | "vendas" | "caixa" | "fiado" | { pagar: "GERENCIAL" | "FISCAL" }>(null);
 	const { clientes, atualizar: atualizarClientes, guardar: guardarCliente } = useClientes(tenantId);
 	const [recibo, setRecibo] = useState<Recibo | null>(null);
+	const [abaFiado, setAbaFiado] = useState<"receber" | "lancar">("receber");
 	const [aviso, setAviso] = useState<{ tipo: "ok" | "erro" | "info"; texto: string } | null>(null);
 	const [pendentes, setPendentes] = useState(0);
 	useEffect(() => {
@@ -277,6 +278,7 @@ export default function Pdv({ me }: { me: Me }) {
 				F10: () => setModal("vendas"),
 				F7: () => {
 					atualizarClientes();
+					setAbaFiado("receber");
 					setModal("fiado");
 				},
 				F5: () => {
@@ -566,7 +568,7 @@ export default function Pdv({ me }: { me: Me }) {
 						[
 							["F2", "Buscar produto", "F2"], ["F3", "CPF/CNPJ", "F3"], ["F4", "Desconto", "F4"], ["F6", "Quantidade", "F6"],
 							["Del", "Remover item", "Delete"], ["Esc", "Cancelar venda", "Escape"], ["F5", "Caixa", "F5"], ["F10", "Últimas vendas", "F10"],
-							["F7", "Receber fiado", "F7"],
+							["F7", "Fiado (receber/lançar)", "F7"],
 						] as const
 					).map(([k, t, tecla]) => (
 						<button
@@ -671,23 +673,50 @@ export default function Pdv({ me }: { me: Me }) {
 			)}
 
 			{modal === "fiado" && (
-				<Modal titulo="Receber fiado" atalho="F7" largo>
-					<ReceberFiado
-						clientes={clientes}
-						loja={me.tenant.nome_fantasia || me.tenant.razao_social}
-						operador={me.user.nome}
-						onRecebido={(c, r) => {
-							void guardarCliente(c);
-							setModal(null);
-							setAviso({ tipo: "ok", texto: `${c.nome}: recebido ${brl(r.valorCent)} · ainda deve ${brl(c.saldo_cent)}` });
-							setCupom(null);
-							setImpressao(null);
-							setRecibo(r);
-							carregarCaixa();
-							void imprimirCupom();
-							focar();
-						}}
-					/>
+				<Modal titulo="Fiado" atalho="F7" largo>
+					<div className="mb-4 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 text-sm font-semibold">
+						{([["receber", "Receber pagamento"], ["lancar", "Lançar no fiado"]] as const).map(([k, t]) => (
+							<button key={k} type="button" onClick={() => setAbaFiado(k)} className={`rounded-lg py-2 ${abaFiado === k ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"}`}>
+								{t}
+							</button>
+						))}
+					</div>
+					{abaFiado === "receber" ? (
+						<ReceberFiado
+							clientes={clientes}
+							loja={me.tenant.nome_fantasia || me.tenant.razao_social}
+							operador={me.user.nome}
+							onRecebido={(c, r) => {
+								void guardarCliente(c);
+								setModal(null);
+								setAviso({ tipo: "ok", texto: `${c.nome}: recebido ${brl(r.valorCent)} · ainda deve ${brl(c.saldo_cent)}` });
+								setCupom(null);
+								setImpressao(null);
+								setRecibo(r);
+								carregarCaixa();
+								void imprimirCupom();
+								focar();
+							}}
+						/>
+					) : (
+						<LancarFiado
+							clientes={clientes}
+							loja={me.tenant.nome_fantasia || me.tenant.razao_social}
+							operador={me.user.nome}
+							gerente={me.user.papel === "GERENTE"}
+							onNovoCliente={(c) => void guardarCliente(c)}
+							onLancado={(c, r) => {
+								void guardarCliente(c);
+								setModal(null);
+								setAviso({ tipo: "ok", texto: `${c.nome}: lançado ${brl(r.valorCent)} no fiado · agora deve ${brl(c.saldo_cent)}` });
+								setCupom(null);
+								setImpressao(null);
+								setRecibo(r);
+								void imprimirCupom();
+								focar();
+							}}
+						/>
+					)}
 				</Modal>
 			)}
 
