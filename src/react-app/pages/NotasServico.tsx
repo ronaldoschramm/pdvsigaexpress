@@ -18,7 +18,7 @@ interface Nota {
 	cancelado_em: string | null; criado_em: string; dados?: Dados;
 }
 interface Config {
-	ambiente: string; im: string | null; municipio: string | null; cidade: { municipio: string; provedor: string; credenciais: string[] } | null;
+	ambiente: string; im: string | null; municipio: string | null; cidade: { atendida: boolean; municipio: string; provedor: string; credenciais: string[] } | null;
 	prefeitura: { login: string | null; salvo: boolean; em: string | null };
 	cota: { franquia: number; usadas: number; saldo: number; disponivel: number }; avisos: string[]; motivos: Record<string, string>;
 }
@@ -65,6 +65,8 @@ export default function NotasServico({ temFinanceiro }: { temFinanceiro: boolean
 	const [servicos, setServicos] = useState<Servico[]>([]);
 	const [aberta, setAberta] = useState<string | "nova" | null>(null);
 	const [aba, setAba] = useState<"notas" | "servicos">("notas");
+	const [ajuda, setAjuda] = useState(false);
+	const semNfse = cfg?.cidade?.atendida === false;
 	const [erro, setErro] = useState("");
 	const [versao, setVersao] = useState(0);
 	const recarregar = () => setVersao((v) => v + 1);
@@ -84,17 +86,19 @@ export default function NotasServico({ temFinanceiro }: { temFinanceiro: boolean
 			<div className="flex flex-wrap items-center gap-2">
 				<button onClick={() => setAba("notas")} className={`${btn} ${aba === "notas" ? "bg-slate-900 text-white" : "bg-white ring-1 ring-slate-200"}`}>Notas de serviço</button>
 				<button onClick={() => setAba("servicos")} className={`${btn} ${aba === "servicos" ? "bg-slate-900 text-white" : "bg-white ring-1 ring-slate-200"}`}>Serviços e configuração</button>
-				{aba === "notas" && (
+				<button onClick={() => setAjuda((v) => !v)} className={`${btn} ${ajuda ? "bg-sky-100 text-sky-900" : "bg-white text-sky-800 ring-1 ring-sky-200"}`}>? Ajuda</button>
+				{aba === "notas" && !semNfse && (
 					<button onClick={() => (servicos.some((s) => s.ativo) ? setAberta("nova") : setAba("servicos"))} className={`${btn} ml-auto bg-emerald-600 text-white`}>+ Nova NFS-e</button>
 				)}
 			</div>
+			{ajuda && <Guia onFechar={() => setAjuda(false)} />}
 			{erro && <p className="rounded-xl bg-red-50 p-3 text-sm text-red-800">{erro}</p>}
 			{cfg?.avisos.map((a) => <p key={a} className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{a}</p>)}
 			{aba === "servicos" ? (
-				<Servicos servicos={servicos} cfg={cfg} onMudou={recarregar} />
+				<Servicos servicos={servicos} cfg={cfg} onMudou={recarregar} onAjuda={() => setAjuda(true)} />
 			) : (
 				<>
-					{!servicos.some((s) => s.ativo) && <p className="rounded-xl bg-sky-50 p-3 text-sm text-sky-900">Cadastre primeiro os serviços que a loja presta (aba “Serviços e configuração”).</p>}
+					{!semNfse && !servicos.some((s) => s.ativo) && <p className="rounded-xl bg-sky-50 p-3 text-sm text-sky-900">Cadastre primeiro os serviços que a loja presta (aba “Serviços e configuração”).</p>}
 					<div className="overflow-x-auto rounded-2xl bg-white shadow-sm ring-1 ring-slate-200">
 						<table className="w-full text-sm">
 							<thead className="bg-slate-50 text-left text-xs text-slate-500">
@@ -121,7 +125,7 @@ export default function NotasServico({ temFinanceiro }: { temFinanceiro: boolean
 	);
 }
 
-function Servicos({ servicos, cfg, onMudou }: { servicos: Servico[]; cfg: Config | null; onMudou: () => void }) {
+function Servicos({ servicos, cfg, onMudou, onAjuda }: { servicos: Servico[]; cfg: Config | null; onMudou: () => void; onAjuda: () => void }) {
 	const vazio = { id: "", descricao: "", ctrib_nac: "", ctrib_mun: "", cnae: "", cnbs: "", aliquota: "", valor_cent: 0 };
 	const [f, setF] = useState(vazio);
 	const [im, setIm] = useState(cfg?.im ?? "");
@@ -155,7 +159,8 @@ function Servicos({ servicos, cfg, onMudou }: { servicos: Servico[]; cfg: Config
 			</div>
 			<div className="space-y-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
 				<h2 className="font-semibold">{f.id ? "Alterar serviço" : "Novo serviço"}</h2>
-				<p className="text-sm text-slate-600">O código de tributação nacional tem 6 números: item e subitem da lista da LC 116 + desdobro (ex.: 14.01.01 = lubrificação, limpeza e revisão de máquinas). Peça ao contador o código certo do seu serviço.</p>
+				<p className="text-sm text-slate-600">O código de tributação nacional tem 6 números: item e subitem da lista da LC 116 + desdobro (ex.: 14.01.01 = lubrificação, limpeza e revisão de máquinas). Peça ao contador o código certo do seu serviço.{" "}
+					<button onClick={() => { onAjuda(); window.scrollTo({ top: 0, behavior: "smooth" }); }} className="font-semibold text-sky-800 underline">Onde acho o código?</button></p>
 				<div className="grid gap-3 sm:grid-cols-6">
 					<label className="text-sm sm:col-span-3">Descrição<input value={f.descricao} onChange={(e) => setF({ ...f, descricao: e.target.value })} className={inp} placeholder="Manutenção de computadores" /></label>
 					<label className="text-sm sm:col-span-1">Cód. nacional<input value={f.ctrib_nac} onChange={(e) => setF({ ...f, ctrib_nac: so(e.target.value).slice(0, 6) })} className={inp} placeholder="140101" /></label>
@@ -191,6 +196,78 @@ function Servicos({ servicos, cfg, onMudou }: { servicos: Servico[]; cfg: Config
 					</tbody>
 				</table>
 			</div>
+		</div>
+	);
+}
+
+/** Guia rápido da NFS-e, em linguagem simples: o que preencher e onde achar cada informação. */
+function Guia({ onFechar }: { onFechar: () => void }) {
+	const sec = "rounded-xl bg-slate-50 p-3 [&_summary]:cursor-pointer [&_summary]:font-semibold [&_p]:mt-2 [&_li]:mt-1";
+	return (
+		<div className="space-y-2 rounded-2xl bg-white p-4 text-sm text-slate-700 shadow-sm ring-1 ring-sky-200">
+			<div className="flex items-center">
+				<h2 className="text-base font-semibold text-slate-900">Como emitir NFS-e: guia rápido</h2>
+				<button onClick={onFechar} className="ml-auto text-xs font-semibold text-slate-500">Fechar ajuda ✕</button>
+			</div>
+			<details className={sec} open>
+				<summary>1. Antes da primeira nota</summary>
+				<ul className="list-disc pl-5">
+					<li><b>Certificado digital A1</b>: o mesmo usado na NFC-e e na NF-e.</li>
+					<li><b>Endereço da loja com código IBGE</b>, no Cadastro fiscal. É por ele que o sistema sabe qual prefeitura recebe a nota.</li>
+					<li><b>Inscrição municipal</b> da loja (aba “Serviços e configuração”). Está no alvará ou no cadastro da prefeitura; o contador também tem.</li>
+					<li><b>Acesso da prefeitura</b>, só se a tela pedir (algumas cidades exigem usuário e senha ou token além do certificado).</li>
+					<li><b>Cadastre os serviços</b> que a loja presta, uma vez só. Depois é só escolher na nota.</li>
+				</ul>
+			</details>
+			<details className={sec}>
+				<summary>2. Código de tributação nacional (os 6 números)</summary>
+				<p>É o código do serviço na lista nacional: <b>item + subitem da lista da Lei Complementar 116 + 2 números de desdobro</b>. Exemplos (confira com o contador):</p>
+				<ul className="list-disc pl-5 font-mono text-xs">
+					<li>01.07.01 → <span className="font-sans">suporte técnico em informática, instalação e manutenção de programas</span></li>
+					<li>06.01.01 → <span className="font-sans">barbearia, cabeleireiro, manicure e pedicure</span></li>
+					<li>14.01.01 → <span className="font-sans">conserto, revisão e manutenção de máquinas, veículos e aparelhos</span></li>
+				</ul>
+				<p><b>Onde achar o seu:</b></p>
+				<ul className="list-disc pl-5">
+					<li>Numa NFS-e que a loja já emitiu pelo site da prefeitura ou pelo Emissor Nacional: o código aparece na nota.</li>
+					<li>Com o contador: ele sabe o código certo para cada atividade da empresa.</li>
+					<li>Na lista de serviços do portal da NFS-e Nacional (gov.br/nfse), na documentação técnica.</li>
+				</ul>
+				<p>Pode digitar com ou sem pontos: “14.01.01” e “140101” dão no mesmo.</p>
+			</details>
+			<details className={sec}>
+				<summary>3. Os outros campos do serviço</summary>
+				<ul className="list-disc pl-5">
+					<li><b>Código municipal</b>: só se a sua prefeitura usa um código próprio. Na dúvida, deixe em branco.</li>
+					<li><b>CNAE</b>: a atividade da empresa, que está no cartão CNPJ. Opcional.</li>
+					<li><b>NBS</b>: código de serviço usado na reforma tributária. Opcional por enquanto.</li>
+					<li><b>Alíquota do ISS</b>: preencha só se o contador orientar. Em muitas cidades a prefeitura já aplica a alíquota cadastrada da empresa. MEI não precisa.</li>
+					<li><b>Preço</b>: só uma sugestão; dá para mudar o valor em cada nota.</li>
+				</ul>
+			</details>
+			<details className={sec}>
+				<summary>4. Na hora de emitir</summary>
+				<ul className="list-disc pl-5">
+					<li><b>Tomador</b> é quem contratou o serviço. Pessoa física pode ficar sem CPF. Empresa (CNPJ) precisa do endereço; o CEP preenche o resto.</li>
+					<li><b>Descrição</b>: conte o que foi feito (“Formatação de 3 computadores e troca de HD”). Ela aparece na nota.</li>
+					<li><b>ISS retido</b>: marque só quando a empresa tomadora vai pagar o ISS no seu lugar (ela desconta do pagamento). Na dúvida, pergunte ao contador.</li>
+					<li><b>Desconto</b> já abate do valor da nota.</li>
+					<li><b>Vencimento</b>: se a cobrança é a prazo e a loja usa o Financeiro, a nota vira uma conta a receber.</li>
+				</ul>
+			</details>
+			<details className={sec}>
+				<summary>5. Depois de emitida</summary>
+				<ul className="list-disc pl-5">
+					<li>Envie ao cliente o <b>PDF</b> ou o <b>link da prefeitura</b>. Guarde o <b>XML</b> (ele fica salvo aqui também).</li>
+					<li><b>Errou?</b> Cancele com o motivo e emita outra (use “Duplicar” para não digitar tudo de novo). Algumas prefeituras têm prazo para cancelar; depois disso, só pedindo na prefeitura.</li>
+					<li><b>Rejeitada?</b> A tela mostra o motivo e como corrigir. Ajuste e emita de novo: nota rejeitada não conta no plano.</li>
+					<li>Cada NFS-e autorizada <b>conta nas notas do plano</b>, junto com NFC-e e NF-e.</li>
+				</ul>
+			</details>
+			<details className={sec}>
+				<summary>6. Acesso da prefeitura: onde conseguir</summary>
+				<p>É o mesmo usuário e senha (ou token) que a empresa usa no site de nota fiscal da prefeitura, o “portal do contribuinte”. Se a loja ainda não tem, peça na prefeitura ou ao contador. Fica guardado criptografado; a senha não aparece mais na tela.</p>
+			</details>
 		</div>
 	);
 }

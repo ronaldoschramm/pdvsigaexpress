@@ -1354,6 +1354,25 @@ export const acbrAdmin = {
 		});
 	},
 
+	/**
+	 * A ACBr emite NFS-e nesta cidade? Lista de cidades atendidas, guardada por 1 dia.
+	 * null = não deu para saber agora (não bloqueia nada).
+	 */
+	async cidadeAtendidaNfse(api: ClienteAcbr, cache: CacheToken, codigoIbge: string): Promise<boolean | null> {
+		const chave = `acbr:nfse:cidades:${api.creds.ambiente}`;
+		let lista: string[] | null = null;
+		const guardado = await cache.ler(chave).catch(() => null);
+		if (guardado && guardado.expiraEm > Date.now()) lista = JSON.parse(guardado.valor) as string[];
+		if (!lista) {
+			const r = await api.call("GET", "/nfse/cidades").catch(() => null);
+			const dados = r?.status === 200 ? (r.json as { data?: unknown }).data : null;
+			if (!Array.isArray(dados) || !dados.length) return null;
+			lista = dados.map(String);
+			await cache.gravar(chave, JSON.stringify(lista), Date.now() + 24 * 3600e3).catch(() => {});
+		}
+		return lista.includes(codigoIbge);
+	},
+
 	/** A prefeitura da cidade: provedor e se exige login próprio. */
 	async cidadeNfse(api: ClienteAcbr, codigoIbge: string) {
 		const r = await api.call("GET", `/nfse/cidades/${codigoIbge}`);

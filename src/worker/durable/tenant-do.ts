@@ -13,7 +13,7 @@ import { consumirNota, cotaNfce, MSG_SEM_NOTAS } from "../lib/cota-nfce";
 import { carregarPlanos } from "../lib/planos";
 import { itensNfe, MSG_SEM_NOTAS_NFE, nfeDadosSchema, payloadNfe, podeCancelarNfe, PRAZO_CANCELAMENTO_NFE_H, totalNfeCent, type NfeDados, type ProdutoNfe } from "../lib/nfe";
 import { modulosDaLoja } from "../lib/modulos";
-import { MSG_SEM_NOTAS_NFSE, nfseDadosSchema, payloadNfse, totalNfseCent, type ServicoRow } from "../lib/nfse";
+import { MSG_CIDADE_NAO_ATENDIDA, MSG_SEM_NOTAS_NFSE, nfseDadosSchema, payloadNfse, totalNfseCent, type ServicoRow } from "../lib/nfse";
 import { cancelarCobrancas } from "../routes/financeiro";
 
 interface NfeDocRow {
@@ -40,6 +40,7 @@ interface TenantFiscal {
 	acbr_nfe_cfg: string | null;
 	acbr_nfse_cfg: string | null;
 	nfse_prefeitura: string | null;
+	municipio: string | null;
 	im: string | null;
 	endereco_json: string | null;
 	devnota_token_enc: string | null;
@@ -1114,6 +1115,9 @@ export class TenantDO extends DurableObject<Env> {
 			});
 			const teste = montarDpsAcbr(payload, ambiente === "PRODUCAO" ? "prod" : "hom");
 			if ("erro" in teste) return falhar(teste.erro!);
+			if (ambiente !== "SANDBOX" && tenant.emissor === "ACBR" && (await this.cidadeNfse(tenantId))?.atendida === false) {
+				return falhar(MSG_CIDADE_NAO_ATENDIDA(tenant.municipio));
+			}
 			if (ambiente === "PRODUCAO") {
 				await carregarPlanos(this.env.DB);
 				const cota = await cotaNfce(this.env.DB, tenantId, id);
@@ -1255,7 +1259,12 @@ export class TenantDO extends DurableObject<Env> {
 		const amb = ambienteAcbr(t.ambiente);
 		const cred = amb ? credenciaisAcbr(this.env, amb) : null;
 		if (!cred) return null;
-		return acbrAdmin.cidadeNfse(new ClienteAcbr(cred, cacheD1(this.env.DB), ACBR_ESCOPO_NFSE), t.codigo_ibge).catch(() => null);
+		const cache = cacheD1(this.env.DB);
+		const api = new ClienteAcbr(cred, cache, ACBR_ESCOPO_NFSE);
+		const atendida = await acbrAdmin.cidadeAtendidaNfse(api, cache, t.codigo_ibge).catch(() => null);
+		if (atendida === false) return { atendida: false as const, municipio: t.municipio ?? "sua cidade", provedor: "", ambientes: [] as string[], credenciais: [] as string[] };
+		const info = await acbrAdmin.cidadeNfse(api, t.codigo_ibge).catch(() => null);
+		return info ? { atendida: atendida ?? true, ...info } : null;
 	}
 
 	/** Diagnóstico da conexão com o emissor da loja (tela de configurações). */

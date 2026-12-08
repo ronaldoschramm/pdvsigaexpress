@@ -41,6 +41,7 @@ const tid = (await L("/auth/me")).json.tenant.id;
 ok((await L("/nfe")).status === 404, "sem o adicional, a NF-e nem existe (404)");
 let r = await L("/tenant/modulos");
 const notas = r.json.modulos.find((m) => m.modulo === "NOTAS");
+ok(Array.isArray(notas?.avisos) && notas.avisos.length === 0, "modo treino: oferta sem avisos");
 ok(notas?.precoCent === 2900 && notas.testeDias === 7 && notas.podeTestar && notas.nome === "Notas fiscais NF-e e NFS-e", `oferta: NF-e R$ 29/mês com 7 dias grátis (${JSON.stringify(notas)})`);
 ok((await L("/tenant/modulos/notas/experimentar", { method: "POST" })).status === 200, "teste grátis da NF-e");
 ok((await L("/tenant/modulos/financeiro/experimentar", { method: "POST" })).status === 200, "teste grátis do Financeiro (parcelas da NF-e)");
@@ -221,6 +222,12 @@ ok((await L("/nfe/clientes?q=Atacado")).json.clientes[0]?.codigo_ibge === "35503
 
 // Produção: NF-e soma com a NFC-e na franquia do plano
 ok((await L("/tenant", { method: "PUT", body: { ie: "123456789", devnotaCompanyUuid: crypto.randomUUID(), ambiente: "PRODUCAO" } })).status === 200, "loja em produção (plano Básico: 0 notas no mês)");
+{
+	const out = require("node:child_process").execSync(`npx wrangler d1 execute pdvsigaexpress-db --local --json --command "SELECT emissor FROM tenants WHERE id = '${tid}'"`, { stdio: "pipe" }).toString();
+	const emissor = JSON.parse(out)[0].results[0].emissor;
+	const av = (await L("/tenant/modulos")).json.modulos.find((m) => m.modulo === "NOTAS").avisos;
+	ok(emissor === "ACBR" ? true : av.some((x) => /outro emissor/.test(x)), `loja de outro emissor (${emissor}): aviso antes de contratar`);
+}
 d1Local([
 	`UPDATE tenants SET codigo_ibge = '3550308' WHERE id = '${tid}';`,
 	`INSERT INTO nfe_docs (tenant_id, id, ambiente, serie, numero, status, natureza, total_cent, dados_json, autorizado_em) VALUES ('${tid}', 'nfe-p1-${sfx}', 'PRODUCAO', 1, 1, 'AUTORIZADA', 'VENDA', 100, '{}', strftime('%Y-%m-%dT%H:%M:%fZ','now'));`,

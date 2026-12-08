@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, brl } from "../lib/api";
 
-interface Modulo { modulo: string; nome: string; precoCent: number; testeDias: number; status: string | null; testeAte: string | null; liberado: boolean; podeTestar: boolean }
+interface Modulo { modulo: string; nome: string; precoCent: number; testeDias: number; status: string | null; testeAte: string | null; liberado: boolean; podeTestar: boolean; avisos?: string[] }
 
 const dataBr = (d: string | null) => (d ? new Date(`${d}T12:00:00Z`).toLocaleDateString("pt-BR", { timeZone: "UTC" }) : "");
 
@@ -81,6 +81,7 @@ export default function Adicionais({ onMudou }: { onMudou?: () => void }) {
 						{situacao && <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-xs font-medium ${situacao[1]}`}>{situacao[0]}</span>}
 						<ul className="mt-2 space-y-1 text-sm text-slate-600">
 							{t.itens.map((x) => <li key={x}>✓ {x}</li>)}
+							{m.avisos?.map((x) => <li key={x} className="rounded-lg bg-amber-50 p-2 text-amber-900">⚠ {x}</li>)}
 						</ul>
 						<div className="mt-3 flex flex-wrap gap-2">
 							{m.podeTestar && (

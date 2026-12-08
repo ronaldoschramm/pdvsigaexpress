@@ -40,6 +40,15 @@ export const modulosRoutes = new Hono<AppEnv>()
 		const tdb = c.get("tdb");
 		const hoje = hojeBrasilia();
 		const linhas = await tdb.all<LinhaModulo>("SELECT modulo, status, teste_ate, asaas_subscription_id, valor_cent FROM tenant_modulos WHERE tenant_id = ?1");
+		// Notas: antes de contratar, avisa se a loja não emite pela ACBr ou se a cidade não tem NFS-e
+		const avisos: Record<string, string[]> = { NOTAS: [] };
+		const t = await tdb.tenant<{ ambiente: string; emissor: string | null; municipio: string | null }>("ambiente, emissor, municipio");
+		if (t && t.ambiente !== "SANDBOX" && t.emissor !== "ACBR") {
+			avisos.NOTAS.push("Esta loja emite por outro emissor: a NF-e e a NFS-e só funcionam pelo ambiente criptografado. Fale com o suporte antes de contratar.");
+		} else if (t) {
+			const cidade = await c.env.TENANT.get(c.env.TENANT.idFromName(tdb.tenantId)).cidadeNfse(tdb.tenantId).catch(() => null);
+			if (cidade?.atendida === false) avisos.NOTAS.push(`NFS-e (nota de serviço) ainda não disponível em ${t.municipio || "sua cidade"}. A NF-e funciona normalmente.`);
+		}
 		return c.json({
 			cobrancaConfigurada: asaasConfigurado(c.env),
 			modulos: MODULOS_DISPONIVEIS.map((m) => {
@@ -53,6 +62,7 @@ export const modulosRoutes = new Hono<AppEnv>()
 					liberado: l ? moduloLiberado(l, hoje) : false,
 					// o teste grátis vale uma vez por loja
 					podeTestar: !l,
+					avisos: avisos[m] ?? [],
 				};
 			}),
 		});

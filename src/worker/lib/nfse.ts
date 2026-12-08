@@ -86,5 +86,9 @@ export function payloadNfse(d: NfseDados, servico: ServicoRow, base: Pick<NfsePa
 /** Motivos de cancelamento do padrão nacional. */
 export const MOTIVOS_CANCELAMENTO_NFSE: Record<string, string> = { "1": "Erro na emissão", "2": "Serviço não prestado", "4": "Duplicidade da nota", "9": "Outros" };
 
+/** O ambiente criptografado ainda não emite NFS-e na prefeitura da loja. */
+export const MSG_CIDADE_NAO_ATENDIDA = (municipio: string | null) =>
+	`A NFS-e ainda não está disponível para ${municipio || "a sua cidade"}: o ambiente criptografado não atende a prefeitura dessa cidade. A NF-e e a NFC-e continuam funcionando normalmente.`;
+
 export const MSG_SEM_NOTAS_NFSE =
 	"As notas do plano deste mês acabaram (NFC-e, NF-e e NFS-e somam na mesma franquia) e não há notas avulsas. O gerente compra mais notas em Configurações › Plano (Pix, liberação na hora) e depois emite esta NFS-e.";

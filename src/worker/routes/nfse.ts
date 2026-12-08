@@ -8,7 +8,7 @@ import { decryptSecret, encryptSecret, uuid } from "../lib/crypto";
 import type { TenantDb } from "../lib/tenant-db";
 import { cotaNfce } from "../lib/cota-nfce";
 import { carregarPlanos } from "../lib/planos";
-import { MOTIVOS_CANCELAMENTO_NFSE, nfseDadosSchema, servicoSchema, totalNfseCent, type NfseDados } from "../lib/nfse";
+import { MSG_CIDADE_NAO_ATENDIDA, MOTIVOS_CANCELAMENTO_NFSE, nfseDadosSchema, servicoSchema, totalNfseCent, type NfseDados } from "../lib/nfse";
 import { salvarCliente } from "./nfe";
 
 /**
@@ -89,6 +89,7 @@ export const nfseRoutes = new Hono<AppEnv>()
 		if (!t?.codigo_ibge) avisos.push("Complete o Cadastro fiscal da loja (endereço com código IBGE).");
 		if (!t?.im) avisos.push("Informe a inscrição municipal da loja (abaixo): a prefeitura exige na NFS-e.");
 		if (t && t.ambiente !== "SANDBOX" && t.emissor !== "ACBR") avisos.push("A NFS-e é emitida pelo ambiente criptografado (ACBr). Fale com o suporte para mudar o emissor da loja.");
+		if (cidade?.atendida === false) avisos.push(MSG_CIDADE_NAO_ATENDIDA(t?.municipio ?? null));
 		const pedeLogin = cidade?.credenciais.some((x) => x === "login_senha" || x === "token");
 		if (cidade && pedeLogin && !t?.nfse_prefeitura) avisos.push(`A prefeitura de ${cidade.municipio} (${cidade.provedor}) exige login próprio para emitir NFS-e. Cadastre o acesso em “Serviços e configuração”.`);
 		const prefeitura = { login: t?.nfse_prefeitura_login ?? null, salvo: !!t?.nfse_prefeitura, em: t?.nfse_prefeitura_em ?? null };

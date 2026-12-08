@@ -45,6 +45,7 @@ ok(!("erro" in montarDpsAcbr(p, "hom", agora)), "pedido da tela monta");
 const chamadas: string[] = [];
 let escopo = "";
 let polls = 0;
+let cidadesChamadas = 0;
 let cfgNfse: Record<string, unknown> | null = null;
 const json = (st: number, j: unknown) => new Response(JSON.stringify(j), { status: st, headers: { "content-type": "application/json" } });
 globalThis.fetch = (async (url: string, init: RequestInit = {}) => {
@@ -62,6 +63,7 @@ globalThis.fetch = (async (url: string, init: RequestInit = {}) => {
 	if (u.pathname === "/nfse/nfs_1/pdf") return new Response(new Uint8Array([37, 80]), { status: 200 });
 	if (u.pathname === "/nfse/nfs_1/cancelamento" && metodo === "POST") return json(200, { id: "c1", status: "pendente" });
 	if (u.pathname === "/nfse/nfs_1/cancelamento") return json(200, { id: "c1", status: "concluido" });
+	if (u.pathname === "/nfse/cidades") { cidadesChamadas++; return json(200, { "@count": 2, data: ["3550308", "3304557"] }); }
 	if (metodo === "PUT" && u.pathname === "/empresas/08190426000167/nfse") { cfgNfse = body; return json(200, body); }
 	return json(404, { error: { code: "NotFound", message: `rota ${metodo} ${u.pathname}` } });
 }) as typeof fetch;
@@ -84,5 +86,9 @@ const pref = cfgNfse?.prefeitura as Record<string, string> | undefined;
 ok(pref?.login === "loja01" && pref.senha === "s3nh@" && !("token" in pref) && (cfgNfse?.regTrib as { opSimpNac: number }).opSimpNac === 3, "configuração com login da prefeitura");
 await acbrAdmin.configurarNfse(api, "08190426000167", 1, null);
 ok(!!cfgNfse && !("prefeitura" in cfgNfse), "sem login: configuração sem o grupo prefeitura");
+
+// Cidades atendidas pela ACBr (lista guardada por 1 dia)
+ok((await acbrAdmin.cidadeAtendidaNfse(api, cache, "3550308")) === true, "São Paulo atendida");
+ok((await acbrAdmin.cidadeAtendidaNfse(api, cache, "1100015")) === false && cidadesChamadas === 1, "cidade fora da lista: não atendida (lista vinda do cache)");
 
 process.exitCode = falhas ? 1 : 0;
