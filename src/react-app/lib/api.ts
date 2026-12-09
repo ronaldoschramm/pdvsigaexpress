@@ -28,6 +28,8 @@ export interface Me {
 	tenant: {
 		id: string; slug: string; cnpj: string; razao_social: string; nome_fantasia: string | null; uf: string;
 		regime: string; ambiente: "SANDBOX" | "HOMOLOGACAO" | "PRODUCAO"; devnota_company_uuid: string | null; certificado_validade: string | null; serie_nfce: number; chave_pix: string | null; municipio: string | null; devnota_configurado: number;
+		/** Pix com confirmação automática: liberado pela administração / e com o Asaas da loja ligado. */
+		pix_auto_liberado?: number; pix_auto?: number;
 		logo_versao: string | null; cupom_mensagem: string | null; cupom_msg_inicio: string | null; cupom_msg_fim: string | null;
 		plano?: string;
 		/** NFC-e por mês da loja (plano ou personalizada pela administração). */

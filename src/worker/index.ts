@@ -12,6 +12,7 @@ import { osRoutes } from "./routes/os";
 import { comprasRoutes } from "./routes/compras";
 import { comandasRoutes } from "./routes/comandas";
 import { trocasRoutes } from "./routes/trocas";
+import { pixAutoRoutes } from "./routes/pix-auto";
 import { buscasAgendadas, comprasSefazRoutes } from "./routes/compras-sefaz";
 import { enviarLembretes } from "./lib/lembretes";
 import { cobrarNotasExtras } from "./lib/extras";
@@ -101,6 +102,7 @@ app.route("/compras/sefaz", comprasSefazRoutes); // antes de /compras
 app.route("/compras", comprasRoutes);
 app.route("/comandas", comandasRoutes);
 app.route("/trocas", trocasRoutes);
+app.route("/pix-auto", pixAutoRoutes);
 app.route("/financeiro/conciliacao", conciliacaoRoutes);
 app.route("/financeiro", financeiroRoutes);
 app.route("/tenant/nfce-creditos", creditosRoutes);

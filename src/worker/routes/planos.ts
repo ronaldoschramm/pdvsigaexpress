@@ -197,7 +197,8 @@ export const adminRoutes = new Hono<AppEnv>()
 	.get("/lojas", async (c) => {
 		const { mes, de, ate } = mesBrasilia();
 		const { results } = await c.env.DB.prepare(
-			`SELECT t.id, t.cnpj, t.razao_social, t.nome_fantasia, t.uf, t.plano, t.cortesia_motivo, t.nfce_mes_custom, t.usuarios_custom, t.sefaz_dist_intervalo, t.ambiente, t.emissor, t.regime, t.regime_normal, t.criado_em, t.cobranca, t.teste_ate, t.dia_vencimento,
+			`SELECT t.id, t.cnpj, t.razao_social, t.nome_fantasia, t.uf, t.plano, t.cortesia_motivo, t.nfce_mes_custom, t.usuarios_custom, t.sefaz_dist_intervalo, t.pix_auto_liberado,
+			        EXISTS (SELECT 1 FROM fin_integracoes i WHERE i.tenant_id = t.id AND i.provedor = 'ASAAS' AND i.ativo = 1) AS asaas_ligado, t.ambiente, t.emissor, t.regime, t.regime_normal, t.criado_em, t.cobranca, t.teste_ate, t.dia_vencimento,
 			        (SELECT MIN(b.vencimento) FROM billing_payments b WHERE b.tenant_id = t.id
 			            AND (b.status = 'OVERDUE' OR (b.status = 'PENDING' AND b.vencimento < ?3))) AS atraso,
 			        (SELECT COUNT(*) FROM users u WHERE u.tenant_id = t.id AND u.ativo = 1) AS usuarios,
@@ -383,6 +384,17 @@ export const adminRoutes = new Hono<AppEnv>()
 				id, crypto.randomUUID(), c.get("auth").userId, JSON.stringify({ de: t.sefaz_dist_intervalo, para: horas, por: c.get("auth").nome }),
 			),
 		]);
+		return c.json({ ok: true });
+	})
+	/** Pix com confirmação automática: só a administração libera (a loja depois liga o Asaas dela). */
+	.put("/lojas/:id/pix-auto", async (c) => {
+		const { liberado } = z.object({ liberado: z.boolean() }).parse(await c.req.json());
+		const id = c.req.param("id");
+		const r = await c.env.DB.prepare("UPDATE tenants SET pix_auto_liberado = ?2 WHERE id = ?1").bind(id, liberado ? 1 : 0).run();
+		if (!r.meta.changes) throw new HTTPException(404, { message: "Loja não encontrada" });
+		await c.env.DB.prepare("INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, 'PIX_AUTO_LIBERADO', ?1, ?4)")
+			.bind(id, crypto.randomUUID(), c.get("auth").userId, JSON.stringify({ liberado, por: c.get("auth").nome }))
+			.run();
 		return c.json({ ok: true });
 	})
 	/** Limite de usuários ativos só desta loja (null = volta ao do plano). Não muda o preço. */

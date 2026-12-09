@@ -8,6 +8,7 @@ import Inutilizacao from "./Inutilizacao";
 import ImpressoraConfig from "./ImpressoraConfig";
 import PlanoLoja from "./PlanoLoja";
 import Adicionais from "../components/Adicionais";
+import PixAutomatico from "../components/PixAutomatico";
 import { normalizarChavePix } from "../lib/pix";
 import { cabecalhoLoja, telefoneFmt } from "../lib/cupomLoja";
 
@@ -171,6 +172,7 @@ export default function Configuracoes({ onSalvo }: { onSalvo: () => void }) {
 						onSalvo();
 					}}
 				/>
+				<PixAutomatico onSalvo={onSalvo} />
 				<ImpressoraConfig cab={cabecalhoLoja(t)} />
 				<PersonalizarCupom cab={cabecalhoLoja(t)} onSalvo={onSalvo} />
 				<ReformaTributaria />

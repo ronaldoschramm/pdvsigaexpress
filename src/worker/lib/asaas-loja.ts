@@ -4,7 +4,8 @@
  * guardada criptografada em fin_integracoes, e o dinheiro cai na conta Asaas dela.
  */
 import { HTTPException } from "hono/http-exception";
-import { decryptSecret } from "./crypto";
+import { decryptSecret, encryptSecret, randomToken, uuid } from "./crypto";
+import type { TenantDb } from "./tenant-db";
 
 export const URL_ASAAS = { PRODUCAO: "https://api.asaas.com/v3", SANDBOX: "https://api-sandbox.asaas.com/v3" } as const;
 export type AmbienteAsaas = keyof typeof URL_ASAAS;
@@ -115,4 +116,57 @@ export async function cadastrarWebhookAsaas(cli: ClienteAsaasLoja, url: string, 
 		sendType: "SEQUENTIALLY",
 		events: ["PAYMENT_RECEIVED", "PAYMENT_CONFIRMED", "PAYMENT_DELETED", "PAYMENT_REFUNDED", "PAYMENT_RECEIVED_IN_CASH_UNDONE"],
 	});
+}
+
+/**
+ * Liga o Asaas da loja (Financeiro › Configurar ou Configurações › Pix automático): confere a chave,
+ * cadastra o aviso de pagamento e guarda tudo criptografado. Uma integração só por loja, usada pelos dois.
+ */
+export async function ligarAsaasLoja(
+	env: Env, tdb: TenantDb, origem: string, userId: string,
+	d: { chave: string; ambiente: AmbienteAsaas; contaId?: string | null; manterConta?: boolean },
+) {
+	const cli = { chave: d.chave, base: baseAsaas(env, d.ambiente) };
+	await chamarAsaas(cli, "GET", "/customers?limit=1"); // chave errada → 422 com mensagem clara
+	const token = randomToken(32);
+	const url = `${origem}/api/webhooks/financeiro/asaas/${tdb.tenantId}`;
+	const email = await tdb.first<{ email: string | null }>("SELECT email FROM users WHERE tenant_id = ?1 AND id = ?2", userId);
+	let webhookOk = 1;
+	let aviso: string | null = null;
+	try {
+		await cadastrarWebhookAsaas(cli, url, token, email?.email ?? null);
+	} catch (e) {
+		webhookOk = 0;
+		aviso = `A chave funciona, mas não consegui cadastrar o aviso de pagamento no Asaas (${(e as Error).message}). Cadastre à mão em Integrações › Webhooks com a URL e o token mostrados nesta tela, ou os pagamentos não vão baixar sozinhos.`;
+	}
+	await tdb.run(
+		`INSERT INTO fin_integracoes (tenant_id, provedor, ambiente, credencial_enc, webhook_token, webhook_ok, conta_id) VALUES (?1, 'ASAAS', ?2, ?3, ?4, ?5, ?6)
+		 ON CONFLICT(tenant_id, provedor) DO UPDATE SET ambiente = ?2, credencial_enc = ?3, webhook_token = ?4, webhook_ok = ?5,
+		   conta_id = CASE WHEN ?7 = 1 THEN fin_integracoes.conta_id ELSE ?6 END, ativo = 1, atualizado_em = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
+		d.ambiente, await encryptSecret(env, d.chave), token, webhookOk, d.contaId ?? null, d.manterConta ? 1 : 0,
+	);
+	await tdb.run(
+		"INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, 'FIN_ASAAS_LIGADO', 'ASAAS', ?4)",
+		uuid(), userId, JSON.stringify({ ambiente: d.ambiente, webhookOk: !!webhookOk }),
+	);
+	// token só aparece agora, para o cadastro manual quando o automático falhar
+	return { ok: true, webhookOk: !!webhookOk, aviso, ...(webhookOk ? {} : { webhookUrl: url, webhookToken: token }) };
+}
+
+/** Pix copia e cola com o valor, uso único, na chave Pix da conta Asaas da loja (QR Code estático com valor). */
+export async function criarQrPixAsaas(cli: ClienteAsaasLoja, p: { valorCent: number; descricao: string; ref: string; expiraSeg: number }) {
+	const chaves = await chamarAsaas<{ data?: { key?: string; status?: string }[] }>(cli, "GET", "/pix/addressKeys?status=ACTIVE&limit=1");
+	const chave = chaves.data?.find((k) => k.key)?.key;
+	if (!chave) throw new HTTPException(422, { message: "A conta Asaas da loja não tem chave Pix ativa. Cadastre uma chave no app do Asaas (Pix › Minhas chaves)." });
+	const qr = await chamarAsaas<{ id: string; payload: string }>(cli, "POST", "/pix/qrCodes/static", {
+		addressKey: chave, description: p.descricao.slice(0, 37), value: p.valorCent / 100, format: "PAYLOAD",
+		expirationSeconds: p.expiraSeg, allowsMultiplePayments: false, externalReference: p.ref,
+	});
+	return { id: qr.id, payload: qr.payload };
+}
+
+/** Pagamento recebido por um QR Code estático (null = ainda não pago). */
+export async function pagamentoDoQrPix(cli: ClienteAsaasLoja, qrId: string) {
+	const r = await chamarAsaas<{ data?: (CobrancaAsaas & { pixQrCodeId?: string })[] }>(cli, "GET", `/payments?pixQrCodeId=${encodeURIComponent(qrId)}&limit=10`);
+	return r.data?.find((p) => !p.deleted && ["RECEIVED", "CONFIRMED", "RECEIVED_IN_CASH"].includes(p.status)) ?? null;
 }

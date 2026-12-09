@@ -5,10 +5,10 @@ import type { AppEnv } from "../types";
 import { requireGerente } from "../middleware/auth";
 import { requireModulo } from "../lib/modulos";
 import { hojeBrasilia, somaDias } from "../lib/cobranca";
-import { encryptSecret, randomToken, uuid } from "../lib/crypto";
+import { uuid } from "../lib/crypto";
 import type { TenantDb } from "../lib/tenant-db";
 import { diasEntre, encargos, lerEtapas, linkWhatsapp, parcelar, situacaoTitulo, textoLembrete } from "../lib/financeiro";
-import { asaasDaLoja, baseAsaas, cadastrarWebhookAsaas, chamarAsaas, emitirCobrancaAsaas } from "../lib/asaas-loja";
+import { asaasDaLoja, chamarAsaas, emitirCobrancaAsaas, ligarAsaasLoja } from "../lib/asaas-loja";
 
 /**
  * Adicional Financeiro: contas a pagar e a receber, contas (caixa, bancos), fluxo de caixa,
@@ -901,31 +901,7 @@ export const financeiroRoutes = new Hono<AppEnv>()
 			.parse(await c.req.json());
 		const tdb = c.get("tdb");
 		await exigirConta(tdb, d.contaId);
-		const cli = { chave: d.chave, base: baseAsaas(c.env, d.ambiente) };
-		await chamarAsaas(cli, "GET", "/customers?limit=1"); // chave errada → 422 com mensagem clara
-		const token = randomToken(32);
-		const url = `${new URL(c.req.url).origin}/api/webhooks/financeiro/asaas/${tdb.tenantId}`;
-		const email = await tdb.first<{ email: string | null }>("SELECT email FROM users WHERE tenant_id = ?1 AND id = ?2", c.get("auth").userId);
-		let webhookOk = 1;
-		let aviso: string | null = null;
-		try {
-			await cadastrarWebhookAsaas(cli, url, token, email?.email ?? null);
-		} catch (e) {
-			webhookOk = 0;
-			aviso = `A chave funciona, mas não consegui cadastrar o aviso de pagamento no Asaas (${(e as Error).message}). Cadastre à mão em Integrações › Webhooks com a URL e o token mostrados nesta tela, ou os pagamentos não vão baixar sozinhos.`;
-		}
-		await tdb.run(
-			`INSERT INTO fin_integracoes (tenant_id, provedor, ambiente, credencial_enc, webhook_token, webhook_ok, conta_id) VALUES (?1, 'ASAAS', ?2, ?3, ?4, ?5, ?6)
-			 ON CONFLICT(tenant_id, provedor) DO UPDATE SET ambiente = ?2, credencial_enc = ?3, webhook_token = ?4, webhook_ok = ?5, conta_id = ?6, ativo = 1,
-			   atualizado_em = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
-			d.ambiente, await encryptSecret(c.env, d.chave), token, webhookOk, d.contaId ?? null,
-		);
-		await tdb.run(
-			"INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, 'FIN_ASAAS_LIGADO', 'ASAAS', ?4)",
-			uuid(), c.get("auth").userId, JSON.stringify({ ambiente: d.ambiente, webhookOk: !!webhookOk }),
-		);
-		// token só aparece agora, para o cadastro manual quando o automático falhar
-		return c.json({ ok: true, webhookOk: !!webhookOk, aviso, ...(webhookOk ? {} : { webhookUrl: url, webhookToken: token }) });
+		return c.json(await ligarAsaasLoja(c.env, tdb, new URL(c.req.url).origin, c.get("auth").userId, d));
 	})
 
 	.delete("/integracoes/asaas", async (c) => {

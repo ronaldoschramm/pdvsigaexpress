@@ -42,6 +42,8 @@ const saleSchema = z.object({
 				trocoCent: z.number().int().nonnegative().default(0),
 				/** Vale-troca usado (forma VALE). */
 				valeId: z.string().uuid().optional().nullable(),
+				/** Pix confirmado automaticamente (cobrança gerada em /pix-auto). */
+				pixCobrancaId: z.string().uuid().optional().nullable(),
 			}),
 		)
 		.min(1),
@@ -152,11 +154,15 @@ export const salesRoutes = new Hono<AppEnv>()
 				}),
 				...s.pagamentos.map((p, n) =>
 					tdb.prepare(
-						"INSERT OR IGNORE INTO sale_payments (tenant_id, sale_id, seq, forma, valor_cent, troco_cent, vale_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-						s.id, n + 1, p.forma, p.valorCent, p.trocoCent, p.forma === "VALE" ? p.valeId : null,
+						"INSERT OR IGNORE INTO sale_payments (tenant_id, sale_id, seq, forma, valor_cent, troco_cent, vale_id, pix_cobranca_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+						s.id, n + 1, p.forma, p.valorCent, p.trocoCent, p.forma === "VALE" ? p.valeId : null, p.forma === "PIX" ? (p.pixCobrancaId ?? null) : null,
 					),
 				),
 			);
+			// Pix confirmado pelo Asaas: a cobrança fica presa a esta venda (uma cobrança, uma venda)
+			for (const pg of s.pagamentos)
+				if (pg.forma === "PIX" && pg.pixCobrancaId)
+					stmts.push(tdb.prepare("UPDATE pix_cobrancas SET sale_id = ?3 WHERE tenant_id = ?1 AND id = ?2 AND sale_id IS NULL", pg.pixCobrancaId, s.id));
 			if (s.comandaId && s.comandaCopiaEm) {
 				// Paga pela cópia offline: se lançaram itens depois dela, a comanda continua aberta só com eles.
 				const novos = "EXISTS (SELECT 1 FROM comanda_itens n WHERE n.tenant_id = ?1 AND n.comanda_id = ?2 AND n.cancelado_em IS NULL AND n.criado_em > ?3)";

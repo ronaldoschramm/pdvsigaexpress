@@ -14,7 +14,7 @@ import Troca, { ComprovanteTroca, type ResultadoTroca } from "../components/Troc
 import { agruparGrades, EscolherGrade, faixaPreco } from "../components/Grade";
 import { caixaAtual } from "../lib/estado";
 import { normalizarChavePix } from "../lib/pix";
-import { CobrancaPix, EnviarWhatsApp } from "../components/PixWhats";
+import { CobrancaPix, CobrancaPixAuto, EnviarWhatsApp } from "../components/PixWhats";
 import { useClientes, disponivel, type Cliente } from "../lib/clientes";
 import { LancarFiado, NovoClienteRapido, ReceberFiado, ReciboFiado, SeletorCliente, type Recibo } from "../components/Fiado";
 import { AbrirCaixa, ImpressaoFechamento, JanelaCaixa, type CaixaAberto, type Relatorio } from "../components/Caixa";
@@ -804,6 +804,7 @@ export default function Pdv({ me }: { me: Me }) {
 					tipo={modal.pagar}
 					total={total}
 					pix={pix}
+					pixAuto={!!me.tenant.pix_auto && navigator.onLine}
 					clientes={clientes}
 					valeSugerido={valeSugerido}
 					onNovoCliente={guardarCliente}
@@ -1056,9 +1057,11 @@ function Prompt({ titulo, atalho, inicial, teclado = "text", onOk }: { titulo: s
 }
 
 function Pagamento({
-	tipo, total, pix, clientes, valeSugerido = "", onNovoCliente, onConfirmar,
+	tipo, total, pix, pixAuto = false, clientes, valeSugerido = "", onNovoCliente, onConfirmar,
 }: {
 	tipo: "GERENCIAL" | "FISCAL"; total: number; pix: { chave: string; nome: string; cidade: string } | null;
+	/** Pix com confirmação automática (Asaas da loja, liberado pela administração). */
+	pixAuto?: boolean;
 	clientes: Cliente[]; valeSugerido?: string; onNovoCliente: (c: Cliente) => void;
 	onConfirmar: (p: VendaLocal["pagamentos"], cliente: Cliente | null) => void;
 }) {
@@ -1068,7 +1071,9 @@ function Pagamento({
 	const [erroFiado, setErroFiado] = useState("");
 	/** Valor em Pix aguardando o cliente pagar pelo QR Code. */
 	const [cobranca, setCobranca] = useState<number | null>(null);
-	const [pags, setPags] = useState<{ forma: Forma; valorCent: number; valeId?: string }[]>([]);
+	/** Pix automático indisponível nesta cobrança: usa o QR da chave com confirmação manual. */
+	const [pixManual, setPixManual] = useState(false);
+	const [pags, setPags] = useState<{ forma: Forma; valorCent: number; valeId?: string; pixCobrancaId?: string }[]>([]);
 	const [forma, setForma] = useState<Forma>("DINHEIRO");
 	/** Vale-troca conferido no servidor (precisa de internet). */
 	const [vale, setVale] = useState<{ id: string; codigo: string; saldo: number } | null>(null);
@@ -1101,7 +1106,7 @@ function Pagamento({
 	const [valor, setValor] = useState((total / 100).toFixed(2).replace(".", ","));
 	const ref = useRef<HTMLInputElement>(null);
 
-	function adicionar(pixRecebido = false, cli: Cliente | null = cliente) {
+	function adicionar(pixRecebido = false, cli: Cliente | null = cliente, pixCobrancaId?: string) {
 		const v = pixRecebido && cobranca ? cobranca : parseCent(valor);
 		if (!Number.isFinite(v) || v <= 0) return;
 		if (forma !== "DINHEIRO" && v > falta) return; // troco só em dinheiro
@@ -1118,12 +1123,13 @@ function Pagamento({
 				return setErroFiado(`Passa do limite de fiado de ${cli.nome}: disponível ${brl(Math.max(disp - jaFiado, 0))} (deve ${brl(cli.saldo_cent)} de ${brl(cli.limite_cent ?? 0)}).`);
 			}
 		}
-		if (forma === "PIX" && pix && !pixRecebido) {
-			setCobranca(v); // mostra o QR Code; só registra quando o operador confirmar
+		if (forma === "PIX" && (pix || pixAuto) && !pixRecebido) {
+			setPixManual(false);
+			setCobranca(v); // mostra o QR Code; só registra quando o pagamento for confirmado
 			return;
 		}
 		setCobranca(null);
-		const novos = [...pags, { forma, valorCent: v, ...(forma === "VALE" && vale ? { valeId: vale.id } : {}) }];
+		const novos = [...pags, { forma, valorCent: v, ...(forma === "VALE" && vale ? { valeId: vale.id } : {}), ...(pixCobrancaId ? { pixCobrancaId } : {}) }];
 		const novoPago = pago + v;
 		if (novoPago >= total) {
 			// troco sai do último pagamento em dinheiro
@@ -1173,6 +1179,16 @@ function Pagamento({
 						Voltar ao pagamento
 					</button>
 				</div>
+			) : cobranca !== null && pixAuto && !pixManual ? (
+				<CobrancaPixAuto
+					valorCent={cobranca}
+					onPago={(id) => adicionar(true, cliente, id)}
+					onManual={pix ? () => setPixManual(true) : undefined}
+					onVoltar={() => {
+						setCobranca(null);
+						setTimeout(() => ref.current?.focus(), 0);
+					}}
+				/>
 			) : cobranca !== null && pix ? (
 				<CobrancaPix
 					{...pix}
@@ -1305,14 +1321,14 @@ function Pagamento({
 			)}
 			{forma === "PIX" && (
 				<p className="mt-3 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-600">
-					{pix ? "Enter mostra o QR Code do Pix com o valor para o cliente pagar." : "Cadastre a chave Pix da loja em Configurações para mostrar o QR Code aqui."}
+					{pixAuto ? "Enter mostra o QR Code do Pix com o valor; a venda fecha sozinha quando o pagamento cair." : pix ? "Enter mostra o QR Code do Pix com o valor para o cliente pagar." : "Cadastre a chave Pix da loja em Configurações para mostrar o QR Code aqui."}
 				</p>
 			)}
 			<button
 				onClick={() => adicionar()}
 				className="mt-4 w-full rounded-2xl bg-emerald-600 py-4 text-lg font-bold text-white shadow-lg shadow-emerald-600/25 hover:bg-emerald-500"
 			>
-				{forma === "PIX" && pix
+				{forma === "PIX" && (pix || pixAuto)
 					? "Mostrar QR Code do Pix"
 					: Number.isFinite(parseCent(valor)) && parseCent(valor) < falta
 						? `Receber ${brl(parseCent(valor))} e continuar`

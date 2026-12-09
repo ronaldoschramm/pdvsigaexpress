@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import qrcode from "qrcode-generator";
-import { brl } from "../lib/api";
+import { api, ApiError, brl } from "../lib/api";
 import { brCodePix, novoTxid } from "../lib/pix";
 import type { CupomDados } from "./Cupom";
 
@@ -79,6 +79,144 @@ export function CobrancaPix({
 					Pix recebido <span className="text-xs text-emerald-100">Enter</span>
 				</button>
 			</div>
+		</div>
+	);
+}
+
+interface CobrancaAuto { id: string; status: "PENDENTE" | "PAGO" | "CANCELADO"; valorCent: number; payload: string; expiraEm: string }
+
+/**
+ * Pix com confirmação automática: o QR vem do Asaas da loja com o valor e uso único; a tela pergunta ao
+ * servidor a cada poucos segundos e fecha sozinha quando o pagamento cai. Sem internet ou com o Asaas fora,
+ * oferece o QR da chave Pix da loja (confirmação manual), se houver chave cadastrada.
+ */
+export function CobrancaPixAuto({
+	valorCent, onPago, onVoltar, onManual,
+}: { valorCent: number; onPago: (cobrancaId: string) => void; onVoltar: () => void; onManual?: () => void }) {
+	const [cob, setCob] = useState<CobrancaAuto | null>(null);
+	const [erro, setErro] = useState("");
+	const [saindo, setSaindo] = useState(false);
+	const [segundos, setSegundos] = useState(0);
+	const [copiado, setCopiado] = useState(false);
+	const iniciou = useRef(false);
+	const fechou = useRef(false);
+	const voltarRef = useRef<HTMLButtonElement>(null);
+
+	async function gerar() {
+		setErro("");
+		try {
+			setCob(await api<CobrancaAuto>("/pix-auto/cobrancas", { method: "POST", body: { valorCent } }));
+			setTimeout(() => voltarRef.current?.focus(), 0);
+		} catch (e) {
+			setErro(e instanceof ApiError ? e.message : "Sem internet: não consegui gerar o Pix com confirmação automática.");
+		}
+	}
+	useEffect(() => {
+		if (iniciou.current) return; // StrictMode monta duas vezes: uma cobrança só
+		iniciou.current = true;
+		void gerar();
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, []);
+
+	const pago = (id: string) => {
+		if (fechou.current) return;
+		fechou.current = true;
+		onPago(id);
+	};
+
+	// pergunta ao servidor até o pagamento cair
+	useEffect(() => {
+		if (!cob || cob.status !== "PENDENTE") return;
+		let vivo = true;
+		const t = setInterval(async () => {
+			setSegundos((s) => s + 2.5);
+			try {
+				const r = await api<CobrancaAuto>(`/pix-auto/cobrancas/${cob.id}`);
+				if (vivo && r.status === "PAGO") pago(r.id);
+				else if (vivo && r.status !== cob.status) setCob(r);
+			} catch {
+				/* sem internet por um instante: tenta de novo no próximo ciclo */
+			}
+		}, 2500);
+		return () => {
+			vivo = false;
+			clearInterval(t);
+		};
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [cob?.id, cob?.status]);
+
+	async function voltar() {
+		if (saindo) return;
+		if (!cob || cob.status !== "PENDENTE") return onVoltar();
+		setSaindo(true);
+		try {
+			const r = await api<CobrancaAuto>(`/pix-auto/cobrancas/${cob.id}`, { method: "DELETE" });
+			if (r.status === "PAGO") return pago(r.id); // caiu bem na hora de desistir
+		} catch {
+			/* sem internet: o QR expira sozinho em 30 minutos */
+		}
+		onVoltar();
+	}
+
+	return (
+		<div
+			className="text-center"
+			onKeyDown={(e) => {
+				if (e.key === "Escape") {
+					e.preventDefault();
+					e.stopPropagation();
+					void voltar();
+				}
+			}}
+		>
+			<div className="text-sm font-medium text-slate-500">Peça para o cliente ler com o app do banco</div>
+			<div className="mt-1 text-3xl font-bold tabular-nums">{brl(valorCent)}</div>
+			{erro ? (
+				<div className="mt-4 space-y-2">
+					<p className="rounded-xl bg-red-50 px-3 py-2 text-left text-sm text-red-800">{erro}</p>
+					<button type="button" onClick={gerar} className="w-full rounded-xl bg-slate-900 py-3 font-semibold text-white hover:bg-slate-800">
+						Tentar de novo
+					</button>
+					{onManual && (
+						<button type="button" onClick={onManual} className="w-full rounded-xl py-2.5 text-sm font-medium text-emerald-700 ring-1 ring-emerald-200 hover:bg-emerald-50">
+							Usar o QR da chave Pix da loja (confirmação manual)
+						</button>
+					)}
+				</div>
+			) : !cob ? (
+				<div className="mx-auto mt-3 grid h-[256px] w-[256px] place-items-center rounded-2xl bg-slate-50 text-sm text-slate-500 ring-1 ring-slate-200">Gerando o Pix…</div>
+			) : (
+				<>
+					<div className="mx-auto mt-3 w-fit rounded-2xl bg-white p-2 ring-1 ring-slate-200">
+						<QrCode texto={cob.payload} />
+					</div>
+					<button
+						type="button"
+						onClick={() => navigator.clipboard?.writeText(cob.payload).then(() => setCopiado(true))}
+						className="mt-2 text-sm font-medium text-emerald-700 hover:underline"
+					>
+						{copiado ? "Código copiado ✓" : "Copiar Pix copia e cola"}
+					</button>
+					<div className="mt-3 flex items-center justify-center gap-2 rounded-xl bg-emerald-50 px-3 py-2.5 text-sm font-medium text-emerald-900" role="status">
+						<span className="h-2.5 w-2.5 animate-pulse rounded-full bg-emerald-500" />
+						Aguardando o pagamento: a venda fecha sozinha quando o Pix cair.
+					</div>
+					{segundos >= 45 && onManual && (
+						<button type="button" onClick={onManual} className="mt-2 text-xs text-slate-500 underline hover:text-slate-700">
+							Demorando? Conferir no banco e confirmar manualmente
+						</button>
+					)}
+				</>
+			)}
+			<button
+				ref={voltarRef}
+				type="button"
+				onClick={voltar}
+				disabled={saindo}
+				className="mt-4 w-full rounded-xl py-3 font-medium text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50 disabled:opacity-60"
+			>
+				{saindo ? "Cancelando o Pix…" : "Voltar e cancelar este Pix"} <span className="text-xs text-slate-400">Esc</span>
+			</button>
 		</div>
 	);
 }

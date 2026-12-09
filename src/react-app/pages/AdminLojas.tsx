@@ -5,7 +5,7 @@ import { nomeMes, type Plano } from "./PlanoLoja";
 interface Loja {
 	id: string; cnpj: string; razao_social: string; nome_fantasia: string | null; uf: string; plano: string;
 	ambiente: string; emissor: string; regime: string; regime_normal: string | null; criado_em: string; usuarios: number; nfce: number; avulsas: number; ultima_venda: string | null;
-	nfceMes: number; nfce_mes_custom: number | null; usuariosMax: number; usuarios_custom: number | null; sefaz_dist_intervalo: number;
+	nfceMes: number; nfce_mes_custom: number | null; usuariosMax: number; usuarios_custom: number | null; sefaz_dist_intervalo: number; pix_auto_liberado?: number; asaas_ligado?: number;
 	conta: { extras: number; extrasCent: number; totalCent: number };
 	cobranca: string; situacao: SituacaoCobranca; dia_vencimento: number | null; cortesia_motivo: string | null;
 	modulos?: { modulo: string; status: string; teste_ate: string | null }[];
@@ -380,6 +380,19 @@ A assinatura deste adicional será CANCELADA no Asaas (a mensalidade em aberto s
 													))}
 												</select>
 											)}
+											<label
+												className={`mt-1 flex w-fit cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-xs ring-1 ${l.pix_auto_liberado ? "bg-emerald-50 ring-emerald-200" : "bg-white ring-slate-200"}`}
+												title="Pix com confirmação automática no caixa (Asaas da própria loja). Só a administração libera; depois o gerente liga a conta Asaas em Configurações."
+											>
+												<input
+													type="checkbox"
+													checked={!!l.pix_auto_liberado}
+													disabled={ocupado}
+													onChange={(e) => ajustar(l, "pix-auto", { liberado: e.target.checked }, e.target.checked ? "Pix automático liberado" : "Pix automático desligado")}
+												/>
+												Pix automático
+												{l.pix_auto_liberado ? <span className="text-slate-500">· {l.asaas_ligado ? "Asaas ligado" : "falta a loja ligar o Asaas"}</span> : null}
+											</label>
 										</td>
 										<td className={`px-3 py-3 text-right tabular-nums ${l.usuarios > l.usuariosMax ? "font-semibold text-amber-700" : ""}`}>
 											<div title="Usuários ativos / limite da loja">
