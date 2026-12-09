@@ -66,7 +66,7 @@ function CampoNumero({ valor, placeholder, destaque, onSalvar }: { valor: number
 	);
 }
 
-const NOME_ADICIONAL = { FINANCEIRO: "Financeiro", NOTAS: "NF-e/NFS-e + OS", OS: "Ordem de serviço", COMPRAS: "Compras" } as const;
+const NOME_ADICIONAL = { FINANCEIRO: "Financeiro", NOTAS: "NF-e/NFS-e + OS", OS: "Ordem de serviço", COMPRAS: "Compras", COMANDAS: "Mesas e comandas" } as const;
 
 export default function AdminLojas() {
 	const [d, setD] = useState<Resposta | null>(null);
@@ -354,7 +354,7 @@ A assinatura deste adicional será CANCELADA no Asaas (a mensalidade em aberto s
 												<option value="NORMAL:PRESUMIDO">Lucro Presumido</option>
 												<option value="NORMAL:REAL">Lucro Real</option>
 											</select>
-											{(["FINANCEIRO", "NOTAS", "COMPRAS", ...(l.modulos?.some((m) => m.modulo === "OS" && m.status !== "CANCELADO") ? (["OS"] as const) : [])] as const).map((mod) => {
+											{(["FINANCEIRO", "NOTAS", "COMPRAS", "COMANDAS", ...(l.modulos?.some((m) => m.modulo === "OS" && m.status !== "CANCELADO") ? (["OS"] as const) : [])] as const).map((mod) => {
 												const x = l.modulos?.find((m) => m.modulo === mod);
 												const n = NOME_ADICIONAL[mod];
 												const rot = !x || x.status === "CANCELADO" ? `${n}: não` : x.status === "ATIVO" ? `${n}: pago` : x.status === "CORTESIA" ? `${n}: cortesia` : `${n}: teste até ${x.teste_ate?.split("-").reverse().join("/")}`;

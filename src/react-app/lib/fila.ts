@@ -15,6 +15,8 @@ export interface VendaLocal {
 	pediuNota: boolean;
 	/** Cliente da venda (obrigatório no fiado). */
 	customerId?: string | null;
+	/** Comanda/mesa que esta venda fecha (adicional Mesas e comandas). */
+	comandaId?: string | null;
 	itens: { productId: string; qtdMilesimos: number; precoCent: number; descontoCent: number }[];
 	pagamentos: { forma: "DINHEIRO" | "PIX" | "CREDITO" | "DEBITO" | "FIADO"; valorCent: number; trocoCent: number }[];
 }

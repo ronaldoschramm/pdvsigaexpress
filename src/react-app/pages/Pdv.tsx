@@ -88,7 +88,10 @@ export default function Pdv({ me }: { me: Me }) {
 	const [sel, setSel] = useState(-1);
 	const [cpf, setCpf] = useState("");
 	const [descontoCent, setDescontoCent] = useState(0);
-	const [modal, setModal] = useState<null | "cpf" | "desconto" | "qtd" | "vendas" | "caixa" | "fiado" | { pagar: "GERENCIAL" | "FISCAL" }>(null);
+	const temComandas = !!me.modulos?.includes("COMANDAS");
+	/** Comanda/mesa carregada para receber (adicional Mesas e comandas). */
+	const [comanda, setComanda] = useState<{ id: string; numero: number; nome: string | null } | null>(null);
+	const [modal, setModal] = useState<null | "comanda" | "cpf" | "desconto" | "qtd" | "vendas" | "caixa" | "fiado" | { pagar: "GERENCIAL" | "FISCAL" }>(null);
 	const { clientes, atualizar: atualizarClientes, guardar: guardarCliente } = useClientes(tenantId);
 	const [recibo, setRecibo] = useState<Recibo | null>(null);
 	const [abaFiado, setAbaFiado] = useState<"receber" | "lancar">("receber");
@@ -140,6 +143,13 @@ export default function Pdv({ me }: { me: Me }) {
 		const qtd = m ? Math.round(Number(m[1].replace(",", ".")) * 1000) : 1000;
 		const termo = (m ? m[2] : texto).trim();
 		if (!termo) return false;
+		// "C12" = fechar a comanda/mesa 12
+		const cmd = /^c(\d{1,5})$/i.exec(termo);
+		if (cmd && temComandas && !m) {
+			setBusca("");
+			void carregarComanda(Number(cmd[1]));
+			return true;
+		}
 
 		// Etiqueta de balança: 2 CCCCC PPPPP D (código do produto + preço total)
 		if (/^2\d{12}$/.test(termo)) {
@@ -167,7 +177,45 @@ export default function Pdv({ me }: { me: Me }) {
 	lancarRef.current = lancar;
 	const lidoCamera = useCallback((codigo: string) => lancarRef.current(codigo), []);
 
+	/** Traz a comanda do servidor para o carrinho. Ela fica "no caixa" (sem receber itens) até a venda fechar ou o caixa devolver. */
+	async function carregarComanda(numero: number) {
+		if (!Number.isInteger(numero) || numero < 1) return;
+		if (carrinho.length || comanda) {
+			setAviso({ tipo: "erro", texto: "Finalize ou cancele a venda atual antes de abrir uma comanda." });
+			return;
+		}
+		try {
+			const r = await api<{ id: string; numero: number; nome: string | null; itens: { product_id: string; descricao: string; unidade: string; qtd_milesimos: number; preco_cent: number; cancelado_em: string | null }[] }>(
+				"/comandas/caixa",
+				{ method: "POST", body: JSON.stringify({ numero }) },
+			);
+			const porId = new Map(produtos.map((p) => [p.id, p]));
+			setCarrinho(
+				r.itens
+					.filter((i) => !i.cancelado_em)
+					.map((i) => ({
+						product: porId.get(i.product_id) ?? ({ id: i.product_id, codigo: null, ean: null, descricao: i.descricao, preco_cent: i.preco_cent, unidade: i.unidade } as Product),
+						qtdMilesimos: i.qtd_milesimos,
+						precoCent: i.preco_cent,
+						descontoCent: 0,
+					})),
+			);
+			setComanda({ id: r.id, numero: r.numero, nome: r.nome });
+			setSel(-1);
+			setAviso({ tipo: "info", texto: `Comanda ${r.numero} no caixa. Esc devolve a comanda sem receber.` });
+		} catch (e) {
+			setAviso({ tipo: "erro", texto: navigator.onLine ? (e as Error).message : "Sem internet: as comandas precisam de conexão. O caixa continua vendendo normalmente." });
+		}
+		focar();
+	}
+	/** Caixa desistiu: a comanda volta a receber itens. */
+	function devolverComanda() {
+		if (comanda) void api(`/comandas/${comanda.id}/reabrir`, { method: "POST" }).catch(() => undefined);
+		limpar();
+	}
+
 	function limpar() {
+		setComanda(null);
 		setCarrinho([]);
 		setCpf("");
 		setDescontoCent(0);
@@ -185,6 +233,7 @@ export default function Pdv({ me }: { me: Me }) {
 			customerId: cliente?.id ?? null,
 			descontoCent,
 			pediuNota: false,
+			comandaId: comanda?.id ?? null,
 			itens: carrinho.map((i) => ({ productId: i.product.id, qtdMilesimos: i.qtdMilesimos, precoCent: i.precoCent, descontoCent: i.descontoCent })),
 			pagamentos,
 		};
@@ -276,6 +325,7 @@ export default function Pdv({ me }: { me: Me }) {
 				F8: () => !vazio && setModal({ pagar: "GERENCIAL" }),
 				F9: () => !vazio && !semNota && void abrirFiscal(),
 				F10: () => setModal("vendas"),
+				Comanda: () => temComandas && setModal("comanda"),
 				F7: () => {
 					atualizarClientes();
 					setAbaFiado("receber");
@@ -296,6 +346,10 @@ export default function Pdv({ me }: { me: Me }) {
 				ArrowDown: () => !vazio && setSel((s) => (s >= carrinho.length - 1 ? 0 : s + 1)),
 				Escape: () => {
 					if (busca) return setBusca("");
+					if (comanda) {
+						if (vazio || confirm(`Devolver a comanda ${comanda.numero} sem receber?`)) devolverComanda();
+						return;
+					}
 					if (!vazio && confirm("Cancelar a venda atual?")) limpar();
 				},
 			};
@@ -443,6 +497,18 @@ export default function Pdv({ me }: { me: Me }) {
 					)}
 				</div>
 
+				{comanda && (
+					<div className="flex items-center justify-between gap-3 rounded-2xl bg-amber-50 px-4 py-2.5 text-amber-900 ring-1 ring-amber-200">
+						<span className="font-semibold">
+							Comanda {comanda.numero}
+							{comanda.nome && <span className="font-normal"> · {comanda.nome}</span>}
+						</span>
+						<button onClick={() => executar("Escape")} className="rounded-lg px-2.5 py-1 text-sm font-medium hover:bg-amber-100">
+							Devolver comanda (Esc)
+						</button>
+					</div>
+				)}
+
 				{/* Lista de itens */}
 				<div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-slate-200">
 					<div className="hidden grid-cols-[3rem_minmax(0,1fr)_7rem_7rem_8rem] gap-2 border-b sm:grid border-slate-100 px-5 py-3 text-xs font-medium uppercase tracking-wider text-slate-400">
@@ -569,12 +635,13 @@ export default function Pdv({ me }: { me: Me }) {
 							["F2", "Buscar produto", "F2"], ["F3", "CPF/CNPJ", "F3"], ["F4", "Desconto", "F4"], ["F6", "Quantidade", "F6"],
 							["Del", "Remover item", "Delete"], ["Esc", "Cancelar venda", "Escape"], ["F5", "Caixa", "F5"], ["F10", "Últimas vendas", "F10"],
 							["F7", "Fiado (receber/lançar)", "F7"],
+							...(temComandas ? ([["C+nº", "Fechar comanda", "Comanda"]] as const) : []),
 						] as const
 					).map(([k, t, tecla]) => (
 						<button
 							key={k}
 							onClick={() => executar(tecla)}
-							disabled={!["F2", "F3", "F5", "F7", "F10"].includes(tecla) && vazio}
+							disabled={!["F2", "F3", "F5", "F7", "F10", "Comanda"].includes(tecla) && vazio}
 							className={`flex min-h-11 items-center justify-center gap-2.5 rounded-xl bg-white px-1.5 py-2 text-center text-xs font-medium leading-tight shadow-sm ring-1 ring-slate-200 transition hover:ring-slate-300 disabled:opacity-40 sm:text-sm lg:justify-start lg:px-3 lg:py-2.5 lg:text-left lg:baixa:min-h-9 lg:baixa:py-1.5 lg:muitobaixa:min-h-8 lg:muitobaixa:gap-1.5 lg:muitobaixa:px-2 lg:muitobaixa:py-1 lg:muitobaixa:text-xs`}
 						>
 							<span className="hidden lg:inline">
@@ -628,6 +695,9 @@ export default function Pdv({ me }: { me: Me }) {
 				</div>
 			</aside>
 
+			{modal === "comanda" && (
+				<Prompt titulo="Número da comanda ou mesa" atalho="C+nº" teclado="numeric" inicial="" onOk={(v) => { setModal(null); void carregarComanda(Number(v.replace(/\D/g, ""))); }} />
+			)}
 			{modal === "cpf" && (
 				<Prompt titulo="CPF/CNPJ do consumidor" atalho="F3" teclado="numeric" inicial={cpf} onOk={(v) => { setCpf(v.replace(/\D/g, "")); setModal(null); focar(); }} />
 			)}

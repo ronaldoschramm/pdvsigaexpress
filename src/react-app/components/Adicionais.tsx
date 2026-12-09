@@ -28,6 +28,18 @@ const TEXTO: Record<string, { titulo: string; itens: string[] }> = {
 			"NF-e de compra emitidas contra o seu CNPJ buscadas na SEFAZ sozinhas, 1x por dia, com o XML guardado (depois de contratar; no teste, pelo botão \"Buscar agora\")",
 		],
 	},
+	COMANDAS: {
+		titulo: "Mesas e comandas",
+		itens: [
+			"Para bar, lanchonete, padaria com comanda e restaurante com mesas",
+			"Abra a comanda pelo número do cartão ou da mesa, em qualquer celular ou computador da loja",
+			"Lance os itens com observação (\"sem cebola\", \"bem passado\"); cada um fica com o nome de quem lançou",
+			"Feche no caixa digitando o número: os itens entram na tela de pagamento de sempre",
+			"NFC-e, Pix, cartão, fiado, estoque e fechamento de caixa como numa venda comum",
+			"Lista de comandas abertas com o total de cada uma, para ninguém sair sem pagar",
+			"Garçom e atendente usam o login de usuário do plano",
+		],
+	},
 	NOTAS: {
 		titulo: "Notas fiscais (NF-e e NFS-e) e Ordem de serviço",
 		itens: [

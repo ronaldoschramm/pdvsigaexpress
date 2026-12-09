@@ -20,6 +20,8 @@ const saleSchema = z.object({
 	/** Cliente da venda (obrigatório quando há pagamento no fiado). */
 	customerId: z.string().uuid().optional().nullable(),
 	pediuNota: z.boolean().default(false),
+	/** Comanda/mesa fechada por esta venda (adicional Mesas e comandas). */
+	comandaId: z.string().uuid().optional().nullable(),
 	itens: z
 		.array(
 			z.object({
@@ -140,6 +142,13 @@ export const salesRoutes = new Hono<AppEnv>()
 					),
 				),
 			);
+			if (s.comandaId)
+				stmts.push(
+					tdb.prepare(
+						"UPDATE comandas SET status = 'FECHADA', sale_id = ?3, fechada_em = ?4, no_caixa_em = NULL WHERE tenant_id = ?1 AND id = ?2 AND status IN ('ABERTA', 'NO_CAIXA')",
+						s.comandaId, s.id, s.criadoEm,
+					),
+				);
 			result.push({ id: s.id, ok: true });
 		}
 
