@@ -187,7 +187,7 @@ export default function Pdv({ me }: { me: Me }) {
 		try {
 			const r = await api<{ id: string; numero: number; nome: string | null; itens: { product_id: string; descricao: string; unidade: string; qtd_milesimos: number; preco_cent: number; cancelado_em: string | null }[] }>(
 				"/comandas/caixa",
-				{ method: "POST", body: JSON.stringify({ numero }) },
+				{ method: "POST", body: { numero } },
 			);
 			const porId = new Map(produtos.map((p) => [p.id, p]));
 			setCarrinho(

@@ -51,7 +51,7 @@ export default function Comandas({ me }: { me: Me }) {
 			return abrir(ja.id);
 		}
 		try {
-			const d = await api<Detalhe>("/comandas", { method: "POST", body: JSON.stringify({ numero: n, nome: nome.trim() || null }) });
+			const d = await api<Detalhe>("/comandas", { method: "POST", body: { numero: n, nome: nome.trim() || null } });
 			setNumero("");
 			setNome("");
 			setAberta(d);
@@ -200,7 +200,7 @@ function DetalheComanda({ me, gerente, inicial, onVoltar }: { me: Me; gerente: b
 		executar(async () => {
 			const r = await api<Detalhe>(`/comandas/${d.id}/itens`, {
 				method: "POST",
-				body: JSON.stringify({ itens: novos.map((n) => ({ productId: n.product.id, qtdMilesimos: n.qtd, obs: n.obs.trim() || null })) }),
+				body: { itens: novos.map((n) => ({ productId: n.product.id, qtdMilesimos: n.qtd, obs: n.obs.trim() || null })) },
 			});
 			setNovos([]);
 			return r;
@@ -365,7 +365,7 @@ function DetalheComanda({ me, gerente, inicial, onVoltar }: { me: Me; gerente: b
 								disabled={ocupado}
 								onClick={() =>
 									void executar(async () => {
-										const r = await api<Detalhe>(`/comandas/${d.id}`, { method: "PUT", body: JSON.stringify({ numero: Number(numero.replace(/\D/g, "")), nome: nome.trim() || null }) });
+										const r = await api<Detalhe>(`/comandas/${d.id}`, { method: "PUT", body: { numero: Number(numero.replace(/\D/g, "")), nome: nome.trim() || null } });
 										setEditando(false);
 										return r;
 									})
@@ -390,7 +390,7 @@ function DetalheComanda({ me, gerente, inicial, onVoltar }: { me: Me; gerente: b
 										const motivo = prompt(`Cancelar a comanda ${d.numero} inteira? Informe o motivo:`);
 										if (motivo && motivo.trim().length >= 3)
 											void executar(async () => {
-												await api(`/comandas/${d.id}/cancelar`, { method: "POST", body: JSON.stringify({ motivo }) });
+												await api(`/comandas/${d.id}/cancelar`, { method: "POST", body: { motivo } });
 												onVoltar();
 											});
 									}}
