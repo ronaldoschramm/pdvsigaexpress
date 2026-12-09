@@ -30,8 +30,15 @@ const areia = (await G("/products", { body: { descricao: "Areia média", codigo:
 const cli = (await G("/clientes", { body: { nome: "Construtora Alfa", telefone: "11987654321", documento: "12345678909" } })).json;
 const opId = (await G("/users", { body: { nome: "Vera Vendedora", pin: "4321" } })).json.id;
 
+// Adicional Orçamentos (R$ 9/mês, 7 dias grátis)
+let r = await G("/tenant/modulos");
+const oferta = r.json.modulos.find((m) => m.modulo === "ORCAMENTOS");
+ok(oferta?.precoCent === 900 && oferta.testeDias === 7 && oferta.nome === "Orçamentos" && !oferta.liberado, "oferta: Orçamentos R$ 9/mês com 7 dias grátis");
+ok((await G("/orcamentos")).status === 404 && (await G("/orcamentos/caixa", { body: { numero: 1 } })).status === 404, "sem o adicional, orçamentos nem existem (404)");
+ok((await G("/tenant/modulos/orcamentos/experimentar", { method: "POST" })).status === 200 && (await G("/auth/me")).json.modulos.includes("ORCAMENTOS"), "teste grátis libera o menu");
+
 // Gerente monta o orçamento
-let r = await G("/orcamentos", { body: { customerId: cli.id ?? cli.cliente?.id, descontoCent: 3000, observacao: "Entrega em 3 dias", itens: [{ productId: cimento, qtdMilesimos: 2000 }, { productId: areia, qtdMilesimos: 1500 }] } });
+r = await G("/orcamentos", { body: { customerId: cli.id ?? cli.cliente?.id, descontoCent: 3000, observacao: "Entrega em 3 dias", itens: [{ productId: cimento, qtdMilesimos: 2000 }, { productId: areia, qtdMilesimos: 1500 }] } });
 const o1 = r.json;
 ok(r.status === 201 && o1.numero === 1 && o1.status === "ABERTO", "orçamento nº 1 criado");
 ok(o1.total_cent === 20000 && o1.desconto_cent === 3000 && o1.itens.length === 2 && o1.itens[0].preco_cent === 10000, "total = 230,00 − 30,00 de desconto");
@@ -107,5 +114,9 @@ ok((await G("/orcamentos?status=ABERTO")).json.orcamentos.find((o) => o.numero =
 // Outra loja
 const X = client();
 await X("/auth/signup", { body: { cnpj: `65234567${sfx}`, razaoSocial: "Outra Ltda", uf: "SP", nome: "Xu", email: `xu${sfx}@orc.test`, senha: "senha1234", pin: "1234" } });
+await X("/tenant/modulos/orcamentos/experimentar", { method: "POST" });
 ok((await X(`/orcamentos/${o1.id}`)).status === 404 && (await X("/orcamentos/caixa", { body: { numero: 1 } })).status === 404, "outra loja não enxerga o orçamento");
 ok((await X("/orcamentos", { body: { itens: [{ productId: cimento, qtdMilesimos: 1000 }] } })).status === 422, "outra loja não orça produto alheio");
+
+// Loja cancela o adicional: o menu some, os orçamentos ficam guardados
+ok((await G("/tenant/modulos/orcamentos/cancelar", { method: "POST" })).status === 200 && (await G("/orcamentos")).status === 404 && !(await G("/auth/me")).json.modulos.includes("ORCAMENTOS"), "cancelou o teste: menu e rotas somem");

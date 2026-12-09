@@ -95,6 +95,7 @@ export default function Pdv({ me }: { me: Me }) {
 	const [cpf, setCpf] = useState("");
 	const [descontoCent, setDescontoCent] = useState(0);
 	const temComandas = !!me.modulos?.includes("COMANDAS");
+	const temOrcamentos = !!me.modulos?.includes("ORCAMENTOS");
 	/** Comanda/mesa carregada para receber (adicional Mesas e comandas). */
 	const [comanda, setComanda] = useState<{ id: string; numero: number; nome: string | null; copiaEm?: string } | null>(null);
 	/** Cópia das comandas abertas guardada no aparelho (a cada 30 s), para receber mesmo sem internet. */
@@ -192,7 +193,7 @@ export default function Pdv({ me }: { me: Me }) {
 		}
 		// "O12" (ou "ORC12") = finalizar o orçamento 12
 		const orc = /^o(?:rc)?\s*(\d{1,7})$/i.exec(termo);
-		if (orc && !m) {
+		if (orc && temOrcamentos && !m) {
 			setBusca("");
 			void carregarOrcamento(Number(orc[1]));
 			return true;
@@ -436,7 +437,7 @@ export default function Pdv({ me }: { me: Me }) {
 				F9: () => !vazio && !semNota && void abrirFiscal(),
 				F10: () => setModal("vendas"),
 				Comanda: () => temComandas && setModal("comanda"),
-				Orcamento: () => setModal("orcamento"),
+				Orcamento: () => temOrcamentos && setModal("orcamento"),
 				Troca: () => setModal("troca"),
 				F7: () => {
 					atualizarClientes();
@@ -767,7 +768,8 @@ export default function Pdv({ me }: { me: Me }) {
 						[
 							["F2", "Buscar produto", "F2"], ["F3", "CPF/CNPJ", "F3"], ["F4", "Desconto", "F4"], ["F6", "Quantidade", "F6"],
 							["Del", "Remover item", "Delete"], ["Esc", "Cancelar venda", "Escape"], ["F5", "Caixa", "F5"], ["F10", "Últimas vendas", "F10"],
-							["F7", "Fiado (receber/lançar)", "F7"], ["T ↵", "Troca / devolução", "Troca"], ["O+nº", "Orçamento", "Orcamento"],
+							["F7", "Fiado (receber/lançar)", "F7"], ["T ↵", "Troca / devolução", "Troca"],
+							...(temOrcamentos ? ([["O+nº", "Orçamento", "Orcamento"]] as const) : []),
 							...(temComandas ? ([["C+nº", "Fechar comanda", "Comanda"]] as const) : []),
 						] as const
 					).map(([k, t, tecla]) => (

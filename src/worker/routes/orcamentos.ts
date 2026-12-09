@@ -5,9 +5,10 @@ import type { AppEnv } from "../types";
 import { uuid } from "../lib/crypto";
 import { hojeBrasilia } from "../lib/cobranca";
 import type { TenantDb } from "../lib/tenant-db";
+import { requireModulo } from "../lib/modulos";
 
 /**
- * Orçamento / pré-venda (todos os planos). O vendedor monta com os preços do dia, manda ao cliente
+ * Orçamento / pré-venda (adicional Orçamentos). O vendedor monta com os preços do dia, manda ao cliente
  * (WhatsApp ou impresso) e o caixa finaliza digitando O + número. O preço do orçamento vale até a
  * validade; depois disso o caixa usa o preço atual. Não reserva estoque. Montado em /api/orcamentos.
  */
@@ -85,6 +86,7 @@ async function carregar(tdb: TenantDb, id: string) {
 }
 
 export const orcamentosRoutes = new Hono<AppEnv>()
+	.use("*", requireModulo("ORCAMENTOS"))
 	/** Lista: abertos (com vencidos), vendidos, cancelados. Busca por número, cliente ou produto. */
 	.get("/", async (c) => {
 		const status = c.req.query("status") ?? "ABERTO";

@@ -155,7 +155,6 @@ function AppLogado() {
 						[
 							["painel", "Painel", me.user.papel === "GERENTE"],
 							["pdv", "Caixa", true],
-							["orcamentos", "Orçamentos", true],
 							["produtos", "Produtos", me.user.papel === "GERENTE"],
 							["estoque", "Estoque", me.user.papel === "GERENTE"],
 							["clientes", "Clientes", me.user.papel === "GERENTE" && !temNotas],
@@ -188,6 +187,7 @@ function AppLogado() {
 									}]
 								: []),
 							...(me.modulos?.includes("OS") ? [{ id: "os", rotulo: "Ordem de serviço", ativo: tela === "os", onClick: () => setTela("os") }] : []),
+							...(me.modulos?.includes("ORCAMENTOS") ? [{ id: "orcamentos", rotulo: "Orçamentos", ativo: tela === "orcamentos", onClick: () => setTela("orcamentos") }] : []),
 							...(me.modulos?.includes("COMANDAS") ? [{ id: "comandas", rotulo: "Mesas e comandas", ativo: tela === "comandas", onClick: () => setTela("comandas") }] : []),
 							...(me.modulos?.includes("COMPRAS") ? [{ id: "compras", rotulo: "Compras", ativo: tela === "compras", onClick: () => setTela("compras") }] : []),
 						]}
@@ -270,7 +270,7 @@ function AppLogado() {
 					<Produtos />
 				) : tela === "estoque" ? (
 					<Estoque />
-				) : tela === "orcamentos" ? (
+				) : tela === "orcamentos" && me.modulos?.includes("ORCAMENTOS") ? (
 					<Orcamentos me={me} />
 				) : tela === "clientes" ? (
 					<Clientes me={me} />

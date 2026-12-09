@@ -40,6 +40,18 @@ const TEXTO: Record<string, { titulo: string; itens: string[] }> = {
 			"Garçom e atendente usam o login de usuário do plano",
 		],
 	},
+	ORCAMENTOS: {
+		titulo: "Orçamentos",
+		itens: [
+			"Ideal para depósitos de material de construção",
+			"Também para madeireiras, vidraçarias, marmorarias, casas de tintas, elétrica e hidráulica, autopeças, distribuidoras de bebidas, atacarejos, papelarias, lojas de móveis e colchões, informática, agropecuárias e encomendas (confeitaria, uniformes, gráfica)",
+			"O vendedor monta o orçamento com os preços do dia, o cliente, a validade e o desconto",
+			"Impresso (ou PDF) e enviado pelo WhatsApp com os itens, o total e a validade",
+			"No caixa, O + número (ex.: O12) traz os itens com o preço combinado, dentro da validade",
+			"Desconto aprovado no orçamento vale no caixa, mesmo com operador de limite menor",
+			"Lista dos orçamentos em aberto, vencidos, vendidos e cancelados",
+		],
+	},
 	NOTAS: {
 		titulo: "Notas fiscais (NF-e e NFS-e) e Ordem de serviço",
 		itens: [

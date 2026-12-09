@@ -27,11 +27,11 @@ export interface TabelaPlanos {
 	modulos: Record<CodigoModulo, { precoCent: number; testeDias: number; notasMes?: number }>;
 }
 
-export type CodigoModulo = "FINANCEIRO" | "NOTAS" | "OS" | "COMPRAS" | "COMANDAS";
-export const CODIGOS_MODULO: CodigoModulo[] = ["FINANCEIRO", "NOTAS", "OS", "COMPRAS", "COMANDAS"];
-export const NOME_MODULO: Record<CodigoModulo, string> = { FINANCEIRO: "Financeiro", NOTAS: "Notas fiscais (NF-e e NFS-e) e Ordem de serviço", OS: "Ordem de serviço", COMPRAS: "Compras", COMANDAS: "Mesas e comandas" };
+export type CodigoModulo = "FINANCEIRO" | "NOTAS" | "OS" | "COMPRAS" | "COMANDAS" | "ORCAMENTOS";
+export const CODIGOS_MODULO: CodigoModulo[] = ["FINANCEIRO", "NOTAS", "OS", "COMPRAS", "COMANDAS", "ORCAMENTOS"];
+export const NOME_MODULO: Record<CodigoModulo, string> = { FINANCEIRO: "Financeiro", NOTAS: "Notas fiscais (NF-e e NFS-e) e Ordem de serviço", OS: "Ordem de serviço", COMPRAS: "Compras", COMANDAS: "Mesas e comandas", ORCAMENTOS: "Orçamentos" };
 /** Adicionais à venda. A Ordem de serviço vem no pacote de Notas (não é vendida separada; cortesias antigas de OS continuam valendo). */
-export const MODULOS_DISPONIVEIS: CodigoModulo[] = ["FINANCEIRO", "NOTAS", "COMPRAS", "COMANDAS"];
+export const MODULOS_DISPONIVEIS: CodigoModulo[] = ["FINANCEIRO", "NOTAS", "COMPRAS", "COMANDAS", "ORCAMENTOS"];
 
 export const PLANOS_PADRAO: TabelaPlanos = {
 	planos: {
@@ -52,6 +52,8 @@ export const PLANOS_PADRAO: TabelaPlanos = {
 		COMPRAS: { precoCent: 3900, testeDias: 7, notasMes: 120 },
 		/** Mesas e comandas (bar, lanchonete, padaria): fechadas no caixa como venda comum. */
 		COMANDAS: { precoCent: 1900, testeDias: 7 },
+		/** Orçamento / pré-venda (depósitos, material de construção, autopeças…): finalizado no caixa com O + número. */
+		ORCAMENTOS: { precoCent: 900, testeDias: 7 },
 	},
 };
 
