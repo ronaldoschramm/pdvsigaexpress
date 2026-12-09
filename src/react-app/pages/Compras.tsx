@@ -8,7 +8,7 @@ import { ImportarNfe, type ProdutoEstoque } from "./Estoque";
 
 type Aba = "sugestao" | "pedidos" | "receber" | "sefaz" | "fornecedores" | "precos" | "relatorio" | "config";
 type StatusPedido = "RASCUNHO" | "ENVIADO" | "PARCIAL" | "RECEBIDO" | "CANCELADO";
-interface Config { margemPct: number; diasCobertura: number; operadorVeCusto: boolean; veCusto: boolean; modulos: string[]; loja: { nome: string; cnpj: string } }
+interface Config { margemPct: number; diasCobertura: number; operadorVeCusto: boolean; veCusto: boolean; modulos: string[]; loja: { nome: string; cnpj: string }; sefazIntervaloHoras: number }
 interface Fornecedor {
 	id: string; documento: string | null; nome: string; contato: string | null; telefone: string | null; email: string | null; prazo_dias: number | null;
 	condicao: string | null; obs: string | null; ativo: number; produtos?: number; ultima_compra?: string | null;
@@ -130,7 +130,7 @@ interface NotaSefaz {
 	manifestacao: "CIENCIA" | "CONFIRMACAO" | "DESCONHECIMENTO" | "NAO_REALIZADA" | null; manifestacao_status: "PENDENTE" | "REGISTRADO" | "REJEITADO" | null;
 	manifestacao_motivo: string | null; manifestado_em: string | null; importado_em: string | null;
 }
-interface SituacaoSefaz { ativo: boolean; disponivel: boolean; ambiente: string; ultimaBusca: string | null; proximaBusca: string | null; erro: string | null; notas: NotaSefaz[] }
+interface SituacaoSefaz { ativo: boolean; disponivel: boolean; ambiente: string; ultimaBusca: string | null; proximaBusca: string | null; erro: string | null; intervaloHoras: number; notas: NotaSefaz[] }
 const MANIF: Record<NonNullable<NotaSefaz["manifestacao"]>, string> = { CIENCIA: "Ciência", CONFIRMACAO: "Confirmada", DESCONHECIMENTO: "Desconhecida", NAO_REALIZADA: "Não realizada" };
 const dataHoraBr = (d: string | null) => (d ? new Date(d).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "");
 
@@ -188,8 +188,10 @@ function NotasSefaz() {
 		});
 	const buscar = () =>
 		acao(async () => {
-			const r = await api<{ novas: number; completas: number; vazio: boolean }>("/compras/sefaz/buscar", { method: "POST" });
-			return r.vazio ? "Nenhuma nota nova na SEFAZ." : `${r.novas} nota(s) nova(s)${r.completas ? `, ${r.completas} com o XML completo` : ""}.`;
+			const r = await api<{ novas: number; completas: number; vazio: boolean; aguardandoXml?: boolean }>("/compras/sefaz/buscar", { method: "POST" });
+			if (r.vazio) return "Nenhuma nota nova na SEFAZ.";
+			const xml = r.aguardandoXml ? (d?.intervaloHoras ? " O XML completo das notas novas vem na próxima busca, em cerca de 1 hora." : " Para trazer o XML completo das notas novas, clique em \"Buscar agora\" de novo daqui a 1 hora.") : "";
+			return `${r.novas} nota(s) nova(s)${r.completas ? `, ${r.completas} com o XML completo` : ""}.${xml}`;
 		});
 	const darEntrada = (n: NotaSefaz) =>
 		acao(async () => {
@@ -218,7 +220,7 @@ function NotasSefaz() {
 					(com conferência do pedido, custo médio e contas a pagar). Sem pedir o XML ao fornecedor.
 				</p>
 				<ul className="list-disc space-y-1 pl-5 text-slate-600">
-					<li>Busca sozinha a cada 6 horas, ou quando você clicar em "Buscar agora" (a SEFAZ só permite uma busca por hora).</li>
+					<li>{d.intervaloHoras ? <>Busca sozinha a cada {d.intervaloHoras} hora(s)</> : <>Busca só quando você clicar em "Buscar agora" (automática desligada)</>}. Dá para mudar em Compras › Configuração. A SEFAZ permite no máximo uma busca por hora.</li>
 					<li>A "Ciência da operação" é dada automaticamente, para liberar o XML completo. Ao dar entrada, a operação é confirmada na SEFAZ.</li>
 					<li>A SEFAZ guarda as notas por pouco tempo: só vêm as dos últimos meses.</li>
 					<li>Precisa do certificado digital A1 da loja.</li>
@@ -260,7 +262,7 @@ function NotasSefaz() {
 				<div className="mr-auto">
 					<p>
 						Última busca: <b>{dataHoraBr(d.ultimaBusca) || "ainda não houve"}</b>
-						{d.proximaBusca && <> · próxima: {dataHoraBr(d.proximaBusca)}</>}
+						{d.intervaloHoras ? <>{d.proximaBusca && <> · próxima: {dataHoraBr(d.proximaBusca)}</>} · busca a cada {d.intervaloHoras} h</> : <> · busca automática desligada (só pelo botão)</>}
 						{d.ambiente === "HOMOLOGACAO" && <span className="ml-2 rounded bg-amber-100 px-1.5 text-xs font-semibold text-amber-900">HOMOLOGAÇÃO</span>}
 					</p>
 					{d.erro && <p className="text-red-700">Última busca com erro: {d.erro}</p>}
@@ -1055,6 +1057,7 @@ function Configuracao({ cfg, onSalvo }: { cfg: Config; onSalvo: () => void }) {
 	const [margem, setMargem] = useState(String(cfg.margemPct).replace(".", ","));
 	const [dias, setDias] = useState(String(cfg.diasCobertura));
 	const [operador, setOperador] = useState(cfg.operadorVeCusto);
+	const [intervalo, setIntervalo] = useState(cfg.sefazIntervaloHoras ?? 0);
 	const [msg, setMsg] = useState("");
 	return (
 		<div className={`${card} max-w-xl space-y-3`}>
@@ -1063,7 +1066,18 @@ function Configuracao({ cfg, onSalvo }: { cfg: Config; onSalvo: () => void }) {
 			<label className="block text-sm">A sugestão de compra cobre quantos dias de venda?<input value={dias} onChange={(e) => setDias(so(e.target.value))} inputMode="numeric" className={`${inp} w-32`} /></label>
 			<label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={operador} onChange={(e) => setOperador(e.target.checked)} />Operadores podem ver os custos e preços de compra</label>
 			<p className="text-xs text-slate-500">Operadores sempre podem montar pedidos em rascunho e receber mercadoria. Enviar e cancelar pedidos, cadastrar fornecedores e aceitar preços é do gerente.</p>
-			<button onClick={() => api("/compras/config", { method: "PUT", body: { margemPct: Number(margem.replace(",", ".")) || 0, diasCobertura: Number(dias) || 30, operadorVeCusto: operador } }).then(() => { setMsg("Configuração salva."); onSalvo(); }).catch((e) => setMsg((e as Error).message))} className={`${btn} bg-slate-900 text-white`}>Salvar</button>
+			<label className="block text-sm">Notas na SEFAZ: buscar a cada
+				<select value={intervalo} onChange={(e) => setIntervalo(Number(e.target.value))} className={`${inp} w-40`}>
+					<option value={0}>Desligada (só pelo botão)</option>
+					{[1, 2, 4, 6, 12, 24].map((h) => <option key={h} value={h}>{h === 1 ? "1 hora" : `${h} horas`}</option>)}
+				</select>
+				<span className="block text-xs text-slate-500">
+					{intervalo === 0
+						? <>Sem busca automática: as notas só são buscadas quando você clicar em "Buscar agora" (Compras › Notas na SEFAZ), no máximo 1 vez por hora. A SEFAZ entrega primeiro o resumo da nota; para trazer o XML completo, clique de novo depois de 1 hora. Nenhum crédito é gasto sem o seu clique.</>
+						: <>{24 / intervalo} busca(s) por dia. Cada busca sem nota nova consome créditos de consulta (cerca de {Math.round((24 / intervalo) * 30 * 0.1)} por mês neste intervalo); as notas recebidas custam o mesmo em qualquer intervalo. Quando chega o resumo de uma nota, a próxima busca vem em 1 hora para trazer o XML.</>}
+				</span>
+			</label>
+			<button onClick={() => api("/compras/config", { method: "PUT", body: { margemPct: Number(margem.replace(",", ".")) || 0, diasCobertura: Number(dias) || 30, operadorVeCusto: operador, sefazIntervaloHoras: intervalo } }).then(() => { setMsg("Configuração salva."); onSalvo(); }).catch((e) => setMsg((e as Error).message))} className={`${btn} bg-slate-900 text-white`}>Salvar</button>
 			{msg && <p className="text-sm text-emerald-700">{msg}</p>}
 		</div>
 	);

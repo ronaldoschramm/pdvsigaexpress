@@ -15,8 +15,10 @@ import type { AmbienteAcbr } from "../fiscal/acbr";
 /** Permissões do token (a credencial da plataforma precisa ter "distribuicao-nfe" no console da ACBr). */
 export const ESCOPO_DIST = "empresa distribuicao-nfe";
 
-/** Intervalo entre buscas automáticas (a ACBr cobra 0,1 crédito por busca vazia). */
+/** Intervalo usado se a loja não tiver um válido (a ACBr cobra 0,1 crédito por busca vazia). O padrão da loja é 0: só pelo botão. */
 export const INTERVALO_HORAS = 6;
+/** Intervalos que o gerente pode escolher em Compras › Configuração. 0 = busca automática desligada (só pelo botão). */
+export const INTERVALOS = [0, 1, 2, 4, 6, 12, 24] as const;
 
 export type Manifestacao = "CIENCIA" | "CONFIRMACAO" | "DESCONHECIMENTO" | "NAO_REALIZADA";
 export const EVENTO: Record<Manifestacao, string> = { CONFIRMACAO: "210200", CIENCIA: "210210", DESCONHECIMENTO: "210220", NAO_REALIZADA: "210240" };

@@ -632,7 +632,7 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 	ok((await N(`/clientes/${ze.id}/lancamento`, { body: { valorCent: 1000, descricao: "x" } })).status === 400, "lançamento sem descrição recusado");
 	const opN = (await N("/users", { body: { nome: "Olga Caixa", pin: "8642" } })).json.id;
 	const K = client();
-	await K("/auth/login", { body: { email: `nina${sfx}@n.test`, senha: "senha1234" } });
+	await K("/auth/login", { body: { email: `fiado${sfx}@f.test`, senha: "senha1234" } });
 	await K("/auth/pin", { body: { userId: opN, pin: "8642" } });
 	r = await K(`/clientes/${ze.id}/lancamento`, { body: { valorCent: 18000, descricao: "Compras do mês" } });
 	ok(r.status === 422 && /limite/.test(r.json.erro ?? "") && (await saldo()) === 2500, `operador não passa do limite (${r.status} ${r.json.erro})`);

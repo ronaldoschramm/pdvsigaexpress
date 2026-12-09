@@ -30,8 +30,8 @@ const UNIDADES_INTEIRAS = new Set(["UN", "CX", "PC"]);
 
 type Ctx = Context<AppEnv>;
 async function loja(tdb: TenantDb) {
-	return (await tdb.tenant<{ compras_margem_bp: number; compras_dias_cobertura: number; compras_operador_custo: number; nome_fantasia: string | null; razao_social: string; cnpj: string }>(
-		"compras_margem_bp, compras_dias_cobertura, compras_operador_custo, nome_fantasia, razao_social, cnpj",
+	return (await tdb.tenant<{ compras_margem_bp: number; compras_dias_cobertura: number; compras_operador_custo: number; nome_fantasia: string | null; razao_social: string; cnpj: string; sefaz_dist_intervalo: number }>(
+		"compras_margem_bp, compras_dias_cobertura, compras_operador_custo, nome_fantasia, razao_social, cnpj, sefaz_dist_intervalo",
 	))!;
 }
 const ehGerente = (c: Ctx) => c.get("auth").papel === "GERENTE";
@@ -228,7 +228,7 @@ export const comprasRoutes = new Hono<AppEnv>()
 		return c.json({
 			margemPct: l.compras_margem_bp / 100, diasCobertura: l.compras_dias_cobertura, operadorVeCusto: l.compras_operador_custo === 1,
 			veCusto: ehGerente(c) || l.compras_operador_custo === 1, modulos: await modulosDaLoja(c.env.DB, c.get("tdb").tenantId),
-			loja: { nome: l.nome_fantasia || l.razao_social, cnpj: l.cnpj },
+			loja: { nome: l.nome_fantasia || l.razao_social, cnpj: l.cnpj }, sefazIntervaloHoras: l.sefaz_dist_intervalo,
 		});
 	})
 	.put("/config", requireGerente, async (c) => {
@@ -237,6 +237,17 @@ export const comprasRoutes = new Hono<AppEnv>()
 		await c.env.DB.prepare("UPDATE tenants SET compras_margem_bp = ?2, compras_dias_cobertura = ?3, compras_operador_custo = ?4 WHERE id = ?1")
 			.bind(c.get("tdb").tenantId, Math.round(d.margemPct * 100), d.diasCobertura, d.operadorVeCusto ? 1 : 0)
 			.run();
+		if (d.sefazIntervaloHoras !== undefined) {
+			// a próxima busca automática passa a contar do novo intervalo (desde a última busca, nunca no passado); 0 = sem busca automática
+			const t = (await c.get("tdb").tenant<{ sefaz_dist_ultima: string | null; sefaz_dist_intervalo: number }>("sefaz_dist_ultima, sefaz_dist_intervalo"))!;
+			if (t.sefaz_dist_intervalo !== d.sefazIntervaloHoras) {
+				const base = t.sefaz_dist_ultima ? Date.parse(t.sefaz_dist_ultima) : Date.now();
+				const proxima = d.sefazIntervaloHoras ? new Date(Math.max(base + d.sefazIntervaloHoras * 3600e3, Date.now())).toISOString() : null;
+				await c.env.DB.prepare("UPDATE tenants SET sefaz_dist_intervalo = ?2, sefaz_dist_proxima = CASE WHEN sefaz_dist_ativo = 1 THEN ?3 ELSE sefaz_dist_proxima END WHERE id = ?1")
+					.bind(c.get("tdb").tenantId, d.sefazIntervaloHoras, proxima)
+					.run();
+			}
+		}
 		return c.json({ ok: true });
 	})
 	.get("/resumo", async (c) => {
