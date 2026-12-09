@@ -23,7 +23,7 @@ async function pixDe(env: Env, paymentId: string) {
 }
 
 /**
- * Notas avulsas da loja (Configurações › Plano): saldo, compra de pacotes por Pix e acompanhamento do pagamento.
+ * Notas avulsas da loja (engrenagem › Plano e adicionais): saldo, compra de pacotes por Pix e acompanhamento do pagamento.
  * Pacote liberado quando o Asaas confirma o Pix (webhook ou consulta desta tela).
  */
 export const creditosRoutes = new Hono<AppEnv>()

@@ -134,7 +134,7 @@ export async function assinarLoja(env: Env, tenantId: string, plano: CodigoPlano
 	await sincronizarAssinatura(env, tenantId, assinatura).catch((e) => console.error("sincronizar após assinar", e));
 }
 
-/** Plano da loja e uso do mês (tela Configurações › Plano). */
+/** Plano da loja e uso do mês (tela engrenagem › Plano e adicionais). */
 export const planoRoutes = new Hono<AppEnv>().get("/", requireGerente, async (c) => {
 	const tdb = c.get("tdb");
 	const { mes, de, ate } = mesBrasilia();

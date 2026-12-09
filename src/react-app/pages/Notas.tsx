@@ -333,7 +333,7 @@ function Editor({ id, cfg, temFinanceiro, onFechar, onAbrir }: { id: string | nu
 				<p className="whitespace-pre-line rounded-xl bg-red-50 p-3 text-sm text-red-800"><b>Rejeitada:</b> {nota.motivo_rejeicao.replace(/^PDV: /, "")}<br />Corrija e emita de novo (o número é reaproveitado).</p>
 			)}
 			{cfg?.ambiente === "PRODUCAO" && cfg.cota.disponivel <= 0 && (
-				<p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">As notas do plano deste mês acabaram. Compre notas avulsas em Configurações › Plano para emitir.</p>
+				<p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">As notas do plano deste mês acabaram. Compre notas avulsas em engrenagem › Plano e adicionais para emitir.</p>
 			)}
 
 			{/* Destinatário */}

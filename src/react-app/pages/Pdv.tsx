@@ -81,7 +81,7 @@ export default function Pdv({ me }: { me: Me }) {
 			if (c && c.cota.disponivel <= 0) {
 				setAviso({
 					tipo: "erro",
-					texto: "As NFC-e do plano deste mês acabaram e não há notas avulsas. O gerente compra mais em Configurações › Plano (Pix, liberação na hora). Enquanto isso, finalize como venda gerencial (F8).",
+					texto: "As NFC-e do plano deste mês acabaram e não há notas avulsas. O gerente compra mais em engrenagem › Plano e adicionais (Pix, liberação na hora). Enquanto isso, finalize como venda gerencial (F8).",
 				});
 				return;
 			}

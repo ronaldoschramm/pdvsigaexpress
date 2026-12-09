@@ -948,7 +948,7 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 			const vb = vendaJ();
 			ok((await J("/sales/sync", { body: { sales: [vb] } })).json.result[0].ok, "venda fiscal registrada no aparelho");
 			r = await J(`/sales/${vb.id}/nfce`, { method: "POST" });
-			ok(r.json.ok === false && r.json.status === "SEM_NOTAS" && /Configurações › Plano/.test(r.json.mensagem), `sem notas: NFC-e bloqueada (${r.json.status})`);
+			ok(r.json.ok === false && r.json.status === "SEM_NOTAS" && /Plano e adicionais/.test(r.json.mensagem), `sem notas: NFC-e bloqueada (${r.json.status})`);
 			let det = (await J(`/sales/${vb.id}`)).json.sale;
 			ok(det.status === "GERENCIAL_CONCLUIDA" && det.pediu_nota === 1, "venda bloqueada vira gerencial com nota pedida (Pendências)");
 

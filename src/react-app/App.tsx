@@ -14,6 +14,7 @@ import Relatorios from "./pages/Relatorios";
 import Estoque from "./pages/Estoque";
 import Clientes from "./pages/Clientes";
 import Orcamentos from "./pages/Orcamentos";
+import PlanoAdicionais from "./pages/PlanoAdicionais";
 import Painel from "./pages/Painel";
 import MenuModulos from "./components/MenuModulos";
 import OrdensServico from "./pages/OrdensServico";
@@ -26,7 +27,7 @@ import Notas from "./pages/Notas";
 import Comandas from "./pages/Comandas";
 import TrocarOperador from "./components/TrocarOperador";
 
-type Tela = "painel" | "orcamentos" | "os" | "comandas" | "compras" | "pdv" | "produtos" | "estoque" | "clientes" | "operadores" | "relatorios" | "financeiro" | "notas" | "config" | "lojas" | "planos";
+type Tela = "painel" | "orcamentos" | "os" | "comandas" | "compras" | "pdv" | "produtos" | "estoque" | "clientes" | "operadores" | "relatorios" | "financeiro" | "notas" | "config" | "adicionais" | "lojas" | "planos";
 
 /** Páginas públicas (abrem sem login) e o link de nova senha do e-mail. */
 export default function App() {
@@ -191,7 +192,7 @@ function AppLogado() {
 							...(me.modulos?.includes("COMANDAS") ? [{ id: "comandas", rotulo: "Mesas e comandas", ativo: tela === "comandas", onClick: () => setTela("comandas") }] : []),
 							...(me.modulos?.includes("COMPRAS") ? [{ id: "compras", rotulo: "Compras", ativo: tela === "compras", onClick: () => setTela("compras") }] : []),
 						]}
-						rodape={gerente ? { rotulo: "Conhecer e contratar adicionais", onClick: () => setTela("config") } : undefined}
+						rodape={gerente ? { rotulo: "Conhecer e contratar adicionais", onClick: () => setTela("adicionais") } : undefined}
 					/>
 				</nav>
 				<div className="hidden md:block">
@@ -206,11 +207,12 @@ function AppLogado() {
 						<div className="text-[11px] capitalize text-slate-500">{me.user.papel.toLowerCase()}</div>
 					</div>
 					<MenuEngrenagem
-						ativo={tela === "operadores" || tela === "config"}
+						ativo={tela === "operadores" || tela === "config" || tela === "adicionais"}
 						itens={[
 							...(me.user.papel === "GERENTE" ? [{ rotulo: "Operadores", ativo: tela === "operadores", onClick: () => setTela("operadores") }] : []),
 							{ rotulo: "Trocar operador (F12)", dica: "Outra pessoa vai assumir o caixa. Atalho: F12", destaque: true, onClick: () => setTrocando(true) },
 							...(instalar ? [{ rotulo: "Instalar app", dica: "Instala o PDV como aplicativo neste computador (abre em janela própria e funciona sem internet)", onClick: instalar }] : []),
+							...(me.user.papel === "GERENTE" ? [{ rotulo: "Plano e adicionais", ativo: tela === "adicionais", onClick: () => setTela("adicionais") }] : []),
 							...(me.user.papel === "GERENTE" ? [{ rotulo: "Configurações", ativo: tela === "config", onClick: () => setTela("config") }] : []),
 						]}
 					/>
@@ -232,7 +234,7 @@ function AppLogado() {
 				</div>
 			)}
 			{me.user.papel === "GERENTE" && !me.cobranca?.bloqueado && me.cobranca && (me.cobranca.estado === "ATRASADA" || (me.cobranca.estado === "TESTE" && (me.cobranca.diasTeste ?? 99) <= 5)) && (
-				<button onClick={() => setTela("config")} className={`px-4 py-1.5 text-center text-sm ${me.cobranca.estado === "ATRASADA" ? "bg-amber-400 text-amber-950" : "bg-sky-600 text-white"}`}>
+				<button onClick={() => setTela("adicionais")} className={`px-4 py-1.5 text-center text-sm ${me.cobranca.estado === "ATRASADA" ? "bg-amber-400 text-amber-950" : "bg-sky-600 text-white"}`}>
 					{me.cobranca.estado === "ATRASADA" ? (
 						<>
 							<b>Mensalidade vencida.</b> Pague para o PDV não ser bloqueado. Toque aqui.
@@ -258,13 +260,13 @@ function AppLogado() {
 							<div className="max-w-md space-y-3">
 								<p className="text-xl font-semibold">PDV bloqueado</p>
 								<AvisoCobranca c={me.cobranca} />
-								<p className="text-sm text-slate-500">Peça ao gerente para entrar e regularizar em Configurações › Plano.</p>
+								<p className="text-sm text-slate-500">Peça ao gerente para entrar e regularizar em engrenagem › Plano e adicionais.</p>
 							</div>
 						</div>
 					)
 				) : tela === "painel" && me.user.papel === "GERENTE" ? (
 					<Painel me={me} onIr={setTela} />
-				) : tela === "pdv" || me.user.papel !== "GERENTE" ? (
+				) : tela === "pdv" || (me.user.papel !== "GERENTE" && !(["orcamentos", "comandas", "os", "compras"] as Tela[]).includes(tela)) ? (
 					<Pdv key={me.user.id} me={me} />
 				) : tela === "produtos" ? (
 					<Produtos />
@@ -288,6 +290,8 @@ function AppLogado() {
 					<OrdensServico me={me} />
 				) : tela === "notas" && me.modulos?.includes("NOTAS") ? (
 					<Notas key={nfeAbrir ?? ""} abrir={nfeAbrir} temFinanceiro={!!me.modulos?.includes("FINANCEIRO")} />
+				) : tela === "adicionais" ? (
+					<PlanoAdicionais onMudou={carregar} />
 				) : tela === "lojas" && me.user.admin ? (
 					<AdminLojas />
 				) : tela === "planos" && me.user.admin ? (

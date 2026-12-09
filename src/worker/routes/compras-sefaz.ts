@@ -63,7 +63,7 @@ export async function cotaCompras(db: D1Database, tenantId: string) {
 }
 
 export const msgLimiteCompras = (franquia: number) =>
-	`As ${franquia} notas de fornecedor do mês acabaram. A busca volta sozinha no dia 1º; para continuar agora, compre notas avulsas em Configurações › Plano (cada nota de fornecedor usa 1).`;
+	`As ${franquia} notas de fornecedor do mês acabaram. A busca volta sozinha no dia 1º; para continuar agora, compre notas avulsas em engrenagem › Plano e adicionais (cada nota de fornecedor usa 1).`;
 
 /**
  * Busca as novidades na SEFAZ e grava as notas. Usada pelo cron e pelo botão "Buscar agora".

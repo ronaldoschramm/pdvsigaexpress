@@ -87,7 +87,7 @@ app.use("/*", requireAuth);
 const LIBERADO_SEM_PAGAR = ["/api/tenant/plano", "/api/admin", "/api/sales/sync"];
 app.use("/*", async (c, next) => {
 	if (c.get("auth").bloqueado && !LIBERADO_SEM_PAGAR.some((p) => c.req.path.startsWith(p))) {
-		throw new HTTPException(402, { message: "Loja bloqueada por falta de pagamento. O gerente regulariza em Configurações › Plano." });
+		throw new HTTPException(402, { message: "Loja bloqueada por falta de pagamento. O gerente regulariza em engrenagem › Plano e adicionais." });
 	}
 	await next();
 });

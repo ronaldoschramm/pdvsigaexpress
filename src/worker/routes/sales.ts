@@ -52,7 +52,7 @@ const saleSchema = z.object({
 });
 type Sale = z.infer<typeof saleSchema>;
 
-const SEM_NFCE = "O plano da loja não emite NFC-e. Faça a venda como gerencial ou mude para um plano com NFC-e (Configurações › Plano).";
+const SEM_NFCE = "O plano da loja não emite NFC-e. Faça a venda como gerencial ou mude para um plano com NFC-e (engrenagem › Plano e adicionais).";
 
 const itemTotal = (i: Sale["itens"][number]) => Math.round((i.precoCent * i.qtdMilesimos) / 1000) - i.descontoCent;
 

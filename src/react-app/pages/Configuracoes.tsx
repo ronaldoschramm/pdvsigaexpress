@@ -6,8 +6,6 @@ import PersonalizarCupom from "./PersonalizarCupom";
 import ProximaNfce from "./ProximaNfce";
 import Inutilizacao from "./Inutilizacao";
 import ImpressoraConfig from "./ImpressoraConfig";
-import PlanoLoja from "./PlanoLoja";
-import Adicionais from "../components/Adicionais";
 import PixAutomatico from "../components/PixAutomatico";
 import { normalizarChavePix } from "../lib/pix";
 import { cabecalhoLoja, telefoneFmt } from "../lib/cupomLoja";
@@ -87,10 +85,6 @@ export default function Configuracoes({ onSalvo }: { onSalvo: () => void }) {
 
 	return (
 		<div className="h-full overflow-auto p-2 sm:p-3">
-			<div className="mx-auto mb-4 max-w-2xl">
-				<PlanoLoja onMudou={onSalvo} />
-				<div className="mt-4"><Adicionais onMudou={onSalvo} /></div>
-			</div>
 			<form key={JSON.stringify(t)} onSubmit={salvar} className="mx-auto max-w-2xl space-y-4">
 				<section className="space-y-2 rounded-xl bg-white p-5 shadow">
 					<h2 className="text-lg font-semibold">Loja</h2>
@@ -127,7 +121,7 @@ export default function Configuracoes({ onSalvo }: { onSalvo: () => void }) {
 									<input type="radio" name="ambiente" value={a.v} defaultChecked={t.ambiente === a.v} disabled={bloqueado} />
 									<span>
 										<strong>{a.t}</strong>
-										<span className="block text-xs text-slate-500">{bloqueado ? "Disponível depois de assinar um plano (Configurações › Plano). No teste grátis, use Treino ou Homologação." : a.d}</span>
+										<span className="block text-xs text-slate-500">{bloqueado ? "Disponível depois de assinar um plano (engrenagem › Plano e adicionais). No teste grátis, use Treino ou Homologação." : a.d}</span>
 									</span>
 								</label>
 							);

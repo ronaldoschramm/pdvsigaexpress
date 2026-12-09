@@ -68,7 +68,7 @@ function Barra({ usado, limite, rotulo }: { usado: number; limite: number; rotul
 	);
 }
 
-/** Configurações › Plano: plano atual, uso do mês e comparação dos planos. */
+/** engrenagem › Plano e adicionais: plano atual, uso do mês e comparação dos planos. */
 export default function PlanoLoja({ onMudou }: { onMudou?: () => void }) {
 	const [d, setD] = useState<Resposta | null>(null);
 	const [erro, setErro] = useState("");

@@ -160,4 +160,4 @@ export const podeCancelarNfe = (autorizadoEm: string | null, agora = Date.now())
 	!!autorizadoEm && agora - Date.parse(autorizadoEm) <= PRAZO_CANCELAMENTO_NFE_H * 3600e3;
 
 export const MSG_SEM_NOTAS_NFE =
-	"As notas do plano deste mês acabaram (NFC-e, NF-e e NFS-e somam na mesma franquia) e não há notas avulsas. O gerente compra mais notas em Configurações › Plano (Pix, liberação na hora) e depois emite esta NF-e.";
+	"As notas do plano deste mês acabaram (NFC-e, NF-e e NFS-e somam na mesma franquia) e não há notas avulsas. O gerente compra mais notas em engrenagem › Plano e adicionais (Pix, liberação na hora) e depois emite esta NF-e.";

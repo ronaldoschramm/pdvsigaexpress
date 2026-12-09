@@ -10,7 +10,7 @@ interface Compra { id: string; quantidade: number; valorCent: number; status: st
 
 const data = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) : "");
 
-/** Configurações › Plano: notas avulsas (franquia acabou → compra pacote por Pix, liberado na hora). */
+/** engrenagem › Plano e adicionais: notas avulsas (franquia acabou → compra pacote por Pix, liberado na hora). */
 export default function NotasAvulsas() {
 	const [d, setD] = useState<Resposta | null>(null);
 	const [compra, setCompra] = useState<Compra | null>(null);

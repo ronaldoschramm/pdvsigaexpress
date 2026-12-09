@@ -91,10 +91,10 @@ export async function ativarLote(db: D1Database, tenantId: string, loteId: strin
 
 /** Teste grátis: só Treino e Homologação. */
 export const MSG_TESTE_PRODUCAO =
-	"Loja em teste grátis: notas fiscais em produção só depois de assinar um plano (Configurações › Plano). Durante o teste, use o modo Treino ou Homologação.";
+	"Loja em teste grátis: notas fiscais em produção só depois de assinar um plano (engrenagem › Plano e adicionais). Durante o teste, use o modo Treino ou Homologação.";
 
 export const MSG_SEM_NOTAS =
-	"As NFC-e do plano deste mês acabaram e não há notas avulsas: a venda ficou registrada como GERENCIAL (sem valor fiscal). O gerente compra mais notas em Configurações › Plano (Pix, liberação na hora); depois, emita a nota em Últimas vendas (F10) › Pendências › Converter em NFC-e.";
+	"As NFC-e do plano deste mês acabaram e não há notas avulsas: a venda ficou registrada como GERENCIAL (sem valor fiscal). O gerente compra mais notas em engrenagem › Plano e adicionais (Pix, liberação na hora); depois, emita a nota em Últimas vendas (F10) › Pendências › Converter em NFC-e.";
 
 /** Referência do Asaas para a cobrança de um pacote (o webhook reconhece por ela). */
 export const refPacote = (tenantId: string, loteId: string) => `${tenantId}:nfce:${loteId}`;
