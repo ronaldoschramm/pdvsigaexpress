@@ -183,4 +183,8 @@ r = await G("/compras/sefaz/ativar", { body: {} });
 ok(r.status === 409 && /modo treino/.test(r.json.erro ?? ""), `modo treino não liga a busca (${r.status} ${r.json.erro})`);
 ok((await G("/compras/sefaz/buscar", { method: "POST" })).status === 409, "buscar com a busca desligada é recusado");
 ok((await G("/compras/sefaz/notas/35261212345678000195550010000012341000012345/xml")).status === 404, "XML de nota que não existe: 404");
+ok((await G("/compras/sefaz/xmls?mes=2026-13")).status === 400, "pacote de XML: mês inválido recusado");
+r = await G("/compras/sefaz/xmls/preparar?mes=2026-12", { method: "POST" });
+ok(r.status === 200 && r.json.faltam === 0 && (await G("/compras/sefaz/xmls?mes=2026-12")).json.arquivos.length === 0 && (await G("/compras/sefaz/xmls/notas?mes=2026-12")).json.notas.length === 0, "pacote de XML de um mês sem notas: vazio");
+ok((await O("/compras/sefaz/xmls?mes=2026-12")).status === 403, "operador não baixa o pacote de XML");
 ok((await G("/compras/sefaz/notas/35261212345678000195550010000012341000012345/manifestar", { body: { tipo: "NAO_REALIZADA", justificativa: "curta" } })).status === 422, "não realizada exige justificativa de 15 letras");

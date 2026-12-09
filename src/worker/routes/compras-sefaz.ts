@@ -180,6 +180,12 @@ export async function confirmarAoImportar(env: Env, tenantId: string, chave: str
 	await registrarManifestacao(env, tdb, loja, chave, "CONFIRMACAO", null, userId).catch((e) => console.error("confirmar ao importar", chave, e));
 }
 
+/** Mês no formato AAAA-MM (pacote de XML). */
+function mesValido(m: string | undefined): string {
+	if (!m || !/^\d{4}-(0[1-9]|1[0-2])$/.test(m)) throw new HTTPException(400, { message: "Informe o mês (AAAA-MM)" });
+	return m;
+}
+
 const certSchema = z.object({
 	arquivoBase64: z.string().min(100, "Arquivo do certificado vazio").max(200_000, "Arquivo grande demais para um certificado A1"),
 	senha: z.string().min(1, "Informe a senha do certificado").max(100),
@@ -298,6 +304,68 @@ export const comprasSefazRoutes = new Hono<AppEnv>()
 		await c.env.FILES.put(key, xml, { httpMetadata: { contentType: "application/xml" } });
 		await tdb.run("UPDATE compras_sefaz_notas SET xml_r2_key = ?3 WHERE tenant_id = ?1 AND chave = ?2", chave, key);
 		return new Response(xml, { headers: { "content-type": "application/xml; charset=utf-8", "content-disposition": `attachment; filename="${chave}.xml"` } });
+	})
+
+	// ----- pacote do mês (Baixar todos os XML) -----
+	/** Garante a cópia no R2 dos XML completos do mês (em lotes; o 1º download na ACBr é grátis). */
+	.post("/xmls/preparar", async (c) => {
+		const mes = mesValido(c.req.query("mes"));
+		const tdb = c.get("tdb");
+		const faltando = await tdb.all<{ chave: string; acbr_doc_id: string; autorizada_em: string | null }>(
+			`SELECT chave, acbr_doc_id, autorizada_em FROM compras_sefaz_notas
+			  WHERE tenant_id = ?1 AND substr(autorizada_em, 1, 7) = ?2 AND completa = 1 AND acbr_doc_id IS NOT NULL AND xml_r2_key IS NULL`,
+			mes,
+		);
+		if (!faltando.length) return c.json({ baixados: 0, faltam: 0, falhas: [] });
+		const loja = (await tdb.tenant<LojaDist>(COLS_LOJA))!;
+		const api = clienteDist(c.env, loja.ambiente);
+		if (!api) return c.json({ baixados: 0, faltam: faltando.length, falhas: faltando.map((n) => n.chave) });
+		let baixados = 0;
+		const falhas: string[] = [];
+		for (const n of faltando.slice(0, 15)) {
+			const xml = await baixarXml(api, n.acbr_doc_id).catch(() => null);
+			if (!xml) {
+				falhas.push(n.chave);
+				continue;
+			}
+			const key = `${c.get("auth").tenantId}/compras-sefaz/${(n.autorizada_em ?? new Date().toISOString()).slice(0, 7)}/${n.chave}.xml`;
+			await c.env.FILES.put(key, xml, { httpMetadata: { contentType: "application/xml" } });
+			await tdb.run("UPDATE compras_sefaz_notas SET xml_r2_key = ?3 WHERE tenant_id = ?1 AND chave = ?2", n.chave, key);
+			baixados++;
+		}
+		return c.json({ baixados, faltam: Math.max(faltando.length - baixados - falhas.length, 0), falhas });
+	})
+
+	/** Os XML guardados do mês, 50 por página. */
+	.get("/xmls", async (c) => {
+		const mes = mesValido(c.req.query("mes"));
+		const pagina = Math.max(0, Number(c.req.query("pagina") ?? 0) || 0);
+		const tdb = c.get("tdb");
+		const notas = await tdb.all<{ chave: string; cancelada: number; xml_r2_key: string }>(
+			`SELECT chave, cancelada, xml_r2_key FROM compras_sefaz_notas
+			  WHERE tenant_id = ?1 AND substr(autorizada_em, 1, 7) = ?2 AND xml_r2_key IS NOT NULL ORDER BY autorizada_em, chave LIMIT 51 OFFSET ?3`,
+			mes, pagina * 50,
+		);
+		const arquivos = [];
+		for (const n of notas.slice(0, 50)) {
+			const obj = await c.env.FILES.get(n.xml_r2_key);
+			if (obj) arquivos.push({ chave: n.chave, cancelada: n.cancelada, xml: await obj.text() });
+		}
+		return c.json({ arquivos, proxima: notas.length > 50 ? pagina + 1 : null });
+	})
+
+	/** Todas as notas do mês (para a planilha-resumo e o LEIA-ME do pacote). */
+	.get("/xmls/notas", async (c) => {
+		const mes = mesValido(c.req.query("mes"));
+		const notas = await c.get("tdb").all(
+			`SELECT n.chave, n.emitente_doc, n.emitente_nome, n.serie, n.numero, n.valor_cent, n.autorizada_em, n.tipo_nfe, n.completa, n.cancelada,
+			        (n.xml_r2_key IS NOT NULL OR n.acbr_doc_id IS NOT NULL) AS tem_xml, n.manifestacao, n.manifestacao_status, n.manifestacao_motivo, n.manifestado_em,
+			        p.importado_em
+			   FROM compras_sefaz_notas n LEFT JOIN purchase_imports p ON p.tenant_id = n.tenant_id AND p.chave = n.chave
+			  WHERE n.tenant_id = ?1 AND substr(n.autorizada_em, 1, 7) = ?2 ORDER BY n.autorizada_em, n.chave`,
+			mes,
+		);
+		return c.json({ notas });
 	})
 
 	/** Manifestação conclusiva: confirmar, desconhecer ou "operação não realizada" (com justificativa). */

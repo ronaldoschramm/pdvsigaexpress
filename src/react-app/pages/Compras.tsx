@@ -3,6 +3,7 @@ import { api, brl, parseCent, type Me, type Product } from "../lib/api";
 import { cabecalhoLoja } from "../lib/cabecalho";
 import { telFmt } from "../lib/clientes";
 import { ImportarNfe, type ProdutoEstoque } from "./Estoque";
+import { criarZip } from "../lib/zip";
 
 /** Adicional Compras: sugestão de compra, pedidos, recebimento com conferência, fornecedores e preços sugeridos. */
 
@@ -156,6 +157,8 @@ function NotasSefaz() {
 	const [cert, setCert] = useState<{ arquivo: File | null; senha: string }>({ arquivo: null, senha: "" });
 	const [entrada, setEntrada] = useState<{ xml: string; produtos: ProdutoEstoque[] } | null>(null);
 	const [manif, setManif] = useState<NotaSefaz | null>(null);
+	const [mesZip, setMesZip] = useState(() => hojeBr().slice(0, 7));
+	const [progresso, setProgresso] = useState("");
 
 	const carregar = useCallback(() => {
 		api<SituacaoSefaz>("/compras/sefaz").then(setD).catch((e) => setMsg({ ok: false, texto: (e as Error).message }));
@@ -208,6 +211,70 @@ function NotasSefaz() {
 			a.click();
 			setTimeout(() => URL.revokeObjectURL(url), 1000);
 		});
+
+	/** Pacote .zip com os XML das notas de compra do mês (para o contador), com planilha-resumo e LEIA-ME. */
+	async function baixarTodos() {
+		setMsg(null);
+		try {
+			// 1) garante a cópia de cada XML no PDV (baixa do ambiente criptografado em lotes; o 1º download é grátis)
+			let falhas: string[] = [];
+			for (let i = 0; i < 100; i++) {
+				setProgresso("Buscando os XML…");
+				const r = await api<{ baixados: number; faltam: number; falhas: string[] }>(`/compras/sefaz/xmls/preparar?mes=${mesZip}`, { method: "POST" });
+				falhas = r.falhas;
+				if (!r.faltam || !r.baixados) break;
+			}
+			// 2) junta os XML guardados
+			const arquivos: { chave: string; cancelada: number; xml: string }[] = [];
+			for (let pagina: number | null = 0; pagina !== null; ) {
+				setProgresso(`Juntando XML… ${arquivos.length}`);
+				const r: { arquivos: typeof arquivos; proxima: number | null } = await api(`/compras/sefaz/xmls?mes=${mesZip}&pagina=${pagina}`);
+				arquivos.push(...r.arquivos);
+				pagina = r.proxima;
+			}
+			const lista = (await api<{ notas: NotaSefaz[] }>(`/compras/sefaz/xmls/notas?mes=${mesZip}`)).notas;
+			if (!lista.length) return setMsg({ ok: false, texto: "Nenhuma nota de compra neste mês." });
+			// 3) monta o .zip
+			const reais = (c: number | null) => (c == null ? "" : (c / 100).toFixed(2).replace(".", ","));
+			const sit = (n: NotaSefaz) => (n.cancelada ? "Cancelada pelo fornecedor" : n.importado_em ? "Entrada dada" : n.completa ? "Sem entrada" : "Só resumo (sem XML)");
+			const resumo = "﻿" + [
+				"Data;Fornecedor;CNPJ/CPF;Série;Número;Chave de acesso;Valor (R$);Situação;Manifestação",
+				...lista.map((n) => [dataBr(n.autorizada_em), (n.emitente_nome ?? "").replace(/;/g, ","), n.emitente_doc ?? "", n.serie ?? "", n.numero ?? "", `'${n.chave}`, reais(n.valor_cent), sit(n), n.manifestacao ? MANIF[n.manifestacao] : ""].join(";")),
+			].join("\r\n");
+			const comXml = new Set(arquivos.map((a) => a.chave));
+			const semXml = lista.filter((n) => !comXml.has(n.chave));
+			const leia = [
+				`Notas de compra (NF-e recebidas) de ${mesZip.split("-").reverse().join("/")}`,
+				"",
+				`Notas no mês: ${lista.length} · ${reais(lista.filter((n) => !n.cancelada).reduce((a, n) => a + (n.valor_cent ?? 0), 0))} reais (sem as canceladas)`,
+				`Canceladas pelo fornecedor: ${lista.filter((n) => n.cancelada).length}`,
+				`XML no pacote: ${arquivos.length} de ${lista.length}`,
+				...(semXml.length ? ["", "Notas sem XML no pacote (a SEFAZ só entregou o resumo, ou o XML não pôde ser obtido):", ...semXml.map((n) => `${n.chave} · ${n.emitente_nome ?? ""}`)] : []),
+				...(falhas.length ? ["", "XML que não puderam ser baixados agora (tente de novo mais tarde):", ...falhas] : []),
+				"",
+				d?.ambiente !== "PRODUCAO" ? "ATENÇÃO: loja fora do ambiente de produção — notas SEM valor fiscal." : "",
+				`Gerado pelo PDV SigaExpress em ${new Date().toLocaleString("pt-BR")}`,
+			].join("\r\n");
+			const zip = criarZip([
+				{ nome: "LEIA-ME.txt", conteudo: leia },
+				{ nome: "resumo-notas-de-compra.csv", conteudo: resumo },
+				...arquivos.map((a) => ({ nome: `${a.cancelada ? "canceladas" : "notas"}/${a.chave}.xml`, conteudo: a.xml })),
+			]);
+			const url = URL.createObjectURL(zip);
+			const el = document.createElement("a");
+			el.href = url;
+			el.download = `notas-compra-${mesZip}.zip`;
+			el.click();
+			setTimeout(() => URL.revokeObjectURL(url), 10_000);
+			setMsg(semXml.length || falhas.length
+				? { ok: false, texto: `Pacote gerado com ${arquivos.length} de ${lista.length} XML. As que faltam estão listadas no LEIA-ME.txt.` }
+				: { ok: true, texto: `Pacote gerado: ${arquivos.length} XML + planilha-resumo. É só enviar o .zip para o contador.` });
+		} catch (e) {
+			setMsg({ ok: false, texto: (e as Error).message });
+		} finally {
+			setProgresso("");
+		}
+	}
 
 	if (!d) return <p className="text-sm text-slate-500">{msg?.texto ?? "Carregando…"}</p>;
 
@@ -275,6 +342,12 @@ function NotasSefaz() {
 				<button disabled={ocupado} onClick={buscar} className={`${btn} bg-slate-900 text-white`}>{ocupado ? "Aguarde…" : "Buscar agora"}</button>
 				<button disabled={ocupado} onClick={() => confirm("Desligar a busca de notas na SEFAZ? As notas já baixadas continuam aqui.") && acao(async () => { await api("/compras/sefaz/desativar", { method: "POST" }); return "Busca desligada."; })}
 					className="text-xs text-slate-500 underline">Desligar</button>
+			</div>
+			<div className={`${card} flex flex-wrap items-center gap-3 text-sm`}>
+				<span className="font-medium">Baixar todos os XML do mês</span>
+				<input type="month" value={mesZip} onChange={(e) => e.target.value && setMesZip(e.target.value)} className="rounded-lg px-2 py-1 ring-1 ring-slate-200" />
+				<button disabled={!!progresso || ocupado} onClick={baixarTodos} className={`${btn} bg-emerald-600 text-white`}>{progresso || "Baixar todos os XML (.zip)"}</button>
+				<span className="text-xs text-slate-500">Um .zip com os XML, uma planilha-resumo e um LEIA-ME, pronto para o contador. Não gasta créditos com notas já baixadas.</span>
 			</div>
 			{msg && <p className={`rounded-xl p-3 text-sm ${msg.ok ? "bg-emerald-50 text-emerald-800" : "bg-red-50 text-red-800"}`}>{msg.texto}</p>}
 			<div className={`${card} overflow-x-auto p-0`}>
