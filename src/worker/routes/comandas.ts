@@ -53,6 +53,24 @@ export const comandasRoutes = new Hono<AppEnv>()
 		return c.json({ comandas });
 	})
 
+	/** Cópia das abertas com os itens, guardada no caixa para receber mesmo sem internet. */
+	.get("/copia", async (c) => {
+		const tdb = c.get("tdb");
+		const agoraIso = agora();
+		const cmds = await tdb.all<Pick<ComandaRow, "id" | "numero" | "nome">>("SELECT id, numero, nome FROM comandas WHERE tenant_id = ?1 AND status IN ('ABERTA', 'NO_CAIXA')");
+		const itens = cmds.length
+			? await tdb.all<Pick<ItemRow, "product_id" | "descricao" | "unidade" | "qtd_milesimos" | "preco_cent"> & { comanda_id: string }>(
+					`SELECT comanda_id, product_id, descricao, unidade, qtd_milesimos, preco_cent FROM comanda_itens
+					  WHERE tenant_id = ?1 AND cancelado_em IS NULL AND comanda_id IN (SELECT value FROM json_each(?2)) ORDER BY comanda_id, seq`,
+					JSON.stringify(cmds.map((x) => x.id)),
+				)
+			: [];
+		return c.json({
+			agora: agoraIso,
+			comandas: cmds.map((x) => ({ ...x, itens: itens.filter((i) => i.comanda_id === x.id).map(({ comanda_id: _, ...i }) => i) })),
+		});
+	})
+
 	.post("/", async (c) => {
 		const d = z.object({ numero: numeroSchema, nome: z.string().trim().max(60).optional().nullable() }).parse(await c.req.json());
 		const tdb = c.get("tdb");

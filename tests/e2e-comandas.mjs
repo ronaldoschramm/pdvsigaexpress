@@ -106,3 +106,25 @@ ok((await M(`/comandas/${c12}`)).status === 404 && (await M("/comandas")).json.c
 ok((await M("/comandas", { body: { numero: 12 } })).status === 201, "cada loja tem a sua numeração");
 const c1M = (await M("/comandas", { body: { numero: 1 } })).json.id;
 ok((await M(`/comandas/${c1M}/itens`, { body: { itens: [{ productId: pastel, qtdMilesimos: 1000 }] } })).status === 400, "não lança produto de outra loja");
+
+// Sem internet: o caixa recebe pela cópia guardada no aparelho
+const c20 = (await G("/comandas", { body: { numero: 20 } })).json.id;
+await G(`/comandas/${c20}/itens`, { body: { itens: [{ productId: pastel, qtdMilesimos: 1000 }] } });
+r = await G("/comandas/copia");
+const copia1 = r.json;
+ok(r.status === 200 && copia1.comandas.find((c) => c.numero === 20)?.itens.length === 1 && copia1.agora, "cópia das comandas abertas com os itens (para o caixa sem internet)");
+const vendaOff = (id, cmd, copiaEm, valor) => ({
+	id, tipo: "GERENCIAL", criadoEm: new Date().toISOString(), customerDoc: null, descontoCent: 0, pediuNota: false, comandaId: cmd, comandaCopiaEm: copiaEm,
+	itens: [{ productId: pastel, qtdMilesimos: 1000, precoCent: 900, descontoCent: 0 }], pagamentos: [{ forma: "DINHEIRO", valorCent: valor, trocoCent: 0 }],
+});
+ok((await G("/sales/sync", { body: { sales: [vendaOff(crypto.randomUUID(), c20, copia1.agora, 900)] } })).json.result[0].ok && (await G(`/comandas/${c20}`)).json.status === "FECHADA", "paga pela cópia, sem nada novo: comanda fechada quando a internet volta");
+
+const c21 = (await G("/comandas", { body: { numero: 21 } })).json.id;
+await G(`/comandas/${c21}/itens`, { body: { itens: [{ productId: pastel, qtdMilesimos: 1000 }] } });
+const copia2 = (await G("/comandas/copia")).json;
+await new Promise((res) => setTimeout(res, 20));
+await W(`/comandas/${c21}/itens`, { body: { itens: [{ productId: suco, qtdMilesimos: 1000 }] } }); // garçom lançou depois da cópia
+ok((await G("/sales/sync", { body: { sales: [vendaOff(crypto.randomUUID(), c21, copia2.agora, 900)] } })).json.result[0].ok, "venda pela cópia registrada");
+r = await G(`/comandas/${c21}`);
+ok(r.json.status === "ABERTA" && r.json.totalCent === 750 && r.json.itens.find((i) => i.descricao === "Pastel de carne")?.cancelado_por === "Pago no caixa sem internet",
+	`lançado depois da cópia: a comanda continua aberta só com o suco para cobrar (${r.json.status} ${r.json.totalCent})`);

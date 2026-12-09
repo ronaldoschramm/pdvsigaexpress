@@ -22,6 +22,8 @@ const saleSchema = z.object({
 	pediuNota: z.boolean().default(false),
 	/** Comanda/mesa fechada por esta venda (adicional Mesas e comandas). */
 	comandaId: z.string().uuid().optional().nullable(),
+	/** Recebida sem internet, pela cópia guardada no caixa: hora (do servidor) dessa cópia. */
+	comandaCopiaEm: z.string().datetime().optional().nullable(),
 	itens: z
 		.array(
 			z.object({
@@ -142,7 +144,27 @@ export const salesRoutes = new Hono<AppEnv>()
 					),
 				),
 			);
-			if (s.comandaId)
+			if (s.comandaId && s.comandaCopiaEm) {
+				// Paga pela cópia offline: se lançaram itens depois dela, a comanda continua aberta só com eles.
+				const novos = "EXISTS (SELECT 1 FROM comanda_itens n WHERE n.tenant_id = ?1 AND n.comanda_id = ?2 AND n.cancelado_em IS NULL AND n.criado_em > ?3)";
+				stmts.push(
+					tdb.prepare(
+						`UPDATE comanda_itens SET cancelado_em = ?4, cancelado_por = 'Pago no caixa sem internet'
+						  WHERE tenant_id = ?1 AND comanda_id = ?2 AND cancelado_em IS NULL AND criado_em <= ?3 AND ${novos}
+						    AND EXISTS (SELECT 1 FROM comandas WHERE tenant_id = ?1 AND id = ?2 AND status IN ('ABERTA', 'NO_CAIXA'))`,
+						s.comandaId, s.comandaCopiaEm, s.criadoEm,
+					),
+					tdb.prepare(
+						`UPDATE comandas SET status = 'ABERTA', no_caixa_em = NULL WHERE tenant_id = ?1 AND id = ?2 AND status = 'NO_CAIXA' AND ${novos}`,
+						s.comandaId, s.comandaCopiaEm,
+					),
+					tdb.prepare(
+						`UPDATE comandas SET status = 'FECHADA', sale_id = ?4, fechada_em = ?5, no_caixa_em = NULL
+						  WHERE tenant_id = ?1 AND id = ?2 AND status IN ('ABERTA', 'NO_CAIXA') AND NOT ${novos}`,
+						s.comandaId, s.comandaCopiaEm, s.id, s.criadoEm,
+					),
+				);
+			} else if (s.comandaId)
 				stmts.push(
 					tdb.prepare(
 						"UPDATE comandas SET status = 'FECHADA', sale_id = ?3, fechada_em = ?4, no_caixa_em = NULL WHERE tenant_id = ?1 AND id = ?2 AND status IN ('ABERTA', 'NO_CAIXA')",

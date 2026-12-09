@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, brl, parseCent, type Me, type Product, semNfce } from "../lib/api";
+import { api, ApiError, brl, parseCent, type Me, type Product, semNfce } from "../lib/api";
 import { enfileirar, lerFila, sincronizar, type VendaLocal } from "../lib/fila";
 import { kvGet, kvSet } from "../lib/idb";
 import Cupom, { type CupomDados } from "../components/Cupom";
@@ -32,6 +32,9 @@ const FORMAS: { forma: Forma; rotulo: string; tecla: string }[] = [
 	{ forma: "CREDITO", rotulo: "Crédito", tecla: "C" },
 	{ forma: "FIADO", rotulo: "Fiado", tecla: "F" },
 ];
+
+interface ItemCopia { product_id: string; descricao: string; unidade: string; qtd_milesimos: number; preco_cent: number; cancelado_em?: string | null }
+interface CopiaComandas { agora: string; comandas: { id: string; numero: number; nome: string | null; itens: ItemCopia[] }[] }
 
 const brutoItem = (i: ItemCarrinho) => Math.round((i.precoCent * i.qtdMilesimos) / 1000);
 const subtotalItem = (i: ItemCarrinho) => brutoItem(i) - i.descontoCent;
@@ -90,7 +93,22 @@ export default function Pdv({ me }: { me: Me }) {
 	const [descontoCent, setDescontoCent] = useState(0);
 	const temComandas = !!me.modulos?.includes("COMANDAS");
 	/** Comanda/mesa carregada para receber (adicional Mesas e comandas). */
-	const [comanda, setComanda] = useState<{ id: string; numero: number; nome: string | null } | null>(null);
+	const [comanda, setComanda] = useState<{ id: string; numero: number; nome: string | null; copiaEm?: string } | null>(null);
+	/** Cópia das comandas abertas guardada no aparelho (a cada 30 s), para receber mesmo sem internet. */
+	const chaveCopia = `comandas:${tenantId}`;
+	const atualizarCopia = useCallback(async () => {
+		if (!temComandas) return;
+		try {
+			await kvSet(chaveCopia, await api<CopiaComandas>("/comandas/copia"));
+		} catch {
+			/* sem internet: fica a última cópia */
+		}
+	}, [temComandas, chaveCopia]);
+	useEffect(() => {
+		void atualizarCopia();
+		const t = setInterval(() => void atualizarCopia(), 30_000);
+		return () => clearInterval(t);
+	}, [atualizarCopia]);
 	const [modal, setModal] = useState<null | "comanda" | "cpf" | "desconto" | "qtd" | "vendas" | "caixa" | "fiado" | { pagar: "GERENCIAL" | "FISCAL" }>(null);
 	const { clientes, atualizar: atualizarClientes, guardar: guardarCliente } = useClientes(tenantId);
 	const [recibo, setRecibo] = useState<Recibo | null>(null);
@@ -184,11 +202,26 @@ export default function Pdv({ me }: { me: Me }) {
 			setAviso({ tipo: "erro", texto: "Finalize ou cancele a venda atual antes de abrir uma comanda." });
 			return;
 		}
+		let r: { id: string; numero: number; nome: string | null; itens: ItemCopia[] };
+		let copiaEm: string | undefined;
 		try {
-			const r = await api<{ id: string; numero: number; nome: string | null; itens: { product_id: string; descricao: string; unidade: string; qtd_milesimos: number; preco_cent: number; cancelado_em: string | null }[] }>(
-				"/comandas/caixa",
-				{ method: "POST", body: { numero } },
-			);
+			r = await api<typeof r>("/comandas/caixa", { method: "POST", body: { numero } });
+		} catch (e) {
+			if (e instanceof ApiError) {
+				setAviso({ tipo: "erro", texto: e.message });
+				return focar();
+			}
+			// Sem conexão: usa a cópia guardada no aparelho
+			const copia = await kvGet<CopiaComandas>(chaveCopia);
+			const achada = copia?.comandas.find((x) => x.numero === numero);
+			if (!copia || !achada || !achada.itens.length) {
+				setAviso({ tipo: "erro", texto: `Sem internet e a comanda ${numero} não está na cópia guardada neste caixa. Lance os itens à mão e, quando a internet voltar, peça ao gerente para cancelar a comanda.` });
+				return focar();
+			}
+			r = achada;
+			copiaEm = copia.agora;
+		}
+		{
 			const porId = new Map(produtos.map((p) => [p.id, p]));
 			setCarrinho(
 				r.itens
@@ -200,11 +233,13 @@ export default function Pdv({ me }: { me: Me }) {
 						descontoCent: 0,
 					})),
 			);
-			setComanda({ id: r.id, numero: r.numero, nome: r.nome });
+			setComanda({ id: r.id, numero: r.numero, nome: r.nome, copiaEm });
 			setSel(-1);
-			setAviso({ tipo: "info", texto: `Comanda ${r.numero} no caixa. Esc devolve a comanda sem receber.` });
-		} catch (e) {
-			setAviso({ tipo: "erro", texto: navigator.onLine ? (e as Error).message : "Sem internet: as comandas precisam de conexão. O caixa continua vendendo normalmente." });
+			setAviso(
+				copiaEm
+					? { tipo: "info", texto: `Sem internet: comanda ${r.numero} pela cópia das ${new Date(copiaEm).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}. O que foi lançado depois disso continua na comanda para cobrar quando a internet voltar.` }
+					: { tipo: "info", texto: `Comanda ${r.numero} no caixa. Esc devolve a comanda sem receber.` },
+			);
 		}
 		focar();
 	}
@@ -234,6 +269,7 @@ export default function Pdv({ me }: { me: Me }) {
 			descontoCent,
 			pediuNota: false,
 			comandaId: comanda?.id ?? null,
+			comandaCopiaEm: comanda?.copiaEm ?? null,
 			itens: carrinho.map((i) => ({ productId: i.product.id, qtdMilesimos: i.qtdMilesimos, precoCent: i.precoCent, descontoCent: i.descontoCent })),
 			pagamentos,
 		};
