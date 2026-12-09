@@ -25,15 +25,7 @@ const TEXTO: Record<string, { titulo: string; itens: string[] }> = {
 			"Custo médio atualizado sozinho, com o frete rateado",
 			"Preço de venda sugerido quando o custo sobe (você aprova)",
 			"Fornecedores, histórico de compras e contas a pagar no Financeiro",
-		],
-	},
-	SEFAZ_AUTO: {
-		titulo: "Busca automática de notas na SEFAZ",
-		itens: [
-			"As NF-e de compra emitidas contra o seu CNPJ chegam sozinhas, uma vez por dia",
-			"O XML completo fica guardado, pronto para dar entrada no estoque",
-			"Você não precisa lembrar de clicar em \"Buscar agora\"",
-			"Funciona junto com o adicional Compras",
+			"NF-e de compra emitidas contra o seu CNPJ buscadas na SEFAZ sozinhas, 1x por dia, com o XML guardado (depois de contratar; no teste, pelo botão \"Buscar agora\")",
 		],
 	},
 	OS: {

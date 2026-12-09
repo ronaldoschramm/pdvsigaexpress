@@ -9,7 +9,7 @@ import { criarZip } from "../lib/zip";
 
 type Aba = "sugestao" | "pedidos" | "receber" | "sefaz" | "fornecedores" | "precos" | "relatorio" | "config";
 type StatusPedido = "RASCUNHO" | "ENVIADO" | "PARCIAL" | "RECEBIDO" | "CANCELADO";
-interface Config { margemPct: number; diasCobertura: number; operadorVeCusto: boolean; veCusto: boolean; modulos: string[]; loja: { nome: string; cnpj: string } }
+interface Config { margemPct: number; diasCobertura: number; operadorVeCusto: boolean; veCusto: boolean; modulos: string[]; loja: { nome: string; cnpj: string }; buscaAutomatica?: boolean }
 interface Fornecedor {
 	id: string; documento: string | null; nome: string; contato: string | null; telefone: string | null; email: string | null; prazo_dias: number | null;
 	condicao: string | null; obs: string | null; ativo: number; produtos?: number; ultima_compra?: string | null;
@@ -287,7 +287,7 @@ function NotasSefaz() {
 					(com conferência do pedido, custo médio e contas a pagar). Sem pedir o XML ao fornecedor.
 				</p>
 				<ul className="list-disc space-y-1 pl-5 text-slate-600">
-					<li>{d.intervaloHoras ? <>Busca sozinha a cada {d.intervaloHoras} hora(s)</> : <>Busca só quando você clicar em "Buscar agora" (automática desligada)</>}. A busca automática é o adicional "Busca automática de notas na SEFAZ" (Configurações › Adicionais). A SEFAZ permite no máximo uma busca por hora.</li>
+					<li>{d.intervaloHoras ? <>Busca sozinha a cada {d.intervaloHoras} hora(s)</> : <>Busca só quando você clicar em "Buscar agora" (automática desligada)</>}. A busca automática (1x por dia) vem com o Compras contratado; no teste grátis é só pelo botão. A SEFAZ permite no máximo uma busca por hora.</li>
 					<li>A "Ciência da operação" é dada automaticamente, para liberar o XML completo. Ao dar entrada, a operação é confirmada na SEFAZ.</li>
 					<li>A SEFAZ guarda as notas por pouco tempo: só vêm as dos últimos meses.</li>
 					<li>Precisa do certificado digital A1 da loja.</li>
@@ -1130,7 +1130,7 @@ function Configuracao({ cfg, onSalvo }: { cfg: Config; onSalvo: () => void }) {
 	const [margem, setMargem] = useState(String(cfg.margemPct).replace(".", ","));
 	const [dias, setDias] = useState(String(cfg.diasCobertura));
 	const [operador, setOperador] = useState(cfg.operadorVeCusto);
-	const auto = !!cfg.modulos?.includes("SEFAZ_AUTO");
+	const auto = !!cfg.buscaAutomatica;
 	const [msg, setMsg] = useState("");
 	return (
 		<div className={`${card} max-w-xl space-y-3`}>
@@ -1142,8 +1142,8 @@ function Configuracao({ cfg, onSalvo }: { cfg: Config; onSalvo: () => void }) {
 			<div className="text-sm">Notas na SEFAZ
 				<span className="block text-xs text-slate-500">
 					{auto
-						? <>Busca automática ligada (adicional): as notas de compra chegam sozinhas, uma vez por dia. Quando chega o resumo de uma nota, a próxima busca vem em 1 hora para trazer o XML. Você também pode clicar em "Buscar agora" (no máximo 1 vez por hora).</>
-						: <>As notas são buscadas quando você clica em "Buscar agora" (Compras › Notas na SEFAZ), no máximo 1 vez por hora. Para recebê-las sozinhas todo dia, contrate o adicional "Busca automática de notas na SEFAZ" em Configurações › Adicionais.</>}
+						? <>Busca automática ligada: as notas de compra chegam sozinhas, uma vez por dia. Quando chega o resumo de uma nota, a próxima busca vem em 1 hora para trazer o XML. Você também pode clicar em "Buscar agora" (no máximo 1 vez por hora).</>
+						: <>As notas são buscadas quando você clica em "Buscar agora" (Compras › Notas na SEFAZ), no máximo 1 vez por hora. No teste grátis a busca é só pelo botão: ao contratar o Compras, as notas passam a chegar sozinhas todo dia.</>}
 				</span>
 			</div>
 			<button onClick={() => api("/compras/config", { method: "PUT", body: { margemPct: Number(margem.replace(",", ".")) || 0, diasCobertura: Number(dias) || 30, operadorVeCusto: operador } }).then(() => { setMsg("Configuração salva."); onSalvo(); }).catch((e) => setMsg((e as Error).message))} className={`${btn} bg-slate-900 text-white`}>Salvar</button>

@@ -21,7 +21,7 @@ export const INTERVALO_HORAS = 24;
 export const INTERVALOS = [0, 1, 2, 4, 6, 12, 24] as const;
 
 /**
- * Horas entre as buscas automáticas: só com o adicional SEFAZ_AUTO (sem ele, 0 = só pelo botão).
+ * Horas entre as buscas automáticas: só com o Compras contratado (no teste ou sem ele, 0 = só pelo botão).
  * O intervalo salvo na loja é o que a administração escolheu; 0 = o padrão.
  */
 export const intervaloEfetivo = (temAdicional: boolean, salvo: number | null | undefined) => (temAdicional ? (salvo && salvo > 0 ? salvo : INTERVALO_HORAS) : 0);

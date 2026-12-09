@@ -25,6 +25,17 @@ export async function modulosDaLoja(db: D1Database, tenantId: string, hoje = hoj
 	return results.filter((m) => moduloLiberado(m, hoje)).map((m) => m.modulo as CodigoModulo);
 }
 
+/** Busca automática das notas na SEFAZ: vem no Compras contratado (pago ou cortesia), não no teste grátis. */
+export async function buscaAutomatica(db: D1Database, tenantId: string): Promise<boolean> {
+	return !!(await db.prepare("SELECT 1 FROM tenant_modulos WHERE tenant_id = ?1 AND modulo = 'COMPRAS' AND status IN ('ATIVO','CORTESIA')").bind(tenantId).first());
+}
+
+/** Lojas com o Compras contratado (rotina da busca automática na SEFAZ). */
+export async function lojasComBuscaAutomatica(db: D1Database): Promise<string[]> {
+	const { results } = await db.prepare("SELECT tenant_id FROM tenant_modulos WHERE modulo = 'COMPRAS' AND status IN ('ATIVO','CORTESIA')").all<{ tenant_id: string }>();
+	return results.map((r) => r.tenant_id);
+}
+
 /** Lojas com o módulo liberado hoje (para as rotinas automáticas). */
 export async function lojasComModulo(db: D1Database, modulo: CodigoModulo, hoje = hojeBrasilia()): Promise<string[]> {
 	const { results } = await db

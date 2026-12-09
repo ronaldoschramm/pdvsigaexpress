@@ -366,7 +366,7 @@ export const adminRoutes = new Hono<AppEnv>()
 		return c.json({ ok: true, cota: await cotaNfce(c.env.DB, id) });
 	})
 	/**
-	 * Intervalo da busca automática de notas na SEFAZ desta loja (adicional SEFAZ_AUTO). Só a administração muda.
+	 * Intervalo da busca automática de notas na SEFAZ desta loja (vem com o Compras contratado). Só a administração muda.
 	 * 0 = o padrão (24 h). A próxima busca passa a contar do novo intervalo, desde a última busca e nunca no passado.
 	 */
 	.put("/lojas/:id/sefaz-intervalo", async (c) => {

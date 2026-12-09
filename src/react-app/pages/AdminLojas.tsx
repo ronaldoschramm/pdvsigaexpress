@@ -66,7 +66,7 @@ function CampoNumero({ valor, placeholder, destaque, onSalvar }: { valor: number
 	);
 }
 
-const NOME_ADICIONAL = { FINANCEIRO: "Financeiro", NOTAS: "NF-e/NFS-e", OS: "Ordem de serviço", COMPRAS: "Compras", SEFAZ_AUTO: "Busca SEFAZ automática" } as const;
+const NOME_ADICIONAL = { FINANCEIRO: "Financeiro", NOTAS: "NF-e/NFS-e", OS: "Ordem de serviço", COMPRAS: "Compras" } as const;
 
 export default function AdminLojas() {
 	const [d, setD] = useState<Resposta | null>(null);
@@ -354,7 +354,7 @@ A assinatura deste adicional será CANCELADA no Asaas (a mensalidade em aberto s
 												<option value="NORMAL:PRESUMIDO">Lucro Presumido</option>
 												<option value="NORMAL:REAL">Lucro Real</option>
 											</select>
-											{(["FINANCEIRO", "NOTAS", "OS", "COMPRAS", "SEFAZ_AUTO"] as const).map((mod) => {
+											{(["FINANCEIRO", "NOTAS", "OS", "COMPRAS"] as const).map((mod) => {
 												const x = l.modulos?.find((m) => m.modulo === mod);
 												const n = NOME_ADICIONAL[mod];
 												const rot = !x || x.status === "CANCELADO" ? `${n}: não` : x.status === "ATIVO" ? `${n}: pago` : x.status === "CORTESIA" ? `${n}: cortesia` : `${n}: teste até ${x.teste_ate?.split("-").reverse().join("/")}`;
@@ -367,7 +367,7 @@ A assinatura deste adicional será CANCELADA no Asaas (a mensalidade em aberto s
 													</select>
 												);
 											})}
-											{l.modulos?.some((m) => m.modulo === "SEFAZ_AUTO" && m.status !== "CANCELADO") && (
+											{l.modulos?.some((m) => m.modulo === "COMPRAS" && (m.status === "ATIVO" || m.status === "CORTESIA")) && (
 												<select
 													value={l.sefaz_dist_intervalo ?? 0}
 													onChange={(e) => ajustar(l, "sefaz-intervalo", { horas: Number(e.target.value) }, `busca automática na SEFAZ a cada ${Number(e.target.value) || 24} h`)}

@@ -37,7 +37,7 @@ ok((await G("/compras/pedidos")).status === 404, "sem o adicional, Compras nem e
 ok((await G("/compras/sefaz")).status === 404, "sem o adicional, a busca de notas na SEFAZ também não existe");
 r = await G("/tenant/modulos");
 const oferta = r.json.modulos.find((m) => m.modulo === "COMPRAS");
-ok(oferta?.nome === "Compras" && oferta.precoCent === 2900 && oferta.testeDias === 7 && oferta.podeTestar, `oferta: Compras R$ 29/mês, 7 dias grátis (${JSON.stringify(oferta)})`);
+ok(oferta?.nome === "Compras" && oferta.precoCent === 3900 && oferta.testeDias === 7 && oferta.podeTestar, `oferta: Compras R$ 39/mês, 7 dias grátis (${JSON.stringify(oferta)})`);
 ok((await G("/tenant/modulos/compras/experimentar", { method: "POST" })).status === 200 && (await G("/auth/me")).json.modulos.includes("COMPRAS"), "teste grátis libera Compras");
 
 // Cadastros
@@ -170,28 +170,21 @@ ok((await B("/compras/recebimentos", { body: { fornecedorId: forn, itens: [{ pro
 // Notas na SEFAZ (a busca real depende do ambiente criptografado; aqui, a loja em modo treino)
 r = await G("/compras/sefaz");
 ok(r.status === 200 && r.json.ativo === false && r.json.ambiente === "SANDBOX" && Array.isArray(r.json.notas) && r.json.notas.length === 0, "situação: busca desligada, sem notas");
-ok(r.json.intervaloHoras === 0, "sem o adicional de busca automática, a busca na SEFAZ é só pelo botão");
+ok(r.json.intervaloHoras === 0 && (await G("/compras/config")).json.buscaAutomatica === false, "no teste grátis do Compras, a busca na SEFAZ é só pelo botão");
 const cfgC = (await G("/compras/config")).json;
 const baseCfg = { margemPct: cfgC.margemPct, diasCobertura: cfgC.diasCobertura, operadorVeCusto: cfgC.operadorVeCusto };
 ok((await G("/compras/config", { method: "PUT", body: { ...baseCfg, sefazIntervaloHoras: 1 } })).status === 200 && (await G("/compras/sefaz")).json.intervaloHoras === 0, "o gerente não muda o intervalo da busca (campo ignorado)");
-// Adicional "Busca automática de notas na SEFAZ": R$ 14, exige o Compras; o intervalo só a administração muda
-r = await G("/tenant/modulos");
-const ofertaAuto = r.json.modulos.find((m) => m.modulo === "SEFAZ_AUTO");
-ok(ofertaAuto?.precoCent === 1400 && ofertaAuto.podeTestar && ofertaAuto.avisos.length === 0, `oferta: busca automática R$ 14/mês (${JSON.stringify(ofertaAuto)})`);
-const S = client();
-await S("/auth/signup", { body: { cnpj: `61234567${sfx}`, razaoSocial: "Loja Sem Compras", uf: "SP", nome: "Sara", email: `sara${sfx}@compras.test`, senha: "senha1234", pin: "1234" } });
-ok((await S("/tenant/modulos")).json.modulos.find((m) => m.modulo === "SEFAZ_AUTO")?.avisos.length === 1, "sem o Compras, a oferta avisa que ele é necessário");
-r = await S("/tenant/modulos/sefaz_auto/experimentar", { method: "POST" });
-ok(r.status === 409 && /Compras/.test(r.json?.erro ?? ""), "sem o Compras, a busca automática não é liberada");
-ok((await G("/tenant/modulos/sefaz_auto/experimentar", { method: "POST" })).status === 200, "loja com Compras testa a busca automática");
-r = await G("/compras/sefaz");
-ok(r.json.intervaloHoras === 24 && (await G("/compras/config")).json.modulos.includes("SEFAZ_AUTO"), "com o adicional: busca automática 1x por dia");
+ok(!(await G("/tenant/modulos")).json.modulos.some((m) => m.modulo === "SEFAZ_AUTO"), "a busca automática não é um adicional separado");
 const idG = (await G("/auth/me")).json.tenant.id;
 ok((await G(`/admin/lojas/${idG}/sefaz-intervalo`, { method: "PUT", body: { horas: 12 } })).status === 403, "gerente não muda o intervalo pela administração");
 const ADM = client();
 if ((await ADM("/auth/login", { body: { email: "admin@pdvsiga.test", senha: "admin-local-1234" } })).status !== 200) {
 	await ADM("/auth/signup", { body: { cnpj: "10101010000110", razaoSocial: "Plataforma SigaExpress", uf: "SP", nome: "Admin", email: "admin@pdvsiga.test", senha: "admin-local-1234", pin: "9090" } });
 }
+// contratado (aqui, cortesia da administração): busca automática 1x por dia, já configurada
+ok((await ADM(`/admin/lojas/${idG}/modulos/compras`, { method: "PUT", body: { acao: "CORTESIA" } })).status === 200, "administração libera o Compras como cortesia");
+r = await G("/compras/sefaz");
+ok(r.json.intervaloHoras === 24 && (await G("/compras/config")).json.buscaAutomatica === true, "Compras contratado: busca automática 1x por dia");
 ok((await ADM(`/admin/lojas/${idG}/sefaz-intervalo`, { method: "PUT", body: { horas: 5 } })).status === 400, "administração: intervalo fora da lista (5 h) recusado");
 ok((await ADM(`/admin/lojas/${idG}/sefaz-intervalo`, { method: "PUT", body: { horas: 12 } })).status === 200 && (await G("/compras/sefaz")).json.intervaloHoras === 12, "administração muda a busca da loja para a cada 12 horas");
 ok((await ADM("/admin/lojas")).json.lojas.find((l) => l.id === idG)?.sefaz_dist_intervalo === 12, "administração vê o intervalo na lista de lojas");

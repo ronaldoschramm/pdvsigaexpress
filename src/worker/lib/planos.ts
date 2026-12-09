@@ -27,11 +27,11 @@ export interface TabelaPlanos {
 	modulos: Record<CodigoModulo, { precoCent: number; testeDias: number }>;
 }
 
-export type CodigoModulo = "FINANCEIRO" | "NOTAS" | "OS" | "COMPRAS" | "SEFAZ_AUTO";
-export const CODIGOS_MODULO: CodigoModulo[] = ["FINANCEIRO", "NOTAS", "OS", "COMPRAS", "SEFAZ_AUTO"];
-export const NOME_MODULO: Record<CodigoModulo, string> = { FINANCEIRO: "Financeiro", NOTAS: "Notas fiscais NF-e e NFS-e", OS: "Ordem de serviço", COMPRAS: "Compras", SEFAZ_AUTO: "Busca automática de notas na SEFAZ" };
+export type CodigoModulo = "FINANCEIRO" | "NOTAS" | "OS" | "COMPRAS";
+export const CODIGOS_MODULO: CodigoModulo[] = ["FINANCEIRO", "NOTAS", "OS", "COMPRAS"];
+export const NOME_MODULO: Record<CodigoModulo, string> = { FINANCEIRO: "Financeiro", NOTAS: "Notas fiscais NF-e e NFS-e", OS: "Ordem de serviço", COMPRAS: "Compras" };
 /** Adicionais já disponíveis para contratar. */
-export const MODULOS_DISPONIVEIS: CodigoModulo[] = ["FINANCEIRO", "NOTAS", "OS", "COMPRAS", "SEFAZ_AUTO"];
+export const MODULOS_DISPONIVEIS: CodigoModulo[] = ["FINANCEIRO", "NOTAS", "OS", "COMPRAS"];
 
 export const PLANOS_PADRAO: TabelaPlanos = {
 	planos: {
@@ -46,9 +46,8 @@ export const PLANOS_PADRAO: TabelaPlanos = {
 		FINANCEIRO: { precoCent: 3900, testeDias: 7 },
 		NOTAS: { precoCent: 2900, testeDias: 7 },
 		OS: { precoCent: 2900, testeDias: 7 },
-		COMPRAS: { precoCent: 2900, testeDias: 7 },
-		/** Busca das notas de entrada na SEFAZ sozinha (1x por dia; o intervalo só a administração muda). Exige o Compras. */
-		SEFAZ_AUTO: { precoCent: 1400, testeDias: 7 },
+		/** Inclui a busca automática das notas de entrada na SEFAZ (1x por dia), só depois de contratado: no teste, só pelo botão. */
+		COMPRAS: { precoCent: 3900, testeDias: 7 },
 	},
 };
 
@@ -78,13 +77,8 @@ export function mesclarTabela(salva: Partial<TabelaPlanos> | null | undefined): 
 		notaExtraCent: salva?.notaExtraCent ?? PLANOS_PADRAO.notaExtraCent,
 		pacotesNfce: salva?.pacotesNfce?.length ? [...salva.pacotesNfce].sort((a, b) => a - b) : PLANOS_PADRAO.pacotesNfce,
 		validadeCreditosDias: salva?.validadeCreditosDias ?? PLANOS_PADRAO.validadeCreditosDias,
-		modulos: {
-			FINANCEIRO: { ...PLANOS_PADRAO.modulos.FINANCEIRO, ...(salva?.modulos?.FINANCEIRO ?? {}) },
-			NOTAS: { ...PLANOS_PADRAO.modulos.NOTAS, ...(salva?.modulos?.NOTAS ?? {}) },
-			OS: { ...PLANOS_PADRAO.modulos.OS, ...(salva?.modulos?.OS ?? {}) },
-			COMPRAS: { ...PLANOS_PADRAO.modulos.COMPRAS, ...(salva?.modulos?.COMPRAS ?? {}) },
-			SEFAZ_AUTO: { ...PLANOS_PADRAO.modulos.SEFAZ_AUTO, ...(salva?.modulos?.SEFAZ_AUTO ?? {}) },
-		},
+		// preço e teste dos adicionais vêm só do código (a Administração › Planos não os edita; o que ficou salvo é cópia antiga)
+		modulos: { ...PLANOS_PADRAO.modulos },
 	};
 }
 

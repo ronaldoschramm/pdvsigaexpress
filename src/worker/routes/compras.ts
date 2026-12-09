@@ -3,7 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import type { AppEnv, AuthCtx } from "../types";
 import { requireGerente } from "../middleware/auth";
-import { modulosDaLoja, requireModulo } from "../lib/modulos";
+import { buscaAutomatica, modulosDaLoja, requireModulo } from "../lib/modulos";
 import { uuid } from "../lib/crypto";
 import type { TenantDb } from "../lib/tenant-db";
 import { hojeBrasilia, somaDias } from "../lib/cobranca";
@@ -229,6 +229,8 @@ export const comprasRoutes = new Hono<AppEnv>()
 			margemPct: l.compras_margem_bp / 100, diasCobertura: l.compras_dias_cobertura, operadorVeCusto: l.compras_operador_custo === 1,
 			veCusto: ehGerente(c) || l.compras_operador_custo === 1, modulos: await modulosDaLoja(c.env.DB, c.get("tdb").tenantId),
 			loja: { nome: l.nome_fantasia || l.razao_social, cnpj: l.cnpj },
+			// busca automática na SEFAZ: vem com o Compras contratado (no teste, só pelo botão)
+			buscaAutomatica: await buscaAutomatica(c.env.DB, c.get("tdb").tenantId),
 		});
 	})
 	.put("/config", requireGerente, async (c) => {
