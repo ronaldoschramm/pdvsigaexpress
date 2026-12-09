@@ -100,3 +100,19 @@ await X("/auth/signup", { body: { cnpj: `97234567${sfx}`, razaoSocial: "Outra Lt
 ok((await X(`/products/grade/${gradeId}/variantes`, { body: { tamanhos: ["XG"] } })).status === 404, "outra loja não mexe na grade");
 r = await X(`/products/grade/${gradeId}`, { method: "PUT", body: { nome: "Hack", ncm: "61091000" } });
 ok(r.status === 404, "outra loja não edita a grade");
+
+// Estoque e relatório agrupados por modelo
+{
+	const hoje = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+	const ggPreta = (await produtos()).find((p) => p.grade_id === gradeId && p.grade_tam === "GG" && p.grade_cor === "Preta");
+	const id2 = crypto.randomUUID();
+	r = await G("/sales/sync", { body: { sales: [{ id: id2, tipo: "GERENCIAL", criadoEm: new Date().toISOString(), itens: [{ productId: ggPreta.id, qtdMilesimos: 2000, precoCent: 6990 }], pagamentos: [{ forma: "DINHEIRO", valorCent: 13980 }] }] } });
+	ok(r.json.result[0].ok, "vende 2 GG Preta");
+	const est = (await G("/estoque")).json.produtos.filter((p) => p.grade_id === gradeId);
+	ok(est.length === 8 && est.every((p) => p.grade_nome === "Camiseta algodão" && "grade_ordem" in p), "estoque traz tamanho/cor de cada combinação");
+	r = await G(`/relatorios?de=${hoje}&ate=${hoje}`);
+	const linha = r.json.produtos.filter((p) => p.grade_id === gradeId);
+	ok(linha.length === 1 && linha[0].descricao === "Camiseta algodão" && linha[0].qtd_milesimos === 3000 && linha[0].total === 5990 + 13980, `mais vendidos soma o modelo (${JSON.stringify(linha)})`);
+	const gv = r.json.gradeVendas.filter((x) => x.grade_id === gradeId);
+	ok(gv.length === 2 && gv.find((x) => x.tam === "GG" && x.cor === "Preta")?.qtd_milesimos === 2000, "vendas por tamanho/cor para a tabela");
+}

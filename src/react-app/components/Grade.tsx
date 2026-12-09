@@ -293,3 +293,57 @@ export function EditarGrade({ variantes, perfis, onSalvo, onFechar }: { variante
 		</form>
 	);
 }
+
+/** Uma casa da tabela tamanho × cor (estoque, vendas…). */
+export interface CelulaGrade { tam: string | null; cor: string | null; ordem: number | null; conteudo: React.ReactNode; classe?: string; onClick?: () => void; titulo?: string }
+
+/** Tabela tamanho × cor na ordem cadastrada (linhas = cores, colunas = tamanhos). Só um eixo vira uma fileira. */
+export function MatrizGrade({ celulas, rodape }: { celulas: CelulaGrade[]; rodape?: { tam?: (t: string) => React.ReactNode; cor?: (c: string) => React.ReactNode } }) {
+	const o = (c: CelulaGrade) => c.ordem ?? 0;
+	const uniq = (l: (string | null)[]) => [...new Map(l.filter((x): x is string => x != null).map((x) => [x.toLowerCase(), x])).values()];
+	const tams = uniq([...celulas].sort((a, b) => Math.floor(o(a) / 1000) - Math.floor(o(b) / 1000)).map((c) => c.tam));
+	const cores = uniq([...celulas].sort((a, b) => (o(a) % 1000) - (o(b) % 1000)).map((c) => c.cor));
+	const achar = (t: string | null, c: string | null) =>
+		celulas.find((x) => (x.tam ?? "").toLowerCase() === (t ?? "").toLowerCase() && (x.cor ?? "").toLowerCase() === (c ?? "").toLowerCase());
+	const casa = (x: CelulaGrade | undefined, k: string) =>
+		!x ? (
+			<span key={k} className="grid min-h-9 place-items-center rounded-lg bg-slate-50 text-xs text-slate-300">—</span>
+		) : x.onClick ? (
+			<button key={k} type="button" onClick={x.onClick} title={x.titulo} className={`min-h-9 rounded-lg px-1 text-sm tabular-nums ring-1 ring-slate-200 hover:ring-emerald-400 ${x.classe ?? "bg-white"}`}>
+				{x.conteudo}
+			</button>
+		) : (
+			<span key={k} title={x.titulo} className={`grid min-h-9 place-items-center rounded-lg px-1 text-sm tabular-nums ring-1 ring-slate-100 ${x.classe ?? "bg-white"}`}>
+				{x.conteudo}
+			</span>
+		);
+	const colunas = tams.length ? tams : [null];
+	const linhas = cores.length ? cores : [null];
+	return (
+		<div className="overflow-x-auto p-1">
+			<div className="grid gap-1.5" style={{ gridTemplateColumns: `minmax(4.5rem,auto) repeat(${colunas.length}, minmax(3rem,1fr))${rodape?.cor ? " minmax(3.5rem,auto)" : ""}` }}>
+				<span />
+				{colunas.map((t) => (
+					<span key={t ?? "-"} className="text-center text-xs font-semibold text-slate-500">{t ?? ""}</span>
+				))}
+				{rodape?.cor && <span className="text-center text-xs font-semibold text-slate-400">Total</span>}
+				{linhas.map((c) => (
+					<div key={c ?? "-"} className="contents">
+						<span className="self-center truncate text-sm font-medium">{c ?? ""}</span>
+						{colunas.map((t) => casa(achar(t, c), `${t}|${c}`))}
+						{rodape?.cor && <span className="self-center text-center text-sm font-semibold tabular-nums text-slate-600">{rodape.cor(c ?? "")}</span>}
+					</div>
+				))}
+				{rodape?.tam && tams.length > 0 && (
+					<>
+						<span className="self-center text-xs font-semibold text-slate-400">Total</span>
+						{tams.map((t) => (
+							<span key={t} className="text-center text-sm font-semibold tabular-nums text-slate-600">{rodape.tam!(t)}</span>
+						))}
+						{rodape?.cor && <span />}
+					</>
+				)}
+			</div>
+		</div>
+	);
+}

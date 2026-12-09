@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, brl, parseCent, parseQtd } from "../lib/api";
+import { MatrizGrade } from "../components/Grade";
 
 export interface ProdutoEstoque {
 	id: string; codigo: string | null; ean: string | null; descricao: string; unidade: string; preco_cent: number;
 	custo_cent: number | null; estoque_milesimos: number | null; estoque_minimo_milesimos: number | null;
+	grade_id?: string | null; grade_nome?: string | null; grade_tam?: string | null; grade_cor?: string | null; grade_ordem?: number | null;
 }
 interface Movimento { tipo: string; qtd_milesimos: number; ref: string | null; motivo: string | null; criado_em: string; usuario: string | null }
 interface ItemPrevia {
@@ -31,6 +33,8 @@ export default function Estoque() {
 	const [editando, setEditando] = useState<ProdutoEstoque | null>(null);
 	const [importando, setImportando] = useState(false);
 	const [msg, setMsg] = useState<{ ok: boolean; texto: string } | null>(null);
+	/** Modelos com grade abertos na tabela tamanho × cor. */
+	const [abertas, setAbertas] = useState<Set<string>>(new Set());
 
 	const carregar = () => api<{ produtos: ProdutoEstoque[] }>("/estoque").then((r) => setProdutos(r.produtos)).catch((e) => setMsg({ ok: false, texto: (e as Error).message }));
 	useEffect(() => {
@@ -55,6 +59,20 @@ export default function Estoque() {
 			(filtro === "todos" || (filtro === "controlados" ? p.estoque_milesimos !== null : baixo(p))) &&
 			(!b || `${p.descricao} ${p.codigo ?? ""} ${p.ean ?? ""}`.toLowerCase().includes(b)),
 	);
+	// Grade: uma linha por modelo (a tabela tamanho × cor mostra todas as combinações dele)
+	const todasDaGrade = new Map<string, ProdutoEstoque[]>();
+	for (const p of produtos) if (p.grade_id) todasDaGrade.set(p.grade_id, [...(todasDaGrade.get(p.grade_id) ?? []), p]);
+	const linhas: { p: ProdutoEstoque; grade: ProdutoEstoque[] | null }[] = [];
+	const vistas = new Set<string>();
+	for (const p of lista) {
+		if (!p.grade_id) linhas.push({ p, grade: null });
+		else if (!vistas.has(p.grade_id)) {
+			vistas.add(p.grade_id);
+			linhas.push({ p, grade: todasDaGrade.get(p.grade_id)! });
+		}
+	}
+	const alternar = (id: string) => setAbertas((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+	const soma = (vs: ProdutoEstoque[]) => vs.reduce((a, v) => a + (v.estoque_milesimos ?? 0), 0);
 
 	return (
 		<div className="h-full overflow-auto p-2 sm:p-4">
@@ -106,7 +124,19 @@ export default function Estoque() {
 							</tr>
 						</thead>
 						<tbody className="divide-y divide-slate-100">
-							{lista.map((p) => (
+							{linhas.map(({ p, grade }) =>
+								grade ? (
+									<GradeLinha
+										key={p.grade_id}
+										nome={p.grade_nome ?? p.descricao}
+										vs={grade}
+										aberta={abertas.has(p.grade_id!)}
+										onAlternar={() => alternar(p.grade_id!)}
+										onAjustar={setEditando}
+										baixo={baixo}
+										soma={soma}
+									/>
+								) : (
 								<tr key={p.id} className={baixo(p) ? "bg-amber-50/60" : ""}>
 									<td className="px-4 py-2.5">
 										<div className="font-medium">{p.descricao}</div>
@@ -125,8 +155,9 @@ export default function Estoque() {
 										</button>
 									</td>
 								</tr>
-							))}
-							{!lista.length && (
+								),
+							)}
+							{!linhas.length && (
 								<tr>
 									<td colSpan={5} className="px-4 py-10 text-center text-slate-500">
 										{filtro === "controlados"
@@ -166,6 +197,56 @@ export default function Estoque() {
 				/>
 			)}
 		</div>
+	);
+}
+
+/** Modelo com grade: uma linha com o total e, aberta, a tabela tamanho × cor (clique na casa para ajustar). */
+function GradeLinha({ nome, vs, aberta, onAlternar, onAjustar, baixo, soma }: {
+	nome: string; vs: ProdutoEstoque[]; aberta: boolean; onAlternar: () => void; onAjustar: (p: ProdutoEstoque) => void;
+	baixo: (p: ProdutoEstoque) => boolean; soma: (vs: ProdutoEstoque[]) => number;
+}) {
+	const ctrl = vs.filter((v) => v.estoque_milesimos !== null);
+	const nBaixo = ctrl.filter(baixo).length;
+	const custos = [...new Set(vs.map((v) => v.custo_cent).filter((c): c is number => c !== null))];
+	return (
+		<>
+			<tr className={nBaixo ? "bg-amber-50/60" : ""}>
+				<td className="px-4 py-2.5">
+					<div className="font-medium">
+						{nome} <span className="ml-1 rounded-full bg-violet-100 px-2 py-0.5 text-xs font-normal text-violet-800">grade · {vs.length}</span>
+					</div>
+					<div className="text-xs text-slate-500">{[...new Set(vs.map((v) => v.grade_tam).filter(Boolean))].join(" ")} {[...new Set(vs.map((v) => v.grade_cor).filter(Boolean))].join(", ")}</div>
+				</td>
+				<td className="px-3 py-2.5 text-right font-semibold tabular-nums">
+					{ctrl.length ? `${fmtQtd(soma(ctrl), "UN")} UN` : <span className="font-normal text-slate-400">sem controle</span>}
+				</td>
+				<td className={`px-3 py-2.5 text-right tabular-nums ${nBaixo ? "font-semibold text-amber-700" : "text-slate-600"}`}>{nBaixo ? `${nBaixo} para repor` : "—"}</td>
+				<td className="hidden px-3 py-2.5 text-right tabular-nums text-slate-600 sm:table-cell">{custos.length === 1 ? brl(custos[0]) : custos.length ? "vários" : "—"}</td>
+				<td className="px-4 py-2.5 text-right">
+					<button onClick={onAlternar} className="rounded-lg bg-violet-50 px-3 py-1.5 font-medium text-violet-900 hover:bg-violet-100">{aberta ? "Fechar" : "Ver grade"}</button>
+				</td>
+			</tr>
+			{aberta && (
+				<tr>
+					<td colSpan={5} className="bg-slate-50 px-4 py-3">
+						<MatrizGrade
+							celulas={vs.map((v) => ({
+								tam: v.grade_tam ?? null, cor: v.grade_cor ?? null, ordem: v.grade_ordem ?? null,
+								conteudo: v.estoque_milesimos === null ? <span className="text-xs text-slate-400">s/ controle</span> : fmtQtd(v.estoque_milesimos, "UN"),
+								classe: baixo(v) ? "bg-amber-100 font-bold text-amber-900" : "bg-white font-semibold",
+								titulo: `${v.descricao}${v.estoque_minimo_milesimos !== null ? ` · mínimo ${fmtQtd(v.estoque_minimo_milesimos, "UN")}` : ""} · clique para ajustar`,
+								onClick: () => onAjustar(v),
+							}))}
+							rodape={{
+								tam: (t) => fmtQtd(soma(vs.filter((v) => (v.grade_tam ?? "").toLowerCase() === t.toLowerCase())), "UN"),
+								cor: (c) => fmtQtd(soma(vs.filter((v) => (v.grade_cor ?? "").toLowerCase() === c.toLowerCase())), "UN"),
+							}}
+						/>
+						<p className="mt-1 text-xs text-slate-500">Clique num tamanho/cor para ajustar o estoque, o mínimo ou dar entrada. Em amarelo: no mínimo ou abaixo.</p>
+					</td>
+				</tr>
+			)}
+		</>
 	);
 }
 

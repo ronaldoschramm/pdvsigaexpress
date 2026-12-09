@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { api, brl, type Me } from "../lib/api";
 import { criarZip } from "../lib/zip";
+import { MatrizGrade } from "../components/Grade";
 
 interface Dados {
 	de: string; ate: string;
@@ -12,7 +13,8 @@ interface Dados {
 	porHora: { hora: number; vendas: number; total: number }[];
 	porForma: { forma: string; vendas: number; total: number }[];
 	porOperador: { nome: string; vendas: number; total: number; descontos: number; canceladas: number }[];
-	produtos: { descricao: string; unidade: string; qtd_milesimos: number; total: number; vendas: number }[];
+	produtos: { descricao: string; unidade: string; qtd_milesimos: number; total: number; vendas: number; grade_id?: string | null }[];
+	gradeVendas?: { grade_id: string; tam: string | null; cor: string | null; ordem: number | null; qtd_milesimos: number; total: number }[];
 	devolucoes?: { destino: string; qtd: number; total: number }[];
 }
 const DESTINO: Record<string, string> = { VALE: "Vale-troca", DINHEIRO: "Dinheiro devolvido", ESTORNO: "Estorno cartão/Pix", FIADO: "Abatido do fiado" };
@@ -38,6 +40,8 @@ export default function Relatorios({ me }: { me: Me }) {
 	const [periodo, setPeriodo] = useState(() => ({ de: atalhos()[0][1], ate: atalhos()[0][2] }));
 	const [dados, setDados] = useState<Dados | null>(null);
 	const [erro, setErro] = useState("");
+	/** Modelo com grade aberto na tabela de vendas por tamanho/cor. */
+	const [gradeAberta, setGradeAberta] = useState<string | null>(null);
 
 	useEffect(() => {
 		setErro("");
@@ -160,15 +164,43 @@ export default function Relatorios({ me }: { me: Me }) {
 									<tr><th className="w-8 py-1 font-medium">#</th><th className="font-medium">Produto</th><th className="text-right font-medium">Quantidade</th><th className="text-right font-medium">Vendas</th><th className="text-right font-medium">Total</th></tr>
 								</thead>
 								<tbody>
-									{dados!.produtos.map((p, i) => (
-										<tr key={p.descricao + i} className="border-t border-slate-100">
-											<td className="py-2 text-slate-400 tabular-nums">{i + 1}</td>
-											<td className="font-medium">{p.descricao}</td>
-											<td className="text-right tabular-nums">{qtdFmt(p.qtd_milesimos, p.unidade)}</td>
-											<td className="text-right tabular-nums">{p.vendas}</td>
-											<td className="text-right font-medium tabular-nums">{brl(p.total)}</td>
-										</tr>
-									))}
+									{dados!.produtos.map((p, i) => {
+										const g = p.grade_id ? (dados!.gradeVendas ?? []).filter((x) => x.grade_id === p.grade_id) : [];
+										const aberta = !!p.grade_id && gradeAberta === p.grade_id;
+										const qtd = (l: typeof g) => Math.round(l.reduce((a, x) => a + x.qtd_milesimos, 0) / 1000);
+										return (
+											<Fragment key={p.descricao + i}>
+												<tr className="border-t border-slate-100">
+													<td className="py-2 text-slate-400 tabular-nums">{i + 1}</td>
+													<td className="font-medium">
+														{p.descricao}
+														{g.length > 0 && (
+															<button onClick={() => setGradeAberta(aberta ? null : p.grade_id!)} className="ml-2 rounded-full bg-violet-100 px-2 py-0.5 text-xs font-normal text-violet-800 hover:bg-violet-200">
+																{aberta ? "fechar" : "por tamanho/cor"}
+															</button>
+														)}
+													</td>
+													<td className="text-right tabular-nums">{qtdFmt(p.qtd_milesimos, p.unidade)}</td>
+													<td className="text-right tabular-nums">{p.vendas}</td>
+													<td className="text-right font-medium tabular-nums">{brl(p.total)}</td>
+												</tr>
+												{aberta && (
+													<tr>
+														<td colSpan={5} className="bg-slate-50 px-2 py-3">
+															<MatrizGrade
+																celulas={g.map((x) => ({ tam: x.tam, cor: x.cor, ordem: x.ordem, conteudo: String(Math.round(x.qtd_milesimos / 1000)), titulo: brl(x.total) }))}
+																rodape={{
+																	tam: (t) => qtd(g.filter((x) => (x.tam ?? "").toLowerCase() === t.toLowerCase())),
+																	cor: (c) => qtd(g.filter((x) => (x.cor ?? "").toLowerCase() === c.toLowerCase())),
+																}}
+															/>
+															<p className="mt-1 text-xs text-slate-500">Unidades vendidas de cada tamanho/cor no período (passe o mouse para ver o valor).</p>
+														</td>
+													</tr>
+												)}
+											</Fragment>
+										);
+									})}
 									{!dados!.produtos.length && <tr><td colSpan={5} className="py-6 text-center text-slate-400">Sem vendas no período</td></tr>}
 								</tbody>
 							</table></div>

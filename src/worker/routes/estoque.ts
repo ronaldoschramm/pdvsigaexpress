@@ -57,8 +57,9 @@ export const estoqueRoutes = new Hono<AppEnv>()
 	/** Produtos ativos com o estoque (NULL = sem controle). */
 	.get("/", async (c) => {
 		const produtos = await c.get("tdb").all(
-			`SELECT id, codigo, ean, descricao, unidade, preco_cent, custo_cent, estoque_milesimos, estoque_minimo_milesimos
-			   FROM products WHERE tenant_id = ?1 AND ativo = 1 ORDER BY descricao`,
+			`SELECT id, codigo, ean, descricao, unidade, preco_cent, custo_cent, estoque_milesimos, estoque_minimo_milesimos,
+			        grade_id, grade_nome, grade_tam, grade_cor, grade_ordem
+			   FROM products WHERE tenant_id = ?1 AND ativo = 1 ORDER BY COALESCE(grade_nome, descricao), grade_ordem`,
 		);
 		return c.json({ produtos });
 	})

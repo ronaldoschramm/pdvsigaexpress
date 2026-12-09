@@ -44,7 +44,7 @@ export const relatoriosRoutes = new Hono<AppEnv>()
 		const [ini, fim] = limites(de, ate);
 		const tdb = c.get("tdb");
 		const P = "s.tenant_id = ?1 AND s.criado_em >= ?2 AND s.criado_em < ?3";
-		const [resumo, porDia, porForma, porOperador, porHora, produtos, devolucoes] = await Promise.all([
+		const [resumo, porDia, porForma, porOperador, porHora, produtos, devolucoes, gradeVendas] = await Promise.all([
 			tdb.first<Record<string, number>>(
 				`SELECT COUNT(*) FILTER (WHERE ${ATIVA}) AS vendas,
 				        COALESCE(SUM(total_cent) FILTER (WHERE ${ATIVA}), 0) AS total,
@@ -84,12 +84,15 @@ export const relatoriosRoutes = new Hono<AppEnv>()
 				   FROM sales s WHERE ${P} AND ${ATIVA} GROUP BY hora ORDER BY hora`,
 				ini, fim,
 			),
+			// Mais vendidos: produto com grade soma todos os tamanhos/cores do modelo
 			tdb.all(
-				`SELECT i.descricao, i.unidade, SUM(i.qtd_milesimos) AS qtd_milesimos,
-				        SUM(ROUND(i.preco_cent * i.qtd_milesimos / 1000.0) - i.desconto_cent) AS total, COUNT(DISTINCT i.sale_id) AS vendas
+				`SELECT COALESCE(MAX(p.grade_nome), i.descricao) AS descricao, i.unidade, SUM(i.qtd_milesimos) AS qtd_milesimos,
+				        SUM(ROUND(i.preco_cent * i.qtd_milesimos / 1000.0) - i.desconto_cent) AS total, COUNT(DISTINCT i.sale_id) AS vendas,
+				        p.grade_id
 				   FROM sale_items i JOIN sales s ON s.tenant_id = i.tenant_id AND s.id = i.sale_id
+				   LEFT JOIN products p ON p.tenant_id = i.tenant_id AND p.id = i.product_id
 				  WHERE i.tenant_id = ?1 AND s.criado_em >= ?2 AND s.criado_em < ?3 AND s.${ATIVA}
-				  GROUP BY COALESCE(i.product_id, i.descricao) ORDER BY total DESC LIMIT 50`,
+				  GROUP BY COALESCE(p.grade_id, i.product_id, i.descricao) ORDER BY total DESC LIMIT 50`,
 				ini, fim,
 			),
 			// Trocas e devoluções do período, por destino do valor
@@ -97,8 +100,18 @@ export const relatoriosRoutes = new Hono<AppEnv>()
 				"SELECT destino, COUNT(*) AS qtd, SUM(total_cent) AS total FROM devolucoes WHERE tenant_id = ?1 AND criado_em >= ?2 AND criado_em < ?3 GROUP BY destino ORDER BY total DESC",
 				ini, fim,
 			),
+			// Vendas de cada tamanho/cor dos modelos com grade (para abrir a tabela no relatório)
+			tdb.all(
+				`SELECT p.grade_id, p.grade_tam AS tam, p.grade_cor AS cor, p.grade_ordem AS ordem, SUM(i.qtd_milesimos) AS qtd_milesimos,
+				        SUM(ROUND(i.preco_cent * i.qtd_milesimos / 1000.0) - i.desconto_cent) AS total
+				   FROM sale_items i JOIN sales s ON s.tenant_id = i.tenant_id AND s.id = i.sale_id
+				   JOIN products p ON p.tenant_id = i.tenant_id AND p.id = i.product_id
+				  WHERE i.tenant_id = ?1 AND s.criado_em >= ?2 AND s.criado_em < ?3 AND s.${ATIVA} AND p.grade_id IS NOT NULL
+				  GROUP BY i.product_id`,
+				ini, fim,
+			),
 		]);
-		return c.json({ de, ate, resumo, porDia, porForma, porOperador, porHora, produtos, devolucoes });
+		return c.json({ de, ate, resumo, porDia, porForma, porOperador, porHora, produtos, devolucoes, gradeVendas });
 	})
 
 	/**
