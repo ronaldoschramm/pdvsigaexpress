@@ -32,9 +32,11 @@ const L = client();
 await L("/auth/signup", { body: { cnpj: `91234567${sfx}`, razaoSocial: "Assistência Técnica Ltda", uf: "SP", nome: "Otávio", email: `otavio${sfx}@os.test`, senha: "senha1234", pin: "1234" } });
 ok((await L("/os")).status === 404, "sem o adicional, a OS nem existe (404)");
 r = await L("/tenant/modulos");
-const oferta = r.json.modulos.find((m) => m.modulo === "OS");
-ok(oferta?.nome === "Ordem de serviço" && oferta.precoCent === 2900 && oferta.testeDias === 7 && oferta.podeTestar, `oferta: Ordem de serviço R$ 29/mês, 7 dias grátis (${JSON.stringify(oferta)})`);
-ok((await L("/tenant/modulos/os/experimentar", { method: "POST" })).status === 200 && (await L("/auth/me")).json.modulos.includes("OS"), "teste grátis da OS libera o menu");
+const oferta = r.json.modulos.find((m) => m.modulo === "NOTAS");
+ok(!r.json.modulos.some((m) => m.modulo === "OS"), "a OS não é vendida separada");
+ok(/Ordem de serviço/.test(oferta?.nome ?? "") && oferta.precoCent === 2900 && oferta.testeDias === 7 && oferta.podeTestar, `oferta: pacote Notas + Ordem de serviço R$ 29/mês, 7 dias grátis (${JSON.stringify(oferta)})`);
+ok((await L("/tenant/modulos/os/experimentar", { method: "POST" })).status === 404, "não há teste da OS sozinha");
+ok((await L("/tenant/modulos/notas/experimentar", { method: "POST" })).status === 200 && (await L("/auth/me")).json.modulos.includes("OS"), "teste grátis do pacote de Notas libera o menu da OS");
 
 // Cadastros: cliente, técnico (operador), peça com estoque e serviço
 const cli = (await L("/clientes", { body: { nome: "Maria Souza", telefone: "11987654321", documento: "52998224725" } })).json.cliente;
@@ -140,7 +142,7 @@ quemVe = G;
 ok((await G(`/os/${os3}/cancelar`, { body: { motivo: "Cliente desistiu" } })).status === 200 && (await G(`/os/${os3}`)).json.os.status === "CANCELADA", "gerente cancela com motivo");
 
 // Peças com NFC-e + mão de obra (duas vendas) e NFS-e/NF-e com o adicional de Notas
-ok((await G("/tenant/modulos/notas/experimentar", { method: "POST" })).status === 200, "teste do adicional de Notas");
+ok((await G("/auth/me")).json.modulos.includes("NOTAS"), "pacote de Notas já liberado (NF-e/NFS-e junto com a OS)");
 const os4 = (await G("/os", { body: { customerId: cli.id, objetoTipo: "Celular", modelo: "iPhone 11", defeito: "Tela quebrada de novo", laudo: "Tela substituída e testada" } })).json.id;
 await G(`/os/${os4}/itens`, { method: "PUT", body: { itens, descontoCent: 0 } });
 await G(`/os/${os4}/aprovar`, { body: { por: "Maria", forma: "BALCAO" } });
@@ -173,7 +175,7 @@ ok(r.json.tecnicos.some((t) => t.tecnico === "Téo Técnico"), "relatório por t
 // Outra loja não enxerga
 const M = client();
 await M("/auth/signup", { body: { cnpj: `91234568${sfx}`, razaoSocial: "Outra Loja Ltda", uf: "SP", nome: "Max", email: `max${sfx}@os.test`, senha: "senha1234", pin: "1234" } });
-await M("/tenant/modulos/os/experimentar", { method: "POST" });
+await M("/tenant/modulos/notas/experimentar", { method: "POST" });
 ok((await M(`/os/${os1}`)).status === 404 && (await M("/os")).json.ordens.length === 0, "outra loja não vê as OS");
 const osM = (await M("/os", { body: { customerId: cli.id, objetoTipo: "Celular", defeito: "Cliente de outra loja" } }));
 ok(osM.status === 400, "não abre OS com cliente de outra loja");

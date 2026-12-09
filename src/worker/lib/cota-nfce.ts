@@ -51,6 +51,11 @@ export async function cotaNfce(db: D1Database, tenantId: string, excetoDoc = "")
 export async function consumirNota(db: D1Database, tenantId: string, docId: string): Promise<string | null> {
 	const c = await cotaNfce(db, tenantId, docId);
 	if (c.usadas < c.franquia) return null;
+	return gastarAvulsa(db, tenantId);
+}
+
+/** Gasta 1 nota avulsa (o lote que vence primeiro). Sem nenhuma → null. */
+async function gastarAvulsa(db: D1Database, tenantId: string): Promise<string | null> {
 	const r = await db
 		.prepare(
 			`UPDATE nfce_creditos SET usados = usados + 1
@@ -62,6 +67,13 @@ export async function consumirNota(db: D1Database, tenantId: string, docId: stri
 		.bind(tenantId, new Date().toISOString())
 		.first<{ id: string }>();
 	return r?.id ?? null;
+}
+
+/** Gasta até `n` notas avulsas (notas de fornecedor do Compras além da franquia). Devolve quantas gastou. */
+export async function gastarAvulsas(db: D1Database, tenantId: string, n: number): Promise<number> {
+	let gastas = 0;
+	while (gastas < n && (await gastarAvulsa(db, tenantId))) gastas++;
+	return gastas;
 }
 
 /** Libera um lote pago (webhook do Asaas ou consulta da tela). Idempotente. */

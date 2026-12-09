@@ -4,6 +4,8 @@ import { z } from "zod";
 import type { AppEnv } from "../types";
 import { requireGerente } from "../middleware/auth";
 import { buscaAutomatica, lojasComBuscaAutomatica, requireModulo } from "../lib/modulos";
+import { cotaNfce, gastarAvulsas } from "../lib/cota-nfce";
+import { mesBrasilia, tabelaPlanos } from "../lib/planos";
 import { uuid } from "../lib/crypto";
 import { TenantDb } from "../lib/tenant-db";
 import { AcbrErro, ambienteAcbr, cacheD1, ClienteAcbr, credenciaisAcbr } from "../fiscal/acbr";
@@ -48,6 +50,21 @@ const falhou = (e: unknown): never => {
 	throw new HTTPException(502, { message: `Não foi possível falar com o ambiente criptografado: ${(e as Error).message}` });
 };
 
+/** Notas de fornecedor recebidas no mês (franquia do Compras) e notas avulsas para passar dela. */
+export async function cotaCompras(db: D1Database, tenantId: string) {
+	const { de, ate } = mesBrasilia();
+	const [u, nfce] = await Promise.all([
+		db.prepare("SELECT COUNT(*) AS n FROM compras_sefaz_notas WHERE tenant_id = ?1 AND criado_em >= ?2 AND criado_em < ?3").bind(tenantId, de, ate).first<{ n: number }>(),
+		cotaNfce(db, tenantId),
+	]);
+	const franquia = tabelaPlanos().modulos.COMPRAS.notasMes ?? 120;
+	const usadas = u?.n ?? 0;
+	return { franquia, usadas, avulsas: nfce.saldo, bloqueada: usadas >= franquia && nfce.saldo <= 0 };
+}
+
+export const msgLimiteCompras = (franquia: number) =>
+	`As ${franquia} notas de fornecedor do mês acabaram. A busca volta sozinha no dia 1º; para continuar agora, compre notas avulsas em Configurações › Plano (cada nota de fornecedor usa 1).`;
+
 /**
  * Busca as novidades na SEFAZ e grava as notas. Usada pelo cron e pelo botão "Buscar agora".
  * `manual`: respeita 1 hora desde a última busca; o cron respeita a próxima busca agendada e só roda
@@ -58,6 +75,15 @@ export async function buscarNotasSefaz(env: Env, tenantId: string, manual = fals
 	const agora = Date.now();
 	const auto = await buscaAutomatica(env.DB, tenantId);
 	if (!manual && !auto) return { novas: 0, completas: 0, vazio: true };
+	// franquia de notas de fornecedor do mês: acabou e sem avulsas → não busca (não gasta crédito)
+	const cota = await cotaCompras(env.DB, tenantId);
+	if (cota.bloqueada) {
+		const msg = msgLimiteCompras(cota.franquia);
+		if (manual) throw new HTTPException(409, { message: msg });
+		// cron: tenta de novo em 1 dia (virada do mês ou avulsas compradas)
+		await env.DB.prepare("UPDATE tenants SET sefaz_dist_proxima = ?2, sefaz_dist_erro = ?3 WHERE id = ?1").bind(tenantId, iso(agora + 24 * HORA), msg).run();
+		return { novas: 0, completas: 0, vazio: true };
+	}
 	// reserva a busca (cron e botão ao mesmo tempo não buscam duas vezes); a reserva vira a próxima busca em caso de queda
 	const reserva = await env.DB.prepare(
 		`UPDATE tenants SET sefaz_dist_proxima = ?2 WHERE id = ?1 AND sefaz_dist_ativo = 1
@@ -104,6 +130,13 @@ export async function buscarNotasSefaz(env: Env, tenantId: string, manual = fals
 			}
 		}
 		if (stmts.length) await tdb.batch(stmts);
+		// notas novas além da franquia do mês gastam notas avulsas
+		const novas = notas.filter((n) => !antes.has(n.chave)).length;
+		const excedente = Math.max(0, cota.usadas + novas - Math.max(cota.usadas, cota.franquia));
+		if (excedente) {
+			const gastas = await gastarAvulsas(env.DB, tenantId, excedente);
+			await tdb.run("INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, NULL, 'COMPRAS_NOTAS_AVULSAS', ?1, ?3)", uuid(), JSON.stringify({ excedente, gastas }));
+		}
 
 		// XML completo guardado no R2 (o 1º download na ACBr é grátis, os seguintes não)
 		const semXml = await tdb.all<{ chave: string; acbr_doc_id: string; autorizada_em: string | null }>(
@@ -125,7 +158,7 @@ export async function buscarNotasSefaz(env: Env, tenantId: string, manual = fals
 		await env.DB.prepare("UPDATE tenants SET sefaz_dist_nsu = ?2, sefaz_dist_ultima = ?3, sefaz_dist_proxima = ?4, sefaz_dist_erro = NULL WHERE id = ?1")
 			.bind(tenantId, r.ultimoNsu, iso(agora), proxima)
 			.run();
-		return { novas: notas.filter((n) => !antes.has(n.chave)).length, completas: notas.filter((n) => n.completa).length, vazio: r.vazio, aguardandoXml: aguardando };
+		return { novas, completas: notas.filter((n) => n.completa).length, vazio: r.vazio, aguardandoXml: aguardando };
 	} catch (e) {
 		const msg = e instanceof Error ? e.message : String(e);
 		await env.DB.prepare("UPDATE tenants SET sefaz_dist_ultima = ?2, sefaz_dist_erro = ?3 WHERE id = ?1").bind(tenantId, iso(agora), msg.slice(0, 300)).run();
@@ -212,7 +245,7 @@ export const comprasSefazRoutes = new Hono<AppEnv>()
 	.get("/", async (c) => {
 		const tdb = c.get("tdb");
 		const loja = (await tdb.tenant<LojaDist>(COLS_LOJA))!;
-		const auto = await buscaAutomatica(c.env.DB, tdb.tenantId);
+		const [auto, cota] = await Promise.all([buscaAutomatica(c.env.DB, tdb.tenantId), cotaCompras(c.env.DB, tdb.tenantId)]);
 		const notas = await tdb.all(
 			`SELECT n.chave, n.emitente_doc, n.emitente_nome, n.serie, n.numero, n.valor_cent, n.autorizada_em, n.tipo_nfe, n.completa, n.cancelada,
 			        (n.xml_r2_key IS NOT NULL OR n.acbr_doc_id IS NOT NULL) AS tem_xml, n.manifestacao, n.manifestacao_status, n.manifestacao_motivo, n.manifestado_em,
@@ -229,6 +262,7 @@ export const comprasSefazRoutes = new Hono<AppEnv>()
 			erro: loja.sefaz_dist_erro,
 			// 0 = sem busca automática (Compras em teste: só pelo botão)
 			intervaloHoras: intervaloEfetivo(auto, loja.sefaz_dist_intervalo),
+			cota: { ...cota, mensagem: cota.bloqueada ? msgLimiteCompras(cota.franquia) : null },
 			notas,
 		});
 	})

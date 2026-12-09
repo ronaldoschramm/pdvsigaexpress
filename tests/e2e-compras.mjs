@@ -189,6 +189,25 @@ ok((await ADM(`/admin/lojas/${idG}/sefaz-intervalo`, { method: "PUT", body: { ho
 ok((await ADM(`/admin/lojas/${idG}/sefaz-intervalo`, { method: "PUT", body: { horas: 12 } })).status === 200 && (await G("/compras/sefaz")).json.intervaloHoras === 12, "administração muda a busca da loja para a cada 12 horas");
 ok((await ADM("/admin/lojas")).json.lojas.find((l) => l.id === idG)?.sefaz_dist_intervalo === 12, "administração vê o intervalo na lista de lojas");
 ok((await ADM(`/admin/lojas/${idG}/sefaz-intervalo`, { method: "PUT", body: { horas: 0 } })).status === 200 && (await G("/compras/sefaz")).json.intervaloHoras === 24, "intervalo 0 volta ao padrão (1x por dia)");
+// Franquia de notas de fornecedor: 120 por mês; passou disso e sem avulsas, a busca é recusada (não gasta crédito)
+r = await G("/compras/sefaz");
+ok(r.json.cota?.franquia === 120 && r.json.cota.usadas === 0 && !r.json.cota.bloqueada, `franquia do Compras: 120 notas de fornecedor/mês (${JSON.stringify(r.json.cota)})`);
+{
+	const { execSync } = await import("node:child_process"), fs = await import("node:fs"), os = await import("node:os"), path = await import("node:path");
+	const linhas = [`UPDATE tenants SET sefaz_dist_ativo = 1 WHERE id = '${idG}';`];
+	for (let n = 0; n < 120; n++) linhas.push(`INSERT INTO compras_sefaz_notas (tenant_id, chave) VALUES ('${idG}', '35261200000000000000550010000${String(n).padStart(5, "0")}10000000${String(n % 10)}');`);
+	const arq = path.join(os.tmpdir(), `e2e-compras-${Date.now()}.sql`);
+	fs.writeFileSync(arq, linhas.join("\n"));
+	try { execSync(`npx wrangler d1 execute pdvsigaexpress-db --local --file="${arq}"`, { stdio: "pipe" }); } finally { fs.unlinkSync(arq); }
+}
+r = await G("/compras/sefaz");
+ok(r.json.cota.usadas === 120 && r.json.cota.bloqueada && /120 notas de fornecedor/.test(r.json.cota.mensagem ?? ""), "120 notas no mês e sem avulsas: limite atingido, com aviso");
+r = await G("/compras/sefaz/buscar", { method: "POST" });
+ok(r.status === 409 && /notas avulsas/.test(r.json?.erro ?? ""), `buscar além do limite é recusado sem gastar crédito (${r.status})`);
+await (async () => {
+	const { execSync } = await import("node:child_process");
+	execSync(`npx wrangler d1 execute pdvsigaexpress-db --local --command "DELETE FROM compras_sefaz_notas WHERE tenant_id = '${idG}'; UPDATE tenants SET sefaz_dist_ativo = 0 WHERE id = '${idG}'"`, { stdio: "pipe" });
+})();
 r = await G("/compras/sefaz/ativar", { body: {} });
 ok(r.status === 409 && /modo treino/.test(r.json.erro ?? ""), `modo treino não liga a busca (${r.status} ${r.json.erro})`);
 ok((await G("/compras/sefaz/buscar", { method: "POST" })).status === 409, "buscar com a busca desligada é recusado");

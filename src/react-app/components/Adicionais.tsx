@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, brl } from "../lib/api";
 
-interface Modulo { modulo: string; nome: string; precoCent: number; testeDias: number; status: string | null; testeAte: string | null; liberado: boolean; podeTestar: boolean; avisos?: string[] }
+interface Modulo { modulo: string; nome: string; precoCent: number; testeDias: number; notasMes?: number; status: string | null; testeAte: string | null; liberado: boolean; podeTestar: boolean; avisos?: string[] }
 
 const dataBr = (d: string | null) => (d ? new Date(`${d}T12:00:00Z`).toLocaleDateString("pt-BR", { timeZone: "UTC" }) : "");
 
@@ -28,19 +28,8 @@ const TEXTO: Record<string, { titulo: string; itens: string[] }> = {
 			"NF-e de compra emitidas contra o seu CNPJ buscadas na SEFAZ sozinhas, 1x por dia, com o XML guardado (depois de contratar; no teste, pelo botão \"Buscar agora\")",
 		],
 	},
-	OS: {
-		titulo: "Ordem de serviço",
-		itens: [
-			"Entrada do aparelho ou veículo com comprovante impresso (bobina ou A4)",
-			"Orçamento com serviços e peças, aprovação do cliente e aviso pelo WhatsApp",
-			"Peças reservadas no estoque e baixadas na entrega",
-			"Entrega e recebimento no caixa (dinheiro, Pix, cartão ou fiado)",
-			"Com o adicional de Notas: NFS-e da mão de obra e NF-e/NFC-e das peças",
-			"Relatórios por técnico, tempo médio e peças mais usadas",
-		],
-	},
 	NOTAS: {
-		titulo: "Notas fiscais NF-e e NFS-e",
+		titulo: "Notas fiscais (NF-e e NFS-e) e Ordem de serviço",
 		itens: [
 			"NF-e (modelo 55) para empresas, entregas e vendas para outros estados",
 			"Destinatário com endereço, frete, transportadora e volumes",
@@ -48,6 +37,11 @@ const TEXTO: Record<string, { titulo: string; itens: string[] }> = {
 			"DANFE em PDF, XML, cancelamento e carta de correção",
 			"NFS-e (nota de serviço) pelo padrão nacional, enviada à sua prefeitura",
 			"Usa as notas do seu plano: NFC-e, NF-e e NFS-e somam na mesma franquia do mês",
+			"Ordem de serviço: entrada do aparelho ou veículo com comprovante impresso",
+			"Orçamento com serviços e peças, aprovação do cliente e aviso pelo WhatsApp",
+			"Peças reservadas no estoque, entrega e recebimento no caixa (inclusive fiado)",
+			"NFS-e da mão de obra e NF-e/NFC-e das peças direto da OS",
+			"Relatórios por técnico, tempo médio e peças mais usadas",
 		],
 	},
 };
@@ -104,6 +98,7 @@ export default function Adicionais({ onMudou }: { onMudou?: () => void }) {
 						{situacao && <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-xs font-medium ${situacao[1]}`}>{situacao[0]}</span>}
 						<ul className="mt-2 space-y-1 text-sm text-slate-600">
 							{t.itens.map((x) => <li key={x}>✓ {x}</li>)}
+							{m.notasMes ? <li>✓ Até {m.notasMes} notas de fornecedor por mês; passou disso, cada uma usa 1 nota avulsa</li> : null}
 							{m.avisos?.map((x) => <li key={x} className="rounded-lg bg-amber-50 p-2 text-amber-900">⚠ {x}</li>)}
 						</ul>
 						<div className="mt-3 flex flex-wrap gap-2">

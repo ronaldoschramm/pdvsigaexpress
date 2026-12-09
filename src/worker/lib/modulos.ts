@@ -19,10 +19,12 @@ export interface LinhaModulo {
 export const moduloLiberado = (m: Pick<LinhaModulo, "status" | "teste_ate">, hoje = hojeBrasilia()) =>
 	m.status === "ATIVO" || m.status === "CORTESIA" || (m.status === "TESTE" && !!m.teste_ate && hoje <= m.teste_ate);
 
-/** Módulos liberados para a loja hoje. */
+/** Módulos liberados para a loja hoje. O pacote de Notas traz junto a Ordem de serviço. */
 export async function modulosDaLoja(db: D1Database, tenantId: string, hoje = hojeBrasilia()): Promise<CodigoModulo[]> {
 	const { results } = await db.prepare("SELECT modulo, status, teste_ate FROM tenant_modulos WHERE tenant_id = ?1").bind(tenantId).all<LinhaModulo>();
-	return results.filter((m) => moduloLiberado(m, hoje)).map((m) => m.modulo as CodigoModulo);
+	const mods = results.filter((m) => moduloLiberado(m, hoje)).map((m) => m.modulo as CodigoModulo);
+	if (mods.includes("NOTAS") && !mods.includes("OS")) mods.push("OS");
+	return mods;
 }
 
 /** Busca automática das notas na SEFAZ: vem no Compras contratado (pago ou cortesia), não no teste grátis. */

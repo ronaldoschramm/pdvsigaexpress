@@ -42,7 +42,7 @@ ok((await L("/nfe")).status === 404, "sem o adicional, a NF-e nem existe (404)")
 let r = await L("/tenant/modulos");
 const notas = r.json.modulos.find((m) => m.modulo === "NOTAS");
 ok(Array.isArray(notas?.avisos) && notas.avisos.length === 0, "modo treino: oferta sem avisos");
-ok(notas?.precoCent === 2900 && notas.testeDias === 7 && notas.podeTestar && notas.nome === "Notas fiscais NF-e e NFS-e", `oferta: NF-e R$ 29/mês com 7 dias grátis (${JSON.stringify(notas)})`);
+ok(notas?.precoCent === 2900 && notas.testeDias === 7 && notas.podeTestar && notas.nome === "Notas fiscais (NF-e e NFS-e) e Ordem de serviço", `oferta: NF-e R$ 29/mês com 7 dias grátis (${JSON.stringify(notas)})`);
 ok((await L("/tenant/modulos/notas/experimentar", { method: "POST" })).status === 200, "teste grátis da NF-e");
 ok((await L("/tenant/modulos/financeiro/experimentar", { method: "POST" })).status === 200, "teste grátis do Financeiro (parcelas da NF-e)");
 ok((await L("/auth/me")).json.modulos.includes("NOTAS"), "/auth/me libera o menu NF-e");

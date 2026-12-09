@@ -7,12 +7,13 @@ import { asaas, asaasConfigurado } from "../lib/asaas";
 import { hojeBrasilia, somaDias } from "../lib/cobranca";
 import { prepararFinanceiro } from "../lib/financeiro";
 import { fimDoTeste, moduloLiberado, type LinhaModulo } from "../lib/modulos";
-import { MODULOS_DISPONIVEIS, NOME_MODULO, tabelaPlanos, type CodigoModulo } from "../lib/planos";
+import { CODIGOS_MODULO, MODULOS_DISPONIVEIS, NOME_MODULO, tabelaPlanos, type CodigoModulo } from "../lib/planos";
 import { garantirClienteAsaas } from "./planos";
 
-const moduloParam = (c: Context<AppEnv>): CodigoModulo => {
+/** `todos`: a administração também mexe em módulos fora de venda (ex.: OS antiga, hoje no pacote de Notas). */
+const moduloParam = (c: Context<AppEnv>, todos = false): CodigoModulo => {
 	const m = c.req.param("modulo")?.toUpperCase() as CodigoModulo;
-	if (!MODULOS_DISPONIVEIS.includes(m)) throw new HTTPException(404, { message: "Adicional não encontrado" });
+	if (!(todos ? CODIGOS_MODULO : MODULOS_DISPONIVEIS).includes(m)) throw new HTTPException(404, { message: "Adicional não encontrado" });
 	return m;
 };
 
@@ -44,7 +45,7 @@ export const modulosRoutes = new Hono<AppEnv>()
 		const avisos: Record<string, string[]> = { NOTAS: [] };
 		const t = await tdb.tenant<{ ambiente: string; emissor: string | null; municipio: string | null }>("ambiente, emissor, municipio");
 		if (t && t.ambiente !== "SANDBOX" && t.emissor !== "ACBR") {
-			avisos.NOTAS.push("Esta loja emite por outro emissor: a NF-e e a NFS-e só funcionam pelo ambiente criptografado. Fale com o suporte antes de contratar.");
+			avisos.NOTAS.push("Esta loja emite por outro emissor: a NF-e e a NFS-e só funcionam pelo ambiente criptografado (a Ordem de serviço funciona normalmente). Fale com o suporte antes de contratar.");
 		} else if (t) {
 			const cidade = await c.env.TENANT.get(c.env.TENANT.idFromName(tdb.tenantId)).cidadeNfse(tdb.tenantId).catch(() => null);
 			if (cidade?.atendida === false) avisos.NOTAS.push(`NFS-e (nota de serviço) ainda não disponível em ${t.municipio || "sua cidade"}. A NF-e funciona normalmente.`);
@@ -135,7 +136,7 @@ export const modulosRoutes = new Hono<AppEnv>()
  * Montado em /api/admin/lojas/:id/modulos (o adminRoutes já exige administrador).
  */
 export const adminModulos = new Hono<AppEnv>().put("/:modulo", async (c) => {
-	const m = moduloParam(c);
+	const m = moduloParam(c, true);
 	const id = c.req.param("id")!;
 	const d = z
 		.object({ acao: z.enum(["CORTESIA", "TESTE", "DESLIGAR"]), dias: z.number().int().min(1).max(365).optional(), cancelarAssinatura: z.boolean().optional() })

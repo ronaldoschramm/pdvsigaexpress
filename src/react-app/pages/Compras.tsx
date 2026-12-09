@@ -131,7 +131,8 @@ interface NotaSefaz {
 	manifestacao: "CIENCIA" | "CONFIRMACAO" | "DESCONHECIMENTO" | "NAO_REALIZADA" | null; manifestacao_status: "PENDENTE" | "REGISTRADO" | "REJEITADO" | null;
 	manifestacao_motivo: string | null; manifestado_em: string | null; importado_em: string | null;
 }
-interface SituacaoSefaz { ativo: boolean; disponivel: boolean; ambiente: string; ultimaBusca: string | null; proximaBusca: string | null; erro: string | null; intervaloHoras: number; notas: NotaSefaz[] }
+interface SituacaoSefaz { ativo: boolean; disponivel: boolean; ambiente: string; ultimaBusca: string | null; proximaBusca: string | null; erro: string | null; intervaloHoras: number; notas: NotaSefaz[];
+	cota?: { franquia: number; usadas: number; avulsas: number; bloqueada: boolean; mensagem: string | null } }
 const MANIF: Record<NonNullable<NotaSefaz["manifestacao"]>, string> = { CIENCIA: "Ciência", CONFIRMACAO: "Confirmada", DESCONHECIMENTO: "Desconhecida", NAO_REALIZADA: "Não realizada" };
 const dataHoraBr = (d: string | null) => (d ? new Date(d).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "");
 
@@ -332,7 +333,13 @@ function NotasSefaz() {
 						{d.intervaloHoras ? <>{d.proximaBusca && <> · próxima: {dataHoraBr(d.proximaBusca)}</>} · busca a cada {d.intervaloHoras} h</> : <> · busca automática desligada (só pelo botão)</>}
 						{d.ambiente === "HOMOLOGACAO" && <span className="ml-2 rounded bg-amber-100 px-1.5 text-xs font-semibold text-amber-900">HOMOLOGAÇÃO</span>}
 					</p>
-					{d.erro && <p className="text-red-700">Última busca com erro: {d.erro}</p>}
+					{d.cota && (
+						<p className="text-xs text-slate-500">
+							Notas de fornecedor neste mês: <b className={d.cota.usadas >= d.cota.franquia ? "text-amber-700" : ""}>{d.cota.usadas} de {d.cota.franquia}</b>
+							{d.cota.avulsas > 0 && <> · {d.cota.avulsas} nota(s) avulsa(s) para passar do limite</>}
+						</p>
+					)}
+					{d.cota?.mensagem ? <p className="text-amber-800">{d.cota.mensagem}</p> : d.erro && <p className="text-red-700">Última busca com erro: {d.erro}</p>}
 				</div>
 				<div className="flex gap-1 rounded-lg bg-slate-100 p-1 text-xs font-semibold">
 					{([["pendentes", "A dar entrada"], ["todas", "Todas"]] as const).map(([k, t]) => (

@@ -56,7 +56,7 @@ try {
 	ok((await L("/financeiro/resumo")).status === 404, "sem o adicional, o Financeiro nem existe (404)");
 	let r = await L("/tenant/modulos");
 	const fin = r.json.modulos.find((m) => m.modulo === "FINANCEIRO");
-	ok(fin?.precoCent === 3900 && fin.testeDias === 7 && fin.podeTestar && !fin.liberado, "oferta: Financeiro R$ 39/mês com 7 dias grátis");
+	ok(fin?.precoCent === 1900 && fin.testeDias === 7 && fin.podeTestar && !fin.liberado, "oferta: Financeiro R$ 19/mês com 7 dias grátis");
 
 	r = await L("/tenant/modulos/financeiro/experimentar", { method: "POST" });
 	ok(r.status === 200 && r.json.testeAte === dia(6), `teste grátis de 7 dias: até ${r.json?.testeAte}`);

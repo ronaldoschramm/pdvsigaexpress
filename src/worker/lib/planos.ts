@@ -24,14 +24,14 @@ export interface TabelaPlanos {
 	/** Dias de validade das notas avulsas (compradas ou cortesia), contados da liberação. */
 	validadeCreditosDias: number;
 	/** Adicionais opcionais (cobrados à parte do plano, em assinatura própria no Asaas). */
-	modulos: Record<CodigoModulo, { precoCent: number; testeDias: number }>;
+	modulos: Record<CodigoModulo, { precoCent: number; testeDias: number; notasMes?: number }>;
 }
 
 export type CodigoModulo = "FINANCEIRO" | "NOTAS" | "OS" | "COMPRAS";
 export const CODIGOS_MODULO: CodigoModulo[] = ["FINANCEIRO", "NOTAS", "OS", "COMPRAS"];
-export const NOME_MODULO: Record<CodigoModulo, string> = { FINANCEIRO: "Financeiro", NOTAS: "Notas fiscais NF-e e NFS-e", OS: "Ordem de serviço", COMPRAS: "Compras" };
-/** Adicionais já disponíveis para contratar. */
-export const MODULOS_DISPONIVEIS: CodigoModulo[] = ["FINANCEIRO", "NOTAS", "OS", "COMPRAS"];
+export const NOME_MODULO: Record<CodigoModulo, string> = { FINANCEIRO: "Financeiro", NOTAS: "Notas fiscais (NF-e e NFS-e) e Ordem de serviço", OS: "Ordem de serviço", COMPRAS: "Compras" };
+/** Adicionais à venda. A Ordem de serviço vem no pacote de Notas (não é vendida separada; cortesias antigas de OS continuam valendo). */
+export const MODULOS_DISPONIVEIS: CodigoModulo[] = ["FINANCEIRO", "NOTAS", "COMPRAS"];
 
 export const PLANOS_PADRAO: TabelaPlanos = {
 	planos: {
@@ -43,11 +43,13 @@ export const PLANOS_PADRAO: TabelaPlanos = {
 	pacotesNfce: [5, 10, 25, 50, 100],
 	validadeCreditosDias: 90,
 	modulos: {
-		FINANCEIRO: { precoCent: 3900, testeDias: 7 },
+		FINANCEIRO: { precoCent: 1900, testeDias: 7 },
+		/** Pacote: NF-e, NFS-e e Ordem de serviço. */
 		NOTAS: { precoCent: 2900, testeDias: 7 },
 		OS: { precoCent: 2900, testeDias: 7 },
 		/** Inclui a busca automática das notas de entrada na SEFAZ (1x por dia), só depois de contratado: no teste, só pelo botão. */
-		COMPRAS: { precoCent: 3900, testeDias: 7 },
+		/** notasMes: notas de fornecedor recebidas da SEFAZ por mês; passou disso, cada uma gasta 1 nota avulsa. */
+		COMPRAS: { precoCent: 3900, testeDias: 7, notasMes: 120 },
 	},
 };
 
