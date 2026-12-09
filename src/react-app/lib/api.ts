@@ -46,7 +46,7 @@ export interface SituacaoCobranca {
 	bloqueado: boolean; testeAte: string | null; diasTeste: number | null; atrasoDesde: string | null; bloqueiaEm: string | null;
 }
 
-/** Plano Básico não emite NFC-e fora do modo Treino (mesma regra do servidor: src/worker/lib/planos.ts). */
+/** Plano com franquia 0 não emite NFC-e fora do modo Treino (mesma regra do servidor: src/worker/lib/planos.ts). */
 export const semNfce = (t: Pick<Me["tenant"], "nfceMes" | "ambiente">) => t.ambiente !== "SANDBOX" && !t.nfceMes;
 
 export interface Product {
