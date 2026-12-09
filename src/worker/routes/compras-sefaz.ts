@@ -33,8 +33,14 @@ const COLS_LOJA =
 /** Cliente da ACBr no ambiente da loja (homologação/produção). null = modo treino ou plataforma sem credencial. */
 function clienteDist(env: Env, ambiente: Ambiente): ClienteAcbr | null {
 	const amb = ambienteAcbr(ambiente);
-	const cred = amb ? credenciaisAcbr(env, amb) : null;
-	return cred ? new ClienteAcbr(cred, cacheD1(env.DB), ESCOPO_DIST) : null;
+	const base = amb ? credenciaisAcbr(env, amb) : null;
+	if (!base) return null;
+	// Credencial própria da Distribuição NF-e (opcional); sem ela, usa a mesma da emissão.
+	const e = env as Env & Record<string, string | undefined>;
+	const id = amb === "prod" ? e.ACBR_PROD_DIST_CLIENT_ID : e.ACBR_DIST_CLIENT_ID;
+	const secret = amb === "prod" ? e.ACBR_PROD_DIST_CLIENT_SECRET : e.ACBR_DIST_CLIENT_SECRET;
+	const cred = id && secret ? { ...base, clientId: id, clientSecret: secret } : base;
+	return new ClienteAcbr(cred, cacheD1(env.DB), ESCOPO_DIST);
 }
 
 const falhou = (e: unknown): never => {
