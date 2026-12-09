@@ -9,7 +9,7 @@ import { traduzirRejeicao } from "../fiscal/mensagens";
 import { CRT, type Regime } from "../lib/fiscal-templates";
 import { grupoIbsCbs, hojeBrasilia, type GrupoIbsCbs } from "../fiscal/ibscbs";
 import { mensagemVigente } from "../lib/cupom";
-import { consumirNota, cotaNfce, MSG_SEM_NOTAS } from "../lib/cota-nfce";
+import { consumirNota, cotaNfce, MSG_SEM_NOTAS, MSG_TESTE_PRODUCAO } from "../lib/cota-nfce";
 import { carregarPlanos } from "../lib/planos";
 import { itensNfe, MSG_SEM_NOTAS_NFE, nfeDadosSchema, payloadNfe, podeCancelarNfe, PRAZO_CANCELAMENTO_NFE_H, totalNfeCent, type NfeDados, type ProdutoNfe } from "../lib/nfe";
 import { modulosDaLoja } from "../lib/modulos";
@@ -248,7 +248,7 @@ export class TenantDO extends DurableObject<Env> {
 					"UPDATE sales SET status = 'GERENCIAL_CONCLUIDA', tipo = 'GERENCIAL', pediu_nota = 1 WHERE tenant_id = ?1 AND id = ?2 AND status = 'FISCAL_PENDENTE'",
 					saleId,
 				);
-				return { ok: false as const, status: "SEM_NOTAS", mensagem: MSG_SEM_NOTAS };
+				return { ok: false as const, status: "SEM_NOTAS", mensagem: cota.emTeste ? MSG_TESTE_PRODUCAO : MSG_SEM_NOTAS };
 			}
 		}
 
@@ -805,7 +805,7 @@ export class TenantDO extends DurableObject<Env> {
 			if (ambiente === "PRODUCAO") {
 				await carregarPlanos(this.env.DB);
 				const cota = await cotaNfce(this.env.DB, tenantId, id);
-				if (cota.disponivel <= 0) return { ok: false as const, status: "SEM_NOTAS", mensagem: MSG_SEM_NOTAS_NFE };
+				if (cota.disponivel <= 0) return { ok: false as const, status: "SEM_NOTAS", mensagem: cota.emTeste ? MSG_TESTE_PRODUCAO : MSG_SEM_NOTAS_NFE };
 			}
 		}
 
@@ -1121,7 +1121,7 @@ export class TenantDO extends DurableObject<Env> {
 			if (ambiente === "PRODUCAO") {
 				await carregarPlanos(this.env.DB);
 				const cota = await cotaNfce(this.env.DB, tenantId, id);
-				if (cota.disponivel <= 0) return { ok: false as const, status: "SEM_NOTAS", mensagem: MSG_SEM_NOTAS_NFSE };
+				if (cota.disponivel <= 0) return { ok: false as const, status: "SEM_NOTAS", mensagem: cota.emTeste ? MSG_TESTE_PRODUCAO : MSG_SEM_NOTAS_NFSE };
 			}
 		}
 

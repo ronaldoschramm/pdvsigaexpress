@@ -1,3 +1,4 @@
+import { MSG_TESTE_PRODUCAO } from "../lib/cota-nfce";
 import { Hono } from "hono";
 import type { TenantDb } from "../lib/tenant-db";
 import { limiteUsuarios, planoDe } from "../lib/planos";
@@ -321,7 +322,7 @@ const tenantSettingsSchema = z.object({
 });
 
 const TENANT_COLS =
-	"id, slug, cnpj, razao_social, nome_fantasia, ie, uf, regime, ambiente, serie_nfce, chave_pix, devnota_company_uuid, (devnota_token_enc IS NOT NULL) AS devnota_token_proprio, telefone, logradouro, numero, complemento, bairro, municipio, cep";
+	"id, slug, cnpj, razao_social, nome_fantasia, ie, uf, regime, ambiente, cobranca, serie_nfce, chave_pix, devnota_company_uuid, (devnota_token_enc IS NOT NULL) AS devnota_token_proprio, telefone, logradouro, numero, complemento, bairro, municipio, cep";
 
 export const tenantRoutes = new Hono<AppEnv>()
 	.get("/", async (c) => {
@@ -332,10 +333,12 @@ export const tenantRoutes = new Hono<AppEnv>()
 		const s = tenantSettingsSchema.parse(await c.req.json());
 		const tdb = c.get("tdb");
 		if (s.ambiente === "PRODUCAO") {
-			const t = await tdb.tenant<{ ie: string | null; devnota_company_uuid: string | null }>("ie, devnota_company_uuid");
+			const t = await tdb.tenant<{ ie: string | null; devnota_company_uuid: string | null; cobranca: string | null; ambiente: string }>("ie, devnota_company_uuid, cobranca, ambiente");
 			const ie = s.ie ?? t?.ie;
 			const comp = s.devnotaCompanyUuid ?? t?.devnota_company_uuid;
 			if (!ie || !comp) throw new HTTPException(422, { message: "Para ativar PRODUÇÃO informe a Inscrição Estadual e o UUID da empresa no ambiente criptografado" });
+			// teste grátis: só Treino e Homologação
+			if (t?.cobranca === "TESTE" && t.ambiente !== "PRODUCAO") throw new HTTPException(409, { message: MSG_TESTE_PRODUCAO });
 		}
 		const token = s.devnotaToken ? await encryptSecret(c.env, s.devnotaToken) : null;
 		await c.env.DB.prepare(

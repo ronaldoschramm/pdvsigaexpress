@@ -187,6 +187,8 @@ r = await M("/tenant", { method: "PUT", body: { devnotaCompanyUuid: "nao-e-uuid"
 ok(r.status === 400, "UUID DevNota inválido recusado");
 r = await M("/tenant/devnota");
 ok(r.json.ok === true && /SIMULADO/.test(r.json.mensagem), `diagnóstico sem token: ${r.json.mensagem}`);
+// produção só fora do teste grátis: a loja vira cortesia (ISENTA) pela administração
+ok((await ADM(`/admin/lojas/${(await M("/auth/me")).json.tenant.id}/cobranca`, { method: "PUT", body: { cobranca: "ISENTA", motivo: "e2e" } })).status === 200, "administração isenta a loja (sai do teste grátis)");
 r = await M("/tenant", { method: "PUT", body: { ie: "123456789", devnotaCompanyUuid: crypto.randomUUID(), ambiente: "PRODUCAO", chavePix: "pix@loja.test" } });
 ok(r.status === 200, "configuração de produção salva");
 const sp = crypto.randomUUID();
@@ -438,7 +440,11 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 	const pr = (await Q("/products", { body: { descricao: "Bala", codigo: "1", precoCent: 100, ncm: "17049020" } })).json.id;
 	const venda = (tipo) => ({ id: crypto.randomUUID(), tipo, criadoEm: new Date().toISOString(), itens: [{ productId: pr, qtdMilesimos: 1000, precoCent: 100 }], pagamentos: [{ forma: "DINHEIRO", valorCent: 100 }] });
 	ok((await Q("/sales/sync", { body: { sales: [venda("FISCAL")] } })).json.result[0].ok === true, "Básico no Treino: NFC-e fictícia liberada");
-	ok((await Q("/tenant", { method: "PUT", body: { ie: "123456789", devnotaCompanyUuid: crypto.randomUUID(), ambiente: "PRODUCAO" } })).status === 200, "Básico em produção");
+	r = await Q("/tenant", { method: "PUT", body: { ie: "123456789", devnotaCompanyUuid: crypto.randomUUID(), ambiente: "PRODUCAO" } });
+	ok(r.status === 409 && /teste grátis/.test(r.json?.erro ?? "") && (await Q("/tenant")).json.tenant.ambiente === "SANDBOX", "teste grátis: produção recusada (só Treino e Homologação)");
+	ok((await Q("/tenant", { method: "PUT", body: { ie: "123456789", devnotaCompanyUuid: crypto.randomUUID(), ambiente: "HOMOLOGACAO" } })).status === 200, "teste grátis: homologação liberada");
+	ok((await ADM(`/admin/lojas/${(await Q("/auth/me")).json.tenant.id}/cobranca`, { method: "PUT", body: { cobranca: "ISENTA", motivo: "e2e" } })).status === 200, "administração isenta a loja (sai do teste grátis)");
+	ok((await Q("/tenant", { method: "PUT", body: { ie: "123456789", devnotaCompanyUuid: crypto.randomUUID(), ambiente: "PRODUCAO" } })).status === 200, "fora do teste: Básico em produção");
 	r = await Q("/sales/sync", { body: { sales: [venda("FISCAL"), venda("GERENCIAL")] } });
 	ok(r.json.result[0].ok === false && /não emite NFC-e/.test(r.json.result[0].erro) && r.json.result[1].ok === true, "Básico em produção: NFC-e recusada, gerencial aceita");
 	const g = venda("GERENCIAL");
@@ -926,6 +932,7 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 			await J("/auth/signup", { body: { cnpj: cnpjJ, razaoSocial: "Loja Notas Avulsas Ltda", uf: "SP", nome: "Júlia", email: `julia${sfx}@j.test`, senha: "senha1234", pin: "1234" } });
 			const jid = (await J("/auth/me")).json.tenant.id;
 			await ADM(`/admin/lojas/${jid}/plano`, { method: "PUT", body: { plano: "ESSENCIAL" } });
+			d1Local(`UPDATE tenants SET cobranca = 'ASSINANTE' WHERE id = '${jid}';`);
 			ok((await J("/tenant", { method: "PUT", body: { ie: "123456789", devnotaCompanyUuid: crypto.randomUUID(), ambiente: "PRODUCAO" } })).status === 200, "loja de notas avulsas em produção");
 			const pj = (await J("/products", { body: { descricao: "Pão", codigo: "1", precoCent: 100, ncm: "19059090" } })).json.id;
 			const vendaJ = () => ({ id: crypto.randomUUID(), tipo: "FISCAL", criadoEm: new Date().toISOString(), itens: [{ productId: pj, qtdMilesimos: 1000, precoCent: 100 }], pagamentos: [{ forma: "DINHEIRO", valorCent: 100 }] });

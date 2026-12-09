@@ -23,22 +23,25 @@ export interface Cota {
 	saldo: number;
 	/** Validade do lote que vence primeiro. */
 	venceEm: string | null;
-	/** Quantas NFC-e de produção a loja ainda pode emitir agora. */
+	/** Quantas NFC-e de produção a loja ainda pode emitir agora (0 no teste grátis). */
 	disponivel: number;
+	/** Loja no teste grátis: nota em produção só depois de assinar um plano. */
+	emTeste: boolean;
 }
 
 export async function cotaNfce(db: D1Database, tenantId: string, excetoDoc = ""): Promise<Cota> {
 	const { de, ate } = mesBrasilia();
 	const agora = new Date().toISOString();
 	const [t, u, s] = await Promise.all([
-		db.prepare("SELECT plano, nfce_mes_custom FROM tenants WHERE id = ?1").bind(tenantId).first<{ plano: string; nfce_mes_custom: number | null }>(),
+		db.prepare("SELECT plano, nfce_mes_custom, cobranca FROM tenants WHERE id = ?1").bind(tenantId).first<{ plano: string; nfce_mes_custom: number | null; cobranca: string | null }>(),
 		db.prepare(SQL_FRANQUIA_USADA).bind(tenantId, de, ate, excetoDoc).first<{ n: number }>(),
 		db.prepare(SQL_SALDO).bind(tenantId, agora).first<{ n: number; vence: string | null }>(),
 	]);
 	const franquia = franquiaNfce(t?.plano, t?.nfce_mes_custom);
 	const usadas = u?.n ?? 0;
 	const saldo = s?.n ?? 0;
-	return { franquia, usadas, saldo, venceEm: s?.vence ?? null, disponivel: Math.max(franquia - usadas, 0) + saldo };
+	const emTeste = t?.cobranca === "TESTE";
+	return { franquia, usadas, saldo, venceEm: s?.vence ?? null, disponivel: emTeste ? 0 : Math.max(franquia - usadas, 0) + saldo, emTeste };
 }
 
 /**
@@ -73,6 +76,10 @@ export async function ativarLote(db: D1Database, tenantId: string, loteId: strin
 		.run();
 	return r.meta.changes > 0;
 }
+
+/** Teste grátis: só Treino e Homologação. */
+export const MSG_TESTE_PRODUCAO =
+	"Loja em teste grátis: notas fiscais em produção só depois de assinar um plano (Configurações › Plano). Durante o teste, use o modo Treino ou Homologação.";
 
 export const MSG_SEM_NOTAS =
 	"As NFC-e do plano deste mês acabaram e não há notas avulsas: a venda ficou registrada como GERENCIAL (sem valor fiscal). O gerente compra mais notas em Configurações › Plano (Pix, liberação na hora); depois, emita a nota em Últimas vendas (F10) › Pendências › Converter em NFC-e.";

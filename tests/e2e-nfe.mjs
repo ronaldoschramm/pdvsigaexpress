@@ -221,6 +221,7 @@ ok((await L("/nfse?q=Atacado")).json.notas.length >= 3 && (await L(`/nfse/${s0}/
 ok((await L("/nfe/clientes?q=Atacado")).json.clientes[0]?.codigo_ibge === "3550308", "tomador continua com o endereço no cadastro");
 
 // Produção: NF-e soma com a NFC-e na franquia do plano
+d1Local(`UPDATE tenants SET cobranca = 'ASSINANTE' WHERE id = '${tid}';`);
 ok((await L("/tenant", { method: "PUT", body: { ie: "123456789", devnotaCompanyUuid: crypto.randomUUID(), ambiente: "PRODUCAO" } })).status === 200, "loja em produção (plano Básico: 0 notas no mês)");
 {
 	const out = require("node:child_process").execSync(`npx wrangler d1 execute pdvsigaexpress-db --local --json --command "SELECT emissor FROM tenants WHERE id = '${tid}'"`, { stdio: "pipe" }).toString();

@@ -13,7 +13,7 @@ import { cabecalhoLoja, telefoneFmt } from "../lib/cupomLoja";
 
 interface Tenant {
 	cnpj: string; razao_social: string; nome_fantasia: string | null; ie: string | null; uf: string; regime: string;
-	ambiente: "SANDBOX" | "HOMOLOGACAO" | "PRODUCAO"; serie_nfce: number; chave_pix: string | null;
+	ambiente: "SANDBOX" | "HOMOLOGACAO" | "PRODUCAO"; cobranca?: string; serie_nfce: number; chave_pix: string | null;
 	devnota_company_uuid: string | null; devnota_token_proprio: number;
 	telefone: string | null; logradouro: string | null; numero: string | null; complemento: string | null; bairro: string | null; municipio: string | null; cep: string | null;
 }
@@ -118,15 +118,19 @@ export default function Configuracoes({ onSalvo }: { onSalvo: () => void }) {
 				<section className="space-y-3 rounded-xl bg-white p-5 shadow">
 					<h2 className="text-lg font-semibold">NFC-e</h2>
 					<div className="grid gap-2">
-						{AMBIENTES.map((a) => (
-							<label key={a.v} className="flex cursor-pointer gap-3 rounded-lg border p-3 has-[:checked]:border-slate-900 has-[:checked]:bg-slate-50">
-								<input type="radio" name="ambiente" value={a.v} defaultChecked={t.ambiente === a.v} />
-								<span>
-									<strong>{a.t}</strong>
-									<span className="block text-xs text-slate-500">{a.d}</span>
-								</span>
-							</label>
-						))}
+						{AMBIENTES.map((a) => {
+							// teste grátis: produção só depois de assinar um plano
+							const bloqueado = a.v === "PRODUCAO" && t.cobranca === "TESTE" && t.ambiente !== "PRODUCAO";
+							return (
+								<label key={a.v} className={`flex gap-3 rounded-lg border p-3 has-[:checked]:border-slate-900 has-[:checked]:bg-slate-50 ${bloqueado ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}>
+									<input type="radio" name="ambiente" value={a.v} defaultChecked={t.ambiente === a.v} disabled={bloqueado} />
+									<span>
+										<strong>{a.t}</strong>
+										<span className="block text-xs text-slate-500">{bloqueado ? "Disponível depois de assinar um plano (Configurações › Plano). No teste grátis, use Treino ou Homologação." : a.d}</span>
+									</span>
+								</label>
+							);
+						})}
 					</div>
 					<label className="block w-32 text-sm">
 						Série da NFC-e
