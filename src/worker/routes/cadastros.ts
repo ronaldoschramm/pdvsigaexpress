@@ -24,7 +24,108 @@ const productSchema = z.object({
 export const IMPORT_LOTE = 20;
 
 const PRODUCT_COLS =
-	"id, codigo, ean, descricao, preco_cent, unidade, ncm, cest, fiscal_profile_id, favorito, ativo, updated_at";
+	"id, codigo, ean, descricao, preco_cent, unidade, ncm, cest, fiscal_profile_id, favorito, ativo, updated_at, grade_id, grade_nome, grade_tam, grade_cor, grade_ordem";
+
+/** Tamanhos e cores da grade: texto curto, sem repetir (ignora maiúsculas). */
+const listaGrade = (max: number, rotulo: string) =>
+	z
+		.array(z.string().trim().min(1).max(20, `${rotulo} com no máximo 20 letras`))
+		.max(max, `No máximo ${max} ${rotulo.toLowerCase()}s`)
+		.default([])
+		.transform((l) => l.filter((v, i) => l.findIndex((x) => x.toLowerCase() === v.toLowerCase()) === i));
+
+const gradeBase = z.object({
+	nome: z.string().trim().min(2).max(90),
+	codigoBase: z.string().trim().max(24).optional().nullable(),
+	precoCent: z.number().int().nonnegative(),
+	ncm: z.string().regex(/^\d{8}$/, "NCM deve ter 8 dígitos"),
+	cest: z.string().regex(/^\d{7}$/).optional().nullable(),
+	fiscalProfileId: z.string().uuid().optional().nullable(),
+	favorito: z.boolean().default(false),
+});
+/** Combinação na criação: EAN, preço e estoque inicial opcionais. */
+const varianteNova = z.object({
+	tam: z.string().trim().max(20).optional().nullable(),
+	cor: z.string().trim().max(20).optional().nullable(),
+	ean: z.string().regex(/^\d{8,14}$/, "EAN com 8 a 14 dígitos").optional().nullable(),
+	precoCent: z.number().int().nonnegative().optional().nullable(),
+	estoqueInicialMilesimos: z.number().int().min(0).max(1_000_000_000).optional().nullable(),
+});
+const descricaoGrade = (nome: string, tam?: string | null, cor?: string | null) => [nome, tam, cor].filter(Boolean).join(" ").slice(0, 120);
+const unico = (e: unknown): never => {
+	if (/UNIQUE/i.test(String(e))) throw new HTTPException(409, { message: "Código de barras, código interno ou combinação de tamanho e cor repetidos" });
+	throw e;
+};
+
+/**
+ * Grava combinações novas de uma grade (na criação ou ao acrescentar tamanho/cor).
+ * A ordem guarda a posição do tamanho (milhares) e da cor (unidades) para o caixa mostrar na ordem cadastrada.
+ */
+async function gravarVariantes(
+	tdb: TenantDb, userId: string, gradeId: string, base: z.infer<typeof gradeBase>,
+	tamanhos: string[], cores: string[], variantes: z.infer<typeof varianteNova>[],
+) {
+	const existentes = await tdb.all<{ id: string; grade_tam: string | null; grade_cor: string | null; grade_ordem: number | null; codigo: string | null; ativo: number }>(
+		"SELECT id, grade_tam, grade_cor, grade_ordem, codigo, ativo FROM products WHERE tenant_id = ?1 AND grade_id = ?2",
+		gradeId,
+	);
+	// posições já usadas por tamanho e cor
+	const posTam = new Map<string, number>();
+	const posCor = new Map<string, number>();
+	for (const e of existentes) {
+		const o = e.grade_ordem ?? 0;
+		if (e.grade_tam != null && !posTam.has(e.grade_tam.toLowerCase())) posTam.set(e.grade_tam.toLowerCase(), Math.floor(o / 1000));
+		if (e.grade_cor != null && !posCor.has(e.grade_cor.toLowerCase())) posCor.set(e.grade_cor.toLowerCase(), o % 1000);
+	}
+	const pos = (m: Map<string, number>, v: string | null) => {
+		if (v == null) return 0;
+		const k = v.toLowerCase();
+		if (!m.has(k)) m.set(k, m.size ? Math.max(...m.values()) + 1 : 0);
+		return m.get(k)!;
+	};
+	tamanhos.forEach((t) => pos(posTam, t));
+	cores.forEach((c) => pos(posCor, c));
+	const tams: (string | null)[] = tamanhos.length ? tamanhos : [null];
+	const cors: (string | null)[] = cores.length ? cores : [null];
+	if (tams.length * cors.length > 200) throw new HTTPException(400, { message: "No máximo 200 combinações por modelo" });
+	const extra = new Map(variantes.map((v) => [`${(v.tam ?? "").toLowerCase()}|${(v.cor ?? "").toLowerCase()}`, v]));
+	let seq = existentes.reduce((m, e) => Math.max(m, Number(/-(\d+)$/.exec(e.codigo ?? "")?.[1] ?? 0)), 0);
+	const stmts: D1PreparedStatement[] = [];
+	let criadas = 0;
+	for (const t of tams)
+		for (const c of cors) {
+			const k = `${(t ?? "").toLowerCase()}|${(c ?? "").toLowerCase()}`;
+			const v = extra.get(k);
+			const ja = existentes.find((e) => `${(e.grade_tam ?? "").toLowerCase()}|${(e.grade_cor ?? "").toLowerCase()}` === k);
+			if (ja) {
+				// combinação excluída antes: volta a valer
+				if (!ja.ativo) stmts.push(tdb.prepare("UPDATE products SET ativo = 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE tenant_id = ?1 AND id = ?2", ja.id));
+				continue;
+			}
+			const id = uuid();
+			const estoque = v?.estoqueInicialMilesimos ?? null;
+			stmts.push(
+				tdb.prepare(
+					`INSERT INTO products (tenant_id, id, codigo, ean, descricao, preco_cent, unidade, ncm, cest, fiscal_profile_id, favorito, estoque_milesimos,
+					                       grade_id, grade_nome, grade_tam, grade_cor, grade_ordem)
+					 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'UN', ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)`,
+					id, base.codigoBase ? `${base.codigoBase}-${++seq}` : null, v?.ean ?? null, descricaoGrade(base.nome, t, c), v?.precoCent ?? base.precoCent,
+					base.ncm, base.cest ?? null, base.fiscalProfileId ?? null, base.favorito ? 1 : 0, estoque,
+					gradeId, base.nome, t, c, pos(posTam, t) * 1000 + pos(posCor, c),
+				),
+			);
+			if (estoque !== null)
+				stmts.push(
+					tdb.prepare(
+						"INSERT INTO stock_moves (tenant_id, id, product_id, tipo, qtd_milesimos, motivo, user_id) VALUES (?1, ?2, ?3, 'AJUSTE', ?4, 'Saldo inicial', ?5)",
+						uuid(), id, estoque, userId,
+					),
+				);
+			criadas++;
+		}
+	if (stmts.length) await tdb.batch(stmts).catch(unico);
+	return criadas;
+}
 
 export const productRoutes = new Hono<AppEnv>()
 	/** Catálogo da loja. ?since=ISO devolve só o que mudou (sync incremental do PWA). */
@@ -150,6 +251,78 @@ export const productRoutes = new Hono<AppEnv>()
 			throw e;
 		}
 		return c.json({ criados, atualizados, erros });
+	})
+	/**
+	 * Produto com grade: gera uma combinação para cada tamanho × cor (só tamanhos ou só cores também vale).
+	 * Código interno base "100" vira 100-1, 100-2…
+	 */
+	.post("/grade", requireGerente, async (c) => {
+		const b = gradeBase
+			.extend({ tamanhos: listaGrade(30, "Tamanho"), cores: listaGrade(30, "Cor"), variantes: z.array(varianteNova).max(200).default([]) })
+			.parse(await c.req.json());
+		if (!b.tamanhos.length && !b.cores.length) throw new HTTPException(400, { message: "Informe os tamanhos, as cores ou os dois" });
+		const gradeId = uuid();
+		const criadas = await gravarVariantes(c.get("tdb"), c.get("auth").userId, gradeId, b, b.tamanhos, b.cores, b.variantes);
+		return c.json({ gradeId, criadas }, 201);
+	})
+	/** Acrescenta tamanhos e/ou cores a uma grade (cria as combinações que faltam). */
+	.post("/grade/:gradeId/variantes", requireGerente, async (c) => {
+		const b = z
+			.object({ tamanhos: listaGrade(30, "Tamanho"), cores: listaGrade(30, "Cor"), variantes: z.array(varianteNova).max(200).default([]) })
+			.parse(await c.req.json());
+		const tdb = c.get("tdb");
+		const gradeId = c.req.param("gradeId");
+		const modelo = await tdb.all<{ grade_nome: string; grade_tam: string | null; grade_cor: string | null; preco_cent: number; ncm: string; cest: string | null; fiscal_profile_id: string | null; favorito: number; codigo: string | null }>(
+			"SELECT grade_nome, grade_tam, grade_cor, preco_cent, ncm, cest, fiscal_profile_id, favorito, codigo FROM products WHERE tenant_id = ?1 AND grade_id = ?2 ORDER BY grade_ordem",
+			gradeId,
+		);
+		if (!modelo.length) throw new HTTPException(404, { message: "Grade não encontrada" });
+		const m = modelo[0];
+		// os tamanhos/cores atuais entram no cruzamento para gerar as combinações novas
+		const tamAtuais = [...new Set(modelo.map((x) => x.grade_tam).filter((x): x is string => x != null))];
+		const corAtuais = [...new Set(modelo.map((x) => x.grade_cor).filter((x): x is string => x != null))];
+		const base = { nome: m.grade_nome, codigoBase: /^(.*)-\d+$/.exec(m.codigo ?? "")?.[1] ?? null, precoCent: m.preco_cent, ncm: m.ncm, cest: m.cest, fiscalProfileId: m.fiscal_profile_id, favorito: !!m.favorito };
+		const junta = (a: string[], b2: string[]) => [...a, ...b2.filter((x) => !a.some((y) => y.toLowerCase() === x.toLowerCase()))];
+		const criadas = await gravarVariantes(tdb, c.get("auth").userId, gradeId, base, junta(tamAtuais, b.tamanhos), junta(corAtuais, b.cores), b.variantes);
+		return c.json({ criadas });
+	})
+	/**
+	 * Edita o modelo inteiro: nome, NCM, CEST, perfil fiscal e favorito valem para todas as combinações;
+	 * precoCent (se vier) troca o preço de todas. Em variantes: EAN, preço e exclusão de cada combinação.
+	 */
+	.put("/grade/:gradeId", requireGerente, async (c) => {
+		const b = gradeBase
+			.omit({ precoCent: true, codigoBase: true })
+			.extend({
+				precoCent: z.number().int().nonnegative().optional().nullable(),
+				variantes: z
+					.array(z.object({ id: z.string().uuid(), ean: z.string().regex(/^\d{8,14}$/, "EAN com 8 a 14 dígitos").optional().nullable(), precoCent: z.number().int().nonnegative(), ativo: z.boolean().default(true) }))
+					.max(200)
+					.default([]),
+			})
+			.parse(await c.req.json());
+		const tdb = c.get("tdb");
+		const gradeId = c.req.param("gradeId");
+		const stmts: D1PreparedStatement[] = [
+			tdb.prepare(
+				`UPDATE products SET grade_nome = ?3, descricao = substr(trim(?3 || COALESCE(' ' || grade_tam, '') || COALESCE(' ' || grade_cor, '')), 1, 120),
+				        ncm = ?4, cest = ?5, fiscal_profile_id = ?6, favorito = ?7, preco_cent = COALESCE(?8, preco_cent),
+				        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+				  WHERE tenant_id = ?1 AND grade_id = ?2`,
+				gradeId, b.nome, b.ncm, b.cest ?? null, b.fiscalProfileId ?? null, b.favorito ? 1 : 0, b.precoCent ?? null,
+			),
+			...b.variantes.map((v) =>
+				tdb.prepare(
+					`UPDATE products SET ean = ?4, ativo = ?5, preco_cent = CASE WHEN ?6 IS NULL THEN ?7 ELSE preco_cent END,
+					        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+					  WHERE tenant_id = ?1 AND id = ?2 AND grade_id = ?3`,
+					v.id, gradeId, v.ean ?? null, v.ativo ? 1 : 0, b.precoCent ?? null, v.precoCent,
+				),
+			),
+		];
+		const r = await tdb.batch(stmts).catch(unico);
+		if (!r[0].meta.changes) throw new HTTPException(404, { message: "Grade não encontrada" });
+		return c.json({ ok: true });
 	})
 	.put("/:id", requireGerente, async (c) => {
 		const p = productSchema.parse(await c.req.json());

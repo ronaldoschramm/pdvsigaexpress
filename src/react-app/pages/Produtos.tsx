@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import LeitorCamera, { cameraDisponivel } from "../components/LeitorCamera";
 import ImportarProdutos from "../components/ImportarProdutos";
+import { agruparGrades, EditarGrade, faixaPreco, NovaGrade } from "../components/Grade";
 import { api, brl, parseCent, parseQtd, type Product } from "../lib/api";
 
 interface Perfil {
@@ -19,11 +20,16 @@ export default function Produtos() {
 	const [filtro, setFiltro] = useState("");
 	const [lendo, setLendo] = useState(false);
 	const [importando, setImportando] = useState(false);
-	const formRef = useRef<HTMLFormElement>(null);
+	/** Cadastro novo: produto simples ou com grade de tamanho/cor. */
+	const [modo, setModo] = useState<"simples" | "grade">("simples");
+	/** Grade aberta para edição (grade_id). */
+	const [grade, setGrade] = useState<string | null>(null);
+	const formRef = useRef<HTMLDivElement>(null);
 	const eanRef = useRef<HTMLInputElement>(null);
 
 	function editar(p: Product | null) {
 		setEditando(p);
+		setGrade(null);
 		// no celular o formulário fica acima da lista
 		if (window.innerWidth < 1024) formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
 	}
@@ -67,6 +73,13 @@ export default function Produtos() {
 	}
 
 	const visiveis = lista.filter((p) => `${p.descricao} ${p.ean ?? ""} ${p.codigo ?? ""}`.toLowerCase().includes(filtro.toLowerCase()));
+	const linhas = agruparGrades(visiveis);
+	const varGrade = grade ? lista.filter((p) => p.grade_id === grade) : [];
+	function abrirGrade(id: string) {
+		setEditando(null);
+		setGrade(id);
+		if (window.innerWidth < 1024) formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+	}
 
 	return (
 		<div className="flex h-full flex-col gap-3 overflow-auto p-2 sm:p-3 lg:grid lg:grid-cols-[1fr_400px] lg:overflow-hidden">
@@ -88,7 +101,20 @@ export default function Produtos() {
 							</tr>
 						</thead>
 						<tbody>
-							{visiveis.map((p) => (
+							{linhas.map(({ p, variantes }) =>
+								variantes ? (
+									<tr key={p.id} onClick={() => abrirGrade(p.grade_id!)} className={`cursor-pointer border-t hover:bg-slate-50 ${grade === p.grade_id ? "bg-emerald-50" : ""}`}>
+										<td className="px-3 py-2">
+											{p.favorito ? "★ " : ""}
+											{p.grade_nome}
+											<span className="ml-2 rounded-full bg-violet-100 px-2 py-0.5 text-xs text-violet-800">grade · {variantes.length}</span>
+											<span className="block text-xs text-slate-400">{[...new Set(variantes.map((v) => v.grade_tam).filter(Boolean))].join(" ")} {[...new Set(variantes.map((v) => v.grade_cor).filter(Boolean))].join(", ")}</span>
+										</td>
+										<td className="font-mono text-xs">{variantes.some((v) => v.ean) ? `${variantes.filter((v) => v.ean).length} EAN` : ""}</td>
+										<td className="hidden font-mono text-xs sm:table-cell">{p.ncm}</td>
+										<td className="px-3 text-right font-mono">{faixaPreco(variantes)}</td>
+									</tr>
+								) : (
 								<tr key={p.id} onClick={() => editar(p)} className="cursor-pointer border-t hover:bg-slate-50">
 									<td className="px-3 py-2">
 										{p.favorito ? "★ " : ""}
@@ -100,14 +126,33 @@ export default function Produtos() {
 										{brl(p.preco_cent)}/{p.unidade}
 									</td>
 								</tr>
-							))}
+								),
+							)}
 						</tbody>
 					</table>
 					{lista.length === 0 && <p className="p-10 text-center text-slate-400">Nenhum produto ainda. Cadastre ao lado ou use <b>Importar planilha</b>.</p>}
 				</div>
 			</section>
 
-			<form ref={formRef} key={editando?.id ?? "novo"} onSubmit={salvar} className="order-first scroll-mt-2 space-y-2 self-stretch rounded-xl bg-white p-4 shadow lg:order-none lg:self-start">
+			<div ref={formRef} className="order-first scroll-mt-2 self-stretch rounded-xl bg-white p-4 shadow lg:order-none lg:max-h-full lg:self-start lg:overflow-auto">
+			{grade && varGrade.length ? (
+				<>
+					<h2 className="mb-2 text-lg font-semibold">Editar grade</h2>
+					<EditarGrade key={`${grade}:${varGrade.length}`} variantes={varGrade} perfis={perfis} onSalvo={carregar} onFechar={() => editar(null)} />
+				</>
+			) : (
+			<>
+			{!editando && (
+				<div className="mb-3 grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1 text-sm font-semibold">
+					{([["simples", "Produto simples"], ["grade", "Com tamanho e cor"]] as const).map(([k, t]) => (
+						<button key={k} type="button" onClick={() => setModo(k)} className={`rounded-md py-1.5 ${modo === k ? "bg-white shadow-sm" : "text-slate-500"}`}>{t}</button>
+					))}
+				</div>
+			)}
+			{!editando && modo === "grade" ? (
+				<NovaGrade perfis={perfis} onSalvo={() => { setModo("simples"); carregar(); }} onCancelar={() => setModo("simples")} />
+			) : (
+			<form key={editando?.id ?? "novo"} onSubmit={salvar} className="space-y-2">
 				<h2 className="text-lg font-semibold">{editando ? "Editar produto" : "Novo produto"}</h2>
 				<input name="descricao" defaultValue={editando?.descricao} placeholder="Descrição" required className={`${input} w-full`} />
 				<div className="grid grid-cols-2 gap-2">
@@ -169,6 +214,10 @@ export default function Produtos() {
 					)}
 				</div>
 			</form>
+			)}
+			</>
+			)}
+			</div>
 			{importando && <ImportarProdutos onFechar={() => setImportando(false)} onImportado={carregar} />}
 			{lendo && (
 				<LeitorCamera

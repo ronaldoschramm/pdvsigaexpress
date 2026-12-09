@@ -52,6 +52,18 @@ export const semNfce = (t: Pick<Me["tenant"], "nfceMes" | "ambiente">) => t.ambi
 export interface Product {
 	id: string; codigo: string | null; ean: string | null; descricao: string; preco_cent: number; unidade: string;
 	ncm: string; cest: string | null; fiscal_profile_id: string | null; favorito: number; ativo: number; updated_at: string;
+	/** Grade: combinações do mesmo modelo têm o mesmo grade_id (null = produto simples). */
+	grade_id?: string | null; grade_nome?: string | null; grade_tam?: string | null; grade_cor?: string | null; grade_ordem?: number | null;
+}
+
+/** Tamanhos e cores de uma grade, na ordem cadastrada. */
+export function eixosGrade(vars: Product[]) {
+	const o = (p: Product) => p.grade_ordem ?? 0;
+	const tams = [...new Map([...vars].sort((a, b) => Math.floor(o(a) / 1000) - Math.floor(o(b) / 1000)).filter((p) => p.grade_tam != null).map((p) => [p.grade_tam!.toLowerCase(), p.grade_tam!])).values()];
+	const cores = [...new Map([...vars].sort((a, b) => (o(a) % 1000) - (o(b) % 1000)).filter((p) => p.grade_cor != null).map((p) => [p.grade_cor!.toLowerCase(), p.grade_cor!])).values()];
+	const achar = (t: string | null, c: string | null) =>
+		vars.find((p) => (p.grade_tam ?? "").toLowerCase() === (t ?? "").toLowerCase() && (p.grade_cor ?? "").toLowerCase() === (c ?? "").toLowerCase());
+	return { tams, cores, achar };
 }
 
 export const brl = (cent: number) => (cent / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });

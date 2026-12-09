@@ -11,6 +11,7 @@ import LeitorCamera, { cameraDisponivel } from "../components/LeitorCamera";
 const TOQUE = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches;
 import UltimasVendas from "../components/UltimasVendas";
 import Troca, { ComprovanteTroca, type ResultadoTroca } from "../components/Troca";
+import { agruparGrades, EscolherGrade, faixaPreco } from "../components/Grade";
 import { caixaAtual } from "../lib/estado";
 import { normalizarChavePix } from "../lib/pix";
 import { CobrancaPix, EnviarWhatsApp } from "../components/PixWhats";
@@ -142,12 +143,27 @@ export default function Pdv({ me }: { me: Me }) {
 	const buscaRef = useRef<HTMLInputElement>(null);
 
 	const total = useMemo(() => carrinho.reduce((a, i) => a + subtotalItem(i), 0) - descontoCent, [carrinho, descontoCent]);
-	const favoritos = useMemo(() => produtos.filter((p) => p.favorito).slice(0, 24), [produtos]);
+	/** Combinações de cada grade (tamanho/cor), para o caixa mostrar o modelo uma vez e abrir a escolha. */
+	const grades = useMemo(() => {
+		const m = new Map<string, Product[]>();
+		for (const p of produtos) if (p.grade_id) m.set(p.grade_id, [...(m.get(p.grade_id) ?? []), p]);
+		return m;
+	}, [produtos]);
+	const comGrade = (lista: Product[]) => agruparGrades(lista).map((x) => ({ p: x.p, variantes: x.variantes ? grades.get(x.p.grade_id!) ?? x.variantes : null }));
+	const favoritos = useMemo(() => comGrade(produtos.filter((p) => p.favorito)).slice(0, 24), [produtos, grades]); // eslint-disable-line react-hooks/exhaustive-deps
 	const sugestoes = useMemo(() => {
 		const t = busca.replace(/^\d+(?:[.,]\d+)?\*/, "").trim().toLowerCase();
 		if (t.length < 2 || /^\d+$/.test(t)) return [];
-		return produtos.filter((p) => p.descricao.toLowerCase().includes(t)).slice(0, 8);
-	}, [busca, produtos]);
+		return comGrade(produtos.filter((p) => p.descricao.toLowerCase().includes(t))).slice(0, 8);
+	}, [busca, produtos, grades]); // eslint-disable-line react-hooks/exhaustive-deps
+	/** Modelo com grade esperando o operador escolher tamanho/cor (com a quantidade digitada antes do *). */
+	const [escolhaGrade, setEscolhaGrade] = useState<{ variantes: Product[]; qtd: number } | null>(null);
+	const escolher = (x: { p: Product; variantes: Product[] | null }, qtd = 1000) => {
+		if (x.variantes && x.variantes.length > 1) {
+			setBusca("");
+			setEscolhaGrade({ variantes: x.variantes, qtd });
+		} else adicionar(x.p, qtd);
+	};
 
 	// Em tela de toque não foca a busca sozinho (abriria o teclado virtual a cada ação)
 	const focar = () => !TOQUE && setTimeout(() => buscaRef.current?.focus(), 0);
@@ -196,7 +212,7 @@ export default function Pdv({ me }: { me: Me }) {
 			return true;
 		}
 		if (texto === busca && sugestoes.length === 1) {
-			adicionar(sugestoes[0], qtd);
+			escolher(sugestoes[0], qtd);
 			return true;
 		}
 		setAviso({ tipo: "erro", texto: `Produto "${termo}" não encontrado` });
@@ -413,7 +429,7 @@ export default function Pdv({ me }: { me: Me }) {
 	useEffect(() => {
 		function onKey(e: KeyboardEvent) {
 			if (e.key === "F5") e.preventDefault(); // F5 é o caixa, nunca recarrega a página no meio da venda
-			if (modal === "vendas" || modal === "caixa") return; // essas janelas tratam o próprio teclado
+			if (modal === "vendas" || modal === "caixa" || escolhaGrade) return; // essas janelas tratam o próprio teclado
 			if (modal) {
 				if (e.key === "Escape") {
 					setModal(null);
@@ -497,14 +513,18 @@ export default function Pdv({ me }: { me: Me }) {
 					</div>
 					{sugestoes.length > 0 && (
 						<ul className="absolute inset-x-0 top-full z-10 mt-2 overflow-hidden rounded-2xl bg-white shadow-xl ring-1 ring-slate-200">
-							{sugestoes.map((p) => (
-								<li key={p.id}>
-									<button className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-emerald-50 sm:px-5" onClick={() => { adicionar(p); focar(); }}>
+							{sugestoes.map((x) => (
+								<li key={x.p.id}>
+									<button className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-emerald-50 sm:px-5" onClick={() => { escolher(x); focar(); }}>
 										<span>
-											<span className="font-medium">{p.descricao}</span>
-											<span className="ml-2 text-xs text-slate-400">{p.codigo ?? p.ean}</span>
+											<span className="font-medium">{x.variantes ? x.p.grade_nome : x.p.descricao}</span>
+											{x.variantes ? (
+												<span className="ml-2 rounded-full bg-violet-100 px-2 py-0.5 text-xs text-violet-800">{x.variantes.length} tamanhos/cores</span>
+											) : (
+												<span className="ml-2 text-xs text-slate-400">{x.p.codigo ?? x.p.ean}</span>
+											)}
 										</span>
-										<span className="font-semibold tabular-nums">{brl(p.preco_cent)}</span>
+										<span className="font-semibold tabular-nums">{x.variantes ? faixaPreco(x.variantes) : brl(x.p.preco_cent)}</span>
 									</button>
 								</li>
 							))}
@@ -610,14 +630,14 @@ export default function Pdv({ me }: { me: Me }) {
 
 				{favoritos.length > 0 && (
 					<div className="-mx-2 flex shrink-0 gap-2 overflow-x-auto px-2 pb-1 sm:mx-0 sm:grid sm:grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] sm:overflow-visible sm:px-0 sm:pb-0">
-						{favoritos.map((p) => (
+						{favoritos.map((x) => (
 							<button
-								key={p.id}
-								onClick={() => { adicionar(p); focar(); }}
+								key={x.p.id}
+								onClick={() => { escolher(x); focar(); }}
 								className="w-36 shrink-0 rounded-xl bg-white px-3 py-2.5 text-left shadow-sm ring-1 ring-slate-200 transition hover:-translate-y-0.5 hover:ring-emerald-400 sm:w-auto"
 							>
-								<span className="block truncate text-sm font-medium">{p.descricao}</span>
-								<span className="text-xs text-emerald-700 tabular-nums">{brl(p.preco_cent)}</span>
+								<span className="block truncate text-sm font-medium">{x.variantes ? x.p.grade_nome : x.p.descricao}</span>
+								<span className="text-xs text-emerald-700 tabular-nums">{x.variantes ? faixaPreco(x.variantes) : brl(x.p.preco_cent)}</span>
 							</button>
 						))}
 					</div>
@@ -908,6 +928,20 @@ export default function Pdv({ me }: { me: Me }) {
 					}}
 				/>
 			)}
+			{escolhaGrade && (
+				<EscolherGrade
+					variantes={escolhaGrade.variantes}
+					onEscolher={(p) => {
+						adicionar(p, escolhaGrade.qtd);
+						setEscolhaGrade(null);
+						focar();
+					}}
+					onFechar={() => {
+						setEscolhaGrade(null);
+						focar();
+					}}
+				/>
+			)}
 			{lendo && <LeitorCamera onLido={lidoCamera} onFechar={() => setLendo(false)} />}
 			{cupom && <Cupom dados={cupom} logo={logo} />}
 			{!cupom && impressao && <ImpressaoFechamento r={impressao} loja={me.tenant.nome_fantasia || me.tenant.razao_social} />}
@@ -1040,12 +1074,15 @@ function Pagamento({
 	const [vale, setVale] = useState<{ id: string; codigo: string; saldo: number } | null>(null);
 	const [codigoVale, setCodigoVale] = useState(valeSugerido);
 	const [erroVale, setErroVale] = useState("");
+	const [conferindo, setConferindo] = useState(false);
 	const refVale = useRef<HTMLInputElement>(null);
 	const usadoVale = vale ? pags.filter((p) => p.valeId === vale.id).reduce((a, p) => a + p.valorCent, 0) : 0;
 	async function conferirVale() {
 		const cod = codigoVale.replace(/\D/g, "");
 		if (cod.length !== 8) return setErroVale("O código do vale tem 8 números");
+		if (conferindo) return;
 		setErroVale("");
+		setConferindo(true);
 		try {
 			const r = await api<{ vale: { id: string; codigo: string; saldo_cent: number } }>(`/trocas/vale/${cod}`);
 			const usado = pags.filter((p) => p.valeId === r.vale.id).reduce((a, p) => a + p.valorCent, 0);
@@ -1055,6 +1092,8 @@ function Pagamento({
 		} catch (e) {
 			setVale(null);
 			setErroVale(e instanceof ApiError ? e.message : "Sem internet: o vale-troca só pode ser conferido com internet.");
+		} finally {
+			setConferindo(false);
 		}
 	}
 	const pago = pags.reduce((a, p) => a + p.valorCent, 0);
@@ -1256,8 +1295,8 @@ function Pagamento({
 								placeholder="Código do vale (8 números)"
 								className={`${campo} tabular-nums`}
 							/>
-							<button type="button" onClick={() => void conferirVale()} className="shrink-0 rounded-xl bg-rose-700 px-3 font-semibold text-white">
-								Conferir
+							<button type="button" disabled={conferindo} onClick={() => void conferirVale()} className="shrink-0 rounded-xl bg-rose-700 px-3 font-semibold text-white disabled:opacity-60">
+								{conferindo ? "Conferindo…" : "Conferir"}
 							</button>
 						</div>
 					)}
