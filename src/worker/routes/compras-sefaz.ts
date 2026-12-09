@@ -3,13 +3,13 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import type { AppEnv } from "../types";
 import { requireGerente } from "../middleware/auth";
-import { modulosDaLoja, requireModulo } from "../lib/modulos";
+import { lojasComModulo, modulosDaLoja, requireModulo } from "../lib/modulos";
 import { uuid } from "../lib/crypto";
 import { TenantDb } from "../lib/tenant-db";
 import { AcbrErro, ambienteAcbr, cacheD1, ClienteAcbr, credenciaisAcbr } from "../fiscal/acbr";
 import type { Ambiente } from "../fiscal/provider";
 import {
-	baixarXml, configurar, consultarManifestacao, distribuir, DistErro, ESCOPO_DIST, interpretar, INTERVALO_HORAS, manifestar, type Manifestacao,
+	baixarXml, configurar, consultarManifestacao, distribuir, DistErro, ESCOPO_DIST, interpretar, intervaloEfetivo, manifestar, type Manifestacao,
 } from "../lib/sefaz-dist";
 
 /**
@@ -50,15 +50,19 @@ const falhou = (e: unknown): never => {
 
 /**
  * Busca as novidades na SEFAZ e grava as notas. Usada pelo cron e pelo botão "Buscar agora".
- * `manual`: respeita 1 hora desde a última busca; o cron respeita a próxima busca agendada.
+ * `manual`: respeita 1 hora desde a última busca; o cron respeita a próxima busca agendada e só roda
+ * com os adicionais Compras e Busca automática (SEFAZ_AUTO).
  */
 export async function buscarNotasSefaz(env: Env, tenantId: string, manual = false): Promise<{ novas: number; completas: number; vazio: boolean; aguardandoXml?: boolean }> {
 	const tdb = new TenantDb(env.DB, tenantId);
 	const agora = Date.now();
+	const mods = await modulosDaLoja(env.DB, tenantId);
+	const auto = mods.includes("COMPRAS") && mods.includes("SEFAZ_AUTO");
+	if (!manual && !auto) return { novas: 0, completas: 0, vazio: true };
 	// reserva a busca (cron e botão ao mesmo tempo não buscam duas vezes); a reserva vira a próxima busca em caso de queda
 	const reserva = await env.DB.prepare(
 		`UPDATE tenants SET sefaz_dist_proxima = ?2 WHERE id = ?1 AND sefaz_dist_ativo = 1
-		    AND ${manual ? "(sefaz_dist_ultima IS NULL OR sefaz_dist_ultima <= ?3)" : "sefaz_dist_intervalo > 0 AND (sefaz_dist_proxima IS NULL OR sefaz_dist_proxima <= ?4)"}`,
+		    AND (sefaz_dist_ultima IS NULL OR sefaz_dist_ultima <= ?3)${manual ? "" : " AND (sefaz_dist_proxima IS NULL OR sefaz_dist_proxima <= ?4)"}`,
 	).bind(tenantId, iso(agora + HORA), iso(agora - HORA), iso(agora)).run();
 	if (!reserva.meta.changes) {
 		if (manual) throw new HTTPException(429, { message: "A SEFAZ só permite uma busca por hora. A próxima é feita sozinha; tente de novo mais tarde." });
@@ -116,8 +120,9 @@ export async function buscarNotasSefaz(env: Env, tenantId: string, manual = fals
 
 		// Resumo novo (sem XML ainda): a Ciência já foi dada; o XML completo costuma chegar na busca seguinte
 		const aguardando = notas.some((n) => !n.completa);
-		// busca só manual (intervalo 0): nada agendado; o gerente clica de novo para trazer o XML
-		const proxima = !loja.sefaz_dist_intervalo ? null : iso(agora + (aguardando ? 1 : loja.sefaz_dist_intervalo || INTERVALO_HORAS) * HORA);
+		// sem o adicional de busca automática: nada agendado; o gerente clica de novo para trazer o XML
+		const horas = intervaloEfetivo(auto, loja.sefaz_dist_intervalo);
+		const proxima = !horas ? null : iso(agora + (aguardando ? 1 : horas) * HORA);
 		await env.DB.prepare("UPDATE tenants SET sefaz_dist_nsu = ?2, sefaz_dist_ultima = ?3, sefaz_dist_proxima = ?4, sefaz_dist_erro = NULL WHERE id = ?1")
 			.bind(tenantId, r.ultimoNsu, iso(agora), proxima)
 			.run();
@@ -129,13 +134,17 @@ export async function buscarNotasSefaz(env: Env, tenantId: string, manual = fals
 	}
 }
 
-/** Cron: lojas com a busca ligada e a próxima busca vencida (algumas por vez). */
+/** Cron: lojas com a busca ligada, o adicional de busca automática e a próxima busca vencida (algumas por vez). */
 export async function buscasAgendadas(env: Env, ctx: ExecutionContext) {
-	const { results } = await env.DB.prepare(
-		"SELECT id FROM tenants WHERE sefaz_dist_ativo = 1 AND sefaz_dist_intervalo > 0 AND (sefaz_dist_proxima IS NULL OR sefaz_dist_proxima <= ?1) ORDER BY sefaz_dist_proxima LIMIT 5",
-	).bind(new Date().toISOString()).all<{ id: string }>();
+	const comAuto = await lojasComModulo(env.DB, "SEFAZ_AUTO");
+	const { results } = comAuto.length
+		? await env.DB.prepare(
+				`SELECT id FROM tenants WHERE sefaz_dist_ativo = 1 AND id IN (SELECT value FROM json_each(?2))
+				    AND (sefaz_dist_proxima IS NULL OR sefaz_dist_proxima <= ?1) ORDER BY sefaz_dist_proxima LIMIT 5`,
+			).bind(new Date().toISOString(), JSON.stringify(comAuto)).all<{ id: string }>()
+		: { results: [] as { id: string }[] };
 	for (const t of results) {
-		if (!(await modulosDaLoja(env.DB, t.id)).includes("COMPRAS")) continue; // adicional cancelado: para de buscar (não gasta crédito)
+		// buscarNotasSefaz confere de novo os adicionais (Compras cancelado: para de buscar e não gasta crédito)
 		ctx.waitUntil(buscarNotasSefaz(env, t.id).catch((e) => console.error("cron sefaz-dist", t.id, e)));
 	}
 	// manifestações que ficaram pendentes na SEFAZ
@@ -204,6 +213,7 @@ export const comprasSefazRoutes = new Hono<AppEnv>()
 	.get("/", async (c) => {
 		const tdb = c.get("tdb");
 		const loja = (await tdb.tenant<LojaDist>(COLS_LOJA))!;
+		const auto = (await modulosDaLoja(c.env.DB, tdb.tenantId)).includes("SEFAZ_AUTO");
 		const notas = await tdb.all(
 			`SELECT n.chave, n.emitente_doc, n.emitente_nome, n.serie, n.numero, n.valor_cent, n.autorizada_em, n.tipo_nfe, n.completa, n.cancelada,
 			        (n.xml_r2_key IS NOT NULL OR n.acbr_doc_id IS NOT NULL) AS tem_xml, n.manifestacao, n.manifestacao_status, n.manifestacao_motivo, n.manifestado_em,
@@ -216,9 +226,10 @@ export const comprasSefazRoutes = new Hono<AppEnv>()
 			disponivel: !!clienteDist(c.env, loja.ambiente),
 			ambiente: loja.ambiente,
 			ultimaBusca: loja.sefaz_dist_ultima,
-			proximaBusca: loja.sefaz_dist_ativo ? loja.sefaz_dist_proxima : null,
+			proximaBusca: loja.sefaz_dist_ativo && auto ? loja.sefaz_dist_proxima : null,
 			erro: loja.sefaz_dist_erro,
-			intervaloHoras: loja.sefaz_dist_intervalo,
+			// 0 = sem o adicional de busca automática (só pelo botão)
+			intervaloHoras: intervaloEfetivo(auto, loja.sefaz_dist_intervalo),
 			notas,
 		});
 	})
@@ -262,10 +273,10 @@ export const comprasSefazRoutes = new Hono<AppEnv>()
 			if (e instanceof HTTPException) throw e;
 			return falhou(e);
 		}
-		await c.env.DB.prepare("UPDATE tenants SET sefaz_dist_ativo = 1, sefaz_dist_proxima = CASE WHEN sefaz_dist_intervalo > 0 THEN ?2 END, sefaz_dist_erro = NULL WHERE id = ?1").bind(tenantId, new Date().toISOString()).run();
+		await c.env.DB.prepare("UPDATE tenants SET sefaz_dist_ativo = 1, sefaz_dist_proxima = NULL, sefaz_dist_erro = NULL WHERE id = ?1").bind(tenantId).run();
 		await tdb.run("INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo) VALUES (?1, ?2, ?3, 'SEFAZ_DIST_ATIVAR', ?4)", uuid(), userId, loja.cnpj);
 		// primeira busca já (se a SEFAZ deixar); o resultado aparece ao recarregar a lista
-		c.executionCtx.waitUntil(buscarNotasSefaz(c.env, tenantId, loja.sefaz_dist_intervalo === 0).catch((e) => console.error("1a busca sefaz", tenantId, e)));
+		c.executionCtx.waitUntil(buscarNotasSefaz(c.env, tenantId, true).catch((e) => console.error("1a busca sefaz", tenantId, e)));
 		return c.json({ ok: true });
 	})
 

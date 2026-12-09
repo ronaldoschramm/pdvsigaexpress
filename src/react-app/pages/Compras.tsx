@@ -9,7 +9,7 @@ import { criarZip } from "../lib/zip";
 
 type Aba = "sugestao" | "pedidos" | "receber" | "sefaz" | "fornecedores" | "precos" | "relatorio" | "config";
 type StatusPedido = "RASCUNHO" | "ENVIADO" | "PARCIAL" | "RECEBIDO" | "CANCELADO";
-interface Config { margemPct: number; diasCobertura: number; operadorVeCusto: boolean; veCusto: boolean; modulos: string[]; loja: { nome: string; cnpj: string }; sefazIntervaloHoras: number }
+interface Config { margemPct: number; diasCobertura: number; operadorVeCusto: boolean; veCusto: boolean; modulos: string[]; loja: { nome: string; cnpj: string } }
 interface Fornecedor {
 	id: string; documento: string | null; nome: string; contato: string | null; telefone: string | null; email: string | null; prazo_dias: number | null;
 	condicao: string | null; obs: string | null; ativo: number; produtos?: number; ultima_compra?: string | null;
@@ -287,7 +287,7 @@ function NotasSefaz() {
 					(com conferência do pedido, custo médio e contas a pagar). Sem pedir o XML ao fornecedor.
 				</p>
 				<ul className="list-disc space-y-1 pl-5 text-slate-600">
-					<li>{d.intervaloHoras ? <>Busca sozinha a cada {d.intervaloHoras} hora(s)</> : <>Busca só quando você clicar em "Buscar agora" (automática desligada)</>}. Dá para mudar em Compras › Configuração. A SEFAZ permite no máximo uma busca por hora.</li>
+					<li>{d.intervaloHoras ? <>Busca sozinha a cada {d.intervaloHoras} hora(s)</> : <>Busca só quando você clicar em "Buscar agora" (automática desligada)</>}. A busca automática é o adicional "Busca automática de notas na SEFAZ" (Configurações › Adicionais). A SEFAZ permite no máximo uma busca por hora.</li>
 					<li>A "Ciência da operação" é dada automaticamente, para liberar o XML completo. Ao dar entrada, a operação é confirmada na SEFAZ.</li>
 					<li>A SEFAZ guarda as notas por pouco tempo: só vêm as dos últimos meses.</li>
 					<li>Precisa do certificado digital A1 da loja.</li>
@@ -1130,7 +1130,7 @@ function Configuracao({ cfg, onSalvo }: { cfg: Config; onSalvo: () => void }) {
 	const [margem, setMargem] = useState(String(cfg.margemPct).replace(".", ","));
 	const [dias, setDias] = useState(String(cfg.diasCobertura));
 	const [operador, setOperador] = useState(cfg.operadorVeCusto);
-	const [intervalo, setIntervalo] = useState(cfg.sefazIntervaloHoras ?? 0);
+	const auto = !!cfg.modulos?.includes("SEFAZ_AUTO");
 	const [msg, setMsg] = useState("");
 	return (
 		<div className={`${card} max-w-xl space-y-3`}>
@@ -1139,18 +1139,14 @@ function Configuracao({ cfg, onSalvo }: { cfg: Config; onSalvo: () => void }) {
 			<label className="block text-sm">A sugestão de compra cobre quantos dias de venda?<input value={dias} onChange={(e) => setDias(so(e.target.value))} inputMode="numeric" className={`${inp} w-32`} /></label>
 			<label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={operador} onChange={(e) => setOperador(e.target.checked)} />Operadores podem ver os custos e preços de compra</label>
 			<p className="text-xs text-slate-500">Operadores sempre podem montar pedidos em rascunho e receber mercadoria. Enviar e cancelar pedidos, cadastrar fornecedores e aceitar preços é do gerente.</p>
-			<label className="block text-sm">Notas na SEFAZ: buscar a cada
-				<select value={intervalo} onChange={(e) => setIntervalo(Number(e.target.value))} className={`${inp} w-40`}>
-					<option value={0}>Desligada (só pelo botão)</option>
-					{[1, 2, 4, 6, 12, 24].map((h) => <option key={h} value={h}>{h === 1 ? "1 hora" : `${h} horas`}</option>)}
-				</select>
+			<div className="text-sm">Notas na SEFAZ
 				<span className="block text-xs text-slate-500">
-					{intervalo === 0
-						? <>Sem busca automática: as notas só são buscadas quando você clicar em "Buscar agora" (Compras › Notas na SEFAZ), no máximo 1 vez por hora. A SEFAZ entrega primeiro o resumo da nota; para trazer o XML completo, clique de novo depois de 1 hora. Nenhum crédito é gasto sem o seu clique.</>
-						: <>{24 / intervalo} busca(s) por dia. Cada busca sem nota nova consome créditos de consulta (cerca de {Math.round((24 / intervalo) * 30 * 0.1)} por mês neste intervalo); as notas recebidas custam o mesmo em qualquer intervalo. Quando chega o resumo de uma nota, a próxima busca vem em 1 hora para trazer o XML.</>}
+					{auto
+						? <>Busca automática ligada (adicional): as notas de compra chegam sozinhas, uma vez por dia. Quando chega o resumo de uma nota, a próxima busca vem em 1 hora para trazer o XML. Você também pode clicar em "Buscar agora" (no máximo 1 vez por hora).</>
+						: <>As notas são buscadas quando você clica em "Buscar agora" (Compras › Notas na SEFAZ), no máximo 1 vez por hora. Para recebê-las sozinhas todo dia, contrate o adicional "Busca automática de notas na SEFAZ" em Configurações › Adicionais.</>}
 				</span>
-			</label>
-			<button onClick={() => api("/compras/config", { method: "PUT", body: { margemPct: Number(margem.replace(",", ".")) || 0, diasCobertura: Number(dias) || 30, operadorVeCusto: operador, sefazIntervaloHoras: intervalo } }).then(() => { setMsg("Configuração salva."); onSalvo(); }).catch((e) => setMsg((e as Error).message))} className={`${btn} bg-slate-900 text-white`}>Salvar</button>
+			</div>
+			<button onClick={() => api("/compras/config", { method: "PUT", body: { margemPct: Number(margem.replace(",", ".")) || 0, diasCobertura: Number(dias) || 30, operadorVeCusto: operador } }).then(() => { setMsg("Configuração salva."); onSalvo(); }).catch((e) => setMsg((e as Error).message))} className={`${btn} bg-slate-900 text-white`}>Salvar</button>
 			{msg && <p className="text-sm text-emerald-700">{msg}</p>}
 		</div>
 	);

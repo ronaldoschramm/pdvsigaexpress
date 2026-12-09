@@ -6,7 +6,7 @@ import { requireGerente } from "../middleware/auth";
 import { asaas, asaasConfigurado } from "../lib/asaas";
 import { hojeBrasilia, somaDias } from "../lib/cobranca";
 import { prepararFinanceiro } from "../lib/financeiro";
-import { fimDoTeste, moduloLiberado, type LinhaModulo } from "../lib/modulos";
+import { fimDoTeste, moduloLiberado, modulosDaLoja, type LinhaModulo } from "../lib/modulos";
 import { MODULOS_DISPONIVEIS, NOME_MODULO, tabelaPlanos, type CodigoModulo } from "../lib/planos";
 import { garantirClienteAsaas } from "./planos";
 
@@ -21,6 +21,13 @@ const descricao = (m: CodigoModulo) => `PDV SigaExpress - adicional ${NOME_MODUL
 /** Prepara os dados iniciais do módulo (contas e categorias do Financeiro). */
 async function preparar(db: D1Database, tenantId: string, m: CodigoModulo) {
 	if (m === "FINANCEIRO") await prepararFinanceiro(db, tenantId);
+}
+
+/** A busca automática de notas na SEFAZ só funciona junto com o Compras (a tela das notas fica nele). */
+async function exigirDependencia(db: D1Database, tenantId: string, m: CodigoModulo) {
+	if (m === "SEFAZ_AUTO" && !(await modulosDaLoja(db, tenantId)).includes("COMPRAS")) {
+		throw new HTTPException(409, { message: `A ${NOME_MODULO[m]} funciona junto com o adicional Compras. Teste ou contrate o Compras primeiro.` });
+	}
 }
 
 async function linha(db: D1Database, tenantId: string, m: CodigoModulo) {
@@ -41,7 +48,8 @@ export const modulosRoutes = new Hono<AppEnv>()
 		const hoje = hojeBrasilia();
 		const linhas = await tdb.all<LinhaModulo>("SELECT modulo, status, teste_ate, asaas_subscription_id, valor_cent FROM tenant_modulos WHERE tenant_id = ?1");
 		// Notas: antes de contratar, avisa se a loja não emite pela ACBr ou se a cidade não tem NFS-e
-		const avisos: Record<string, string[]> = { NOTAS: [] };
+		const avisos: Record<string, string[]> = { NOTAS: [], SEFAZ_AUTO: [] };
+		if (!linhas.some((x) => x.modulo === "COMPRAS" && moduloLiberado(x, hoje))) avisos.SEFAZ_AUTO.push("Funciona junto com o adicional Compras: teste ou contrate o Compras primeiro.");
 		const t = await tdb.tenant<{ ambiente: string; emissor: string | null; municipio: string | null }>("ambiente, emissor, municipio");
 		if (t && t.ambiente !== "SANDBOX" && t.emissor !== "ACBR") {
 			avisos.NOTAS.push("Esta loja emite por outro emissor: a NF-e e a NFS-e só funcionam pelo ambiente criptografado. Fale com o suporte antes de contratar.");
@@ -72,6 +80,7 @@ export const modulosRoutes = new Hono<AppEnv>()
 	.post("/:modulo/experimentar", requireGerente, async (c) => {
 		const m = moduloParam(c);
 		const { tenantId, userId, nome } = c.get("auth");
+		await exigirDependencia(c.env.DB, tenantId, m);
 		if (await linha(c.env.DB, tenantId, m)) throw new HTTPException(409, { message: `O teste grátis do ${NOME_MODULO[m]} já foi usado nesta loja. Contrate para continuar.` });
 		const ate = fimDoTeste(m);
 		await c.env.DB.batch([
@@ -92,6 +101,7 @@ export const modulosRoutes = new Hono<AppEnv>()
 		if (!asaasConfigurado(c.env)) throw new HTTPException(409, { message: "A cobrança da plataforma não está configurada. Fale com o suporte." });
 		const atual = await linha(c.env.DB, tenantId, m);
 		if (atual?.status === "ATIVO" || atual?.status === "CORTESIA") throw new HTTPException(409, { message: `O ${NOME_MODULO[m]} já está contratado.` });
+		await exigirDependencia(c.env.DB, tenantId, m);
 		const t = await c.env.DB.prepare("SELECT cnpj, razao_social, telefone, asaas_customer_id FROM tenants WHERE id = ?1").bind(tenantId).first<{
 			cnpj: string; razao_social: string; telefone: string | null; asaas_customer_id: string | null;
 		}>();

@@ -27,6 +27,15 @@ const TEXTO: Record<string, { titulo: string; itens: string[] }> = {
 			"Fornecedores, histórico de compras e contas a pagar no Financeiro",
 		],
 	},
+	SEFAZ_AUTO: {
+		titulo: "Busca automática de notas na SEFAZ",
+		itens: [
+			"As NF-e de compra emitidas contra o seu CNPJ chegam sozinhas, uma vez por dia",
+			"O XML completo fica guardado, pronto para dar entrada no estoque",
+			"Você não precisa lembrar de clicar em \"Buscar agora\"",
+			"Funciona junto com o adicional Compras",
+		],
+	},
 	OS: {
 		titulo: "Ordem de serviço",
 		itens: [

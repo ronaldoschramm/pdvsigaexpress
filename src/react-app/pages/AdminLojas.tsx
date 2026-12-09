@@ -5,7 +5,7 @@ import { nomeMes, type Plano } from "./PlanoLoja";
 interface Loja {
 	id: string; cnpj: string; razao_social: string; nome_fantasia: string | null; uf: string; plano: string;
 	ambiente: string; emissor: string; regime: string; regime_normal: string | null; criado_em: string; usuarios: number; nfce: number; avulsas: number; ultima_venda: string | null;
-	nfceMes: number; nfce_mes_custom: number | null; usuariosMax: number; usuarios_custom: number | null;
+	nfceMes: number; nfce_mes_custom: number | null; usuariosMax: number; usuarios_custom: number | null; sefaz_dist_intervalo: number;
 	conta: { extras: number; extrasCent: number; totalCent: number };
 	cobranca: string; situacao: SituacaoCobranca; dia_vencimento: number | null; cortesia_motivo: string | null;
 	modulos?: { modulo: string; status: string; teste_ate: string | null }[];
@@ -66,7 +66,7 @@ function CampoNumero({ valor, placeholder, destaque, onSalvar }: { valor: number
 	);
 }
 
-const NOME_ADICIONAL = { FINANCEIRO: "Financeiro", NOTAS: "NF-e/NFS-e", OS: "Ordem de serviço", COMPRAS: "Compras" } as const;
+const NOME_ADICIONAL = { FINANCEIRO: "Financeiro", NOTAS: "NF-e/NFS-e", OS: "Ordem de serviço", COMPRAS: "Compras", SEFAZ_AUTO: "Busca SEFAZ automática" } as const;
 
 export default function AdminLojas() {
 	const [d, setD] = useState<Resposta | null>(null);
@@ -354,7 +354,7 @@ A assinatura deste adicional será CANCELADA no Asaas (a mensalidade em aberto s
 												<option value="NORMAL:PRESUMIDO">Lucro Presumido</option>
 												<option value="NORMAL:REAL">Lucro Real</option>
 											</select>
-											{(["FINANCEIRO", "NOTAS", "OS", "COMPRAS"] as const).map((mod) => {
+											{(["FINANCEIRO", "NOTAS", "OS", "COMPRAS", "SEFAZ_AUTO"] as const).map((mod) => {
 												const x = l.modulos?.find((m) => m.modulo === mod);
 												const n = NOME_ADICIONAL[mod];
 												const rot = !x || x.status === "CANCELADO" ? `${n}: não` : x.status === "ATIVO" ? `${n}: pago` : x.status === "CORTESIA" ? `${n}: cortesia` : `${n}: teste até ${x.teste_ate?.split("-").reverse().join("/")}`;
@@ -367,6 +367,19 @@ A assinatura deste adicional será CANCELADA no Asaas (a mensalidade em aberto s
 													</select>
 												);
 											})}
+											{l.modulos?.some((m) => m.modulo === "SEFAZ_AUTO" && m.status !== "CANCELADO") && (
+												<select
+													value={l.sefaz_dist_intervalo ?? 0}
+													onChange={(e) => ajustar(l, "sefaz-intervalo", { horas: Number(e.target.value) }, `busca automática na SEFAZ a cada ${Number(e.target.value) || 24} h`)}
+													title="De quanto em quanto tempo a busca automática traz as notas de entrada desta loja (só a administração muda). Cada busca sem nota nova gasta 0,1 crédito da ACBr."
+													className="mt-1 block rounded-lg bg-white px-2 py-1 text-xs ring-1 ring-slate-200"
+												>
+													<option value={0}>SEFAZ: 1x por dia (padrão)</option>
+													{[1, 2, 4, 6, 12, 24].map((h) => (
+														<option key={h} value={h}>SEFAZ: a cada {h} h</option>
+													))}
+												</select>
+											)}
 										</td>
 										<td className={`px-3 py-3 text-right tabular-nums ${l.usuarios > l.usuariosMax ? "font-semibold text-amber-700" : ""}`}>
 											<div title="Usuários ativos / limite da loja">

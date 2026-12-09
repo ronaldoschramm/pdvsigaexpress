@@ -190,7 +190,6 @@ export const configComprasSchema = z.object({
 	diasCobertura: z.number().int().min(1).max(365),
 	operadorVeCusto: z.boolean(),
 	/** Notas na SEFAZ: buscar a cada quantas horas (1, 2, 4, 6, 12 ou 24); 0 = só pelo botão "Buscar agora". */
-	sefazIntervaloHoras: z.number().int().refine((h) => [0, 1, 2, 4, 6, 12, 24].includes(h), "Intervalo de busca inválido").optional(),
 });
 
 // ----- busca do fornecedor pelo CNPJ -----

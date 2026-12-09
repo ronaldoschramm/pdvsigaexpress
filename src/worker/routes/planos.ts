@@ -1,6 +1,7 @@
 import { Hono, type Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
+import { INTERVALO_HORAS, INTERVALOS } from "../lib/sefaz-dist";
 import type { AppEnv } from "../types";
 import { requireGerente } from "../middleware/auth";
 import { carregarPlanos, CODIGOS_PLANO, codigoPlano, contaDoMes, franquiaNfce, limiteUsuarios, resumoPlano, definirTabela, mesBrasilia, mesclarTabela, planoDe, SQL_NFCE_MES, tabelaPlanos, type CodigoPlano, type TabelaPlanos } from "../lib/planos";
@@ -196,7 +197,7 @@ export const adminRoutes = new Hono<AppEnv>()
 	.get("/lojas", async (c) => {
 		const { mes, de, ate } = mesBrasilia();
 		const { results } = await c.env.DB.prepare(
-			`SELECT t.id, t.cnpj, t.razao_social, t.nome_fantasia, t.uf, t.plano, t.cortesia_motivo, t.nfce_mes_custom, t.usuarios_custom, t.ambiente, t.emissor, t.regime, t.regime_normal, t.criado_em, t.cobranca, t.teste_ate, t.dia_vencimento,
+			`SELECT t.id, t.cnpj, t.razao_social, t.nome_fantasia, t.uf, t.plano, t.cortesia_motivo, t.nfce_mes_custom, t.usuarios_custom, t.sefaz_dist_intervalo, t.ambiente, t.emissor, t.regime, t.regime_normal, t.criado_em, t.cobranca, t.teste_ate, t.dia_vencimento,
 			        (SELECT MIN(b.vencimento) FROM billing_payments b WHERE b.tenant_id = t.id
 			            AND (b.status = 'OVERDUE' OR (b.status = 'PENDING' AND b.vencimento < ?3))) AS atraso,
 			        (SELECT COUNT(*) FROM users u WHERE u.tenant_id = t.id AND u.ativo = 1) AS usuarios,
@@ -363,6 +364,26 @@ export const adminRoutes = new Hono<AppEnv>()
 			),
 		]);
 		return c.json({ ok: true, cota: await cotaNfce(c.env.DB, id) });
+	})
+	/**
+	 * Intervalo da busca automática de notas na SEFAZ desta loja (adicional SEFAZ_AUTO). Só a administração muda.
+	 * 0 = o padrão (24 h). A próxima busca passa a contar do novo intervalo, desde a última busca e nunca no passado.
+	 */
+	.put("/lojas/:id/sefaz-intervalo", async (c) => {
+		const { horas } = z.object({ horas: z.number().int().refine((h) => (INTERVALOS as readonly number[]).includes(h), "Intervalo de busca inválido") }).parse(await c.req.json());
+		const id = c.req.param("id");
+		const t = await c.env.DB.prepare("SELECT sefaz_dist_intervalo, sefaz_dist_ultima FROM tenants WHERE id = ?1").bind(id).first<{ sefaz_dist_intervalo: number; sefaz_dist_ultima: string | null }>();
+		if (!t) throw new HTTPException(404, { message: "Loja não encontrada" });
+		const efetivas = horas || INTERVALO_HORAS;
+		const base = t.sefaz_dist_ultima ? Date.parse(t.sefaz_dist_ultima) : Date.now();
+		const proxima = new Date(Math.max(base + efetivas * 3600e3, Date.now())).toISOString();
+		await c.env.DB.batch([
+			c.env.DB.prepare("UPDATE tenants SET sefaz_dist_intervalo = ?2, sefaz_dist_proxima = CASE WHEN sefaz_dist_ativo = 1 THEN ?3 ELSE sefaz_dist_proxima END WHERE id = ?1").bind(id, horas, proxima),
+			c.env.DB.prepare("INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, 'SEFAZ_INTERVALO_ALTERADO', ?1, ?4)").bind(
+				id, crypto.randomUUID(), c.get("auth").userId, JSON.stringify({ de: t.sefaz_dist_intervalo, para: horas, por: c.get("auth").nome }),
+			),
+		]);
+		return c.json({ ok: true });
 	})
 	/** Limite de usuários ativos só desta loja (null = volta ao do plano). Não muda o preço. */
 	.put("/lojas/:id/usuarios", async (c) => {
