@@ -13,6 +13,7 @@ import Operadores from "./pages/Operadores";
 import Relatorios from "./pages/Relatorios";
 import Estoque from "./pages/Estoque";
 import Clientes from "./pages/Clientes";
+import Orcamentos from "./pages/Orcamentos";
 import Painel from "./pages/Painel";
 import MenuModulos from "./components/MenuModulos";
 import OrdensServico from "./pages/OrdensServico";
@@ -25,7 +26,7 @@ import Notas from "./pages/Notas";
 import Comandas from "./pages/Comandas";
 import TrocarOperador from "./components/TrocarOperador";
 
-type Tela = "painel" | "os" | "comandas" | "compras" | "pdv" | "produtos" | "estoque" | "clientes" | "operadores" | "relatorios" | "financeiro" | "notas" | "config" | "lojas" | "planos";
+type Tela = "painel" | "orcamentos" | "os" | "comandas" | "compras" | "pdv" | "produtos" | "estoque" | "clientes" | "operadores" | "relatorios" | "financeiro" | "notas" | "config" | "lojas" | "planos";
 
 /** Páginas públicas (abrem sem login) e o link de nova senha do e-mail. */
 export default function App() {
@@ -154,6 +155,7 @@ function AppLogado() {
 						[
 							["painel", "Painel", me.user.papel === "GERENTE"],
 							["pdv", "Caixa", true],
+							["orcamentos", "Orçamentos", true],
 							["produtos", "Produtos", me.user.papel === "GERENTE"],
 							["estoque", "Estoque", me.user.papel === "GERENTE"],
 							["clientes", "Clientes", me.user.papel === "GERENTE" && !temNotas],
@@ -268,6 +270,8 @@ function AppLogado() {
 					<Produtos />
 				) : tela === "estoque" ? (
 					<Estoque />
+				) : tela === "orcamentos" ? (
+					<Orcamentos me={me} />
 				) : tela === "clientes" ? (
 					<Clientes me={me} />
 				) : tela === "operadores" ? (

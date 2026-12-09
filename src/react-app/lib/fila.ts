@@ -17,6 +17,8 @@ export interface VendaLocal {
 	customerId?: string | null;
 	/** Comanda/mesa que esta venda fecha (adicional Mesas e comandas). */
 	comandaId?: string | null;
+	/** Orçamento / pré-venda finalizado por esta venda. */
+	orcamentoId?: string | null;
 	/** Comanda recebida sem internet pela cópia do caixa: hora dessa cópia. */
 	comandaCopiaEm?: string | null;
 	itens: { productId: string; qtdMilesimos: number; precoCent: number; descontoCent: number }[];

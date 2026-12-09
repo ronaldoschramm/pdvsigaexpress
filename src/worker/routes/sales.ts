@@ -24,6 +24,8 @@ const saleSchema = z.object({
 	comandaId: z.string().uuid().optional().nullable(),
 	/** Recebida sem internet, pela cópia guardada no caixa: hora (do servidor) dessa cópia. */
 	comandaCopiaEm: z.string().datetime().optional().nullable(),
+	/** Orçamento / pré-venda finalizado por esta venda (O + número no caixa). */
+	orcamentoId: z.string().uuid().optional().nullable(),
 	itens: z
 		.array(
 			z.object({
@@ -84,6 +86,14 @@ export const salesRoutes = new Hono<AppEnv>()
 				: [],
 		);
 
+		// Orçamentos: o desconto já aprovado por quem fez o orçamento vale no caixa, mesmo acima do limite do operador
+		const orcIds = [...new Set(body.sales.map((s) => s.orcamentoId).filter((x): x is string => !!x))];
+		const orcamentos = new Map(
+			orcIds.length
+				? (await tdb.all<{ id: string; desconto_cent: number }>("SELECT id, desconto_cent FROM orcamentos WHERE tenant_id = ?1 AND id IN (SELECT value FROM json_each(?2))", JSON.stringify(orcIds))).map((r) => [r.id, r.desconto_cent])
+				: [],
+		);
+
 		const valeIds = [...new Set(body.sales.flatMap((s) => s.pagamentos.map((p) => p.valeId)).filter((x): x is string => !!x))];
 		const vales = new Set(
 			valeIds.length
@@ -111,7 +121,8 @@ export const salesRoutes = new Hono<AppEnv>()
 				continue;
 			}
 			const descontoPct = bruto ? ((bruto - total) / bruto) * 100 : 0;
-			if (descontoPct > c.get("auth").limiteDescontoPct + 1e-9) {
+			const aprovadoNoOrcamento = s.orcamentoId ? (orcamentos.get(s.orcamentoId) ?? -1) : -1;
+			if (descontoPct > c.get("auth").limiteDescontoPct + 1e-9 && bruto - total > aprovadoNoOrcamento) {
 				result.push({ id: s.id, ok: false, erro: `Desconto de ${descontoPct.toFixed(1)}% acima do limite do operador` });
 				continue;
 			}
@@ -139,10 +150,11 @@ export const salesRoutes = new Hono<AppEnv>()
 			const status = s.tipo === "GERENCIAL" ? "GERENCIAL_CONCLUIDA" : "FISCAL_PENDENTE";
 			stmts.push(
 				tdb.prepare(
-					`INSERT OR IGNORE INTO sales (tenant_id, id, user_id, tipo, status, total_cent, desconto_cent, customer_doc, pediu_nota, criado_em, session_id, customer_id)
+					`INSERT OR IGNORE INTO sales (tenant_id, id, user_id, tipo, status, total_cent, desconto_cent, customer_doc, pediu_nota, criado_em, session_id, customer_id, orcamento_id)
 					 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
-					         (SELECT id FROM cash_sessions WHERE tenant_id = ?1 AND user_id = ?3 AND fechado_em IS NULL), ?11)`,
+					         (SELECT id FROM cash_sessions WHERE tenant_id = ?1 AND user_id = ?3 AND fechado_em IS NULL), ?11, ?12)`,
 					s.id, userId, s.tipo, status, total, s.descontoCent, s.customerDoc ?? null, s.pediuNota ? 1 : 0, s.criadoEm, s.customerId ?? null,
+					s.orcamentoId && orcamentos.has(s.orcamentoId) ? s.orcamentoId : null,
 				),
 				...s.itens.map((i, n) => {
 					const p = byId.get(i.productId)!;
@@ -159,6 +171,13 @@ export const salesRoutes = new Hono<AppEnv>()
 					),
 				),
 			);
+			if (s.orcamentoId && orcamentos.has(s.orcamentoId))
+				stmts.push(
+					tdb.prepare(
+						"UPDATE orcamentos SET status = 'VENDIDO', sale_id = ?3, vendido_em = ?4 WHERE tenant_id = ?1 AND id = ?2 AND status = 'ABERTO'",
+						s.orcamentoId, s.id, s.criadoEm,
+					),
+				);
 			// Pix confirmado pelo Asaas: a cobrança fica presa a esta venda (uma cobrança, uma venda)
 			for (const pg of s.pagamentos)
 				if (pg.forma === "PIX" && pg.pixCobrancaId)

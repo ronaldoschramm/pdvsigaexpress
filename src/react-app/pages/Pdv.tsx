@@ -112,7 +112,9 @@ export default function Pdv({ me }: { me: Me }) {
 		const t = setInterval(() => void atualizarCopia(), 30_000);
 		return () => clearInterval(t);
 	}, [atualizarCopia]);
-	const [modal, setModal] = useState<null | "comanda" | "troca" | "cpf" | "desconto" | "qtd" | "vendas" | "caixa" | "fiado" | { pagar: "GERENCIAL" | "FISCAL" }>(null);
+	/** Orçamento / pré-venda carregado no caixa (O + número). */
+	const [orcamento, setOrcamento] = useState<{ id: string; numero: number; nome: string | null; customerId: string | null; vencido: boolean } | null>(null);
+	const [modal, setModal] = useState<null | "comanda" | "orcamento" | "troca" | "cpf" | "desconto" | "qtd" | "vendas" | "caixa" | "fiado" | { pagar: "GERENCIAL" | "FISCAL" }>(null);
 	const { clientes, atualizar: atualizarClientes, guardar: guardarCliente } = useClientes(tenantId);
 	const [recibo, setRecibo] = useState<Recibo | null>(null);
 	/** Última troca registrada (comprovante/vale para imprimir) e o vale para sugerir no pagamento. */
@@ -186,6 +188,13 @@ export default function Pdv({ me }: { me: Me }) {
 		if (/^t(roca)?$/i.test(termo) && !m) {
 			setBusca("");
 			setModal("troca");
+			return true;
+		}
+		// "O12" (ou "ORC12") = finalizar o orçamento 12
+		const orc = /^o(?:rc)?\s*(\d{1,7})$/i.exec(termo);
+		if (orc && !m) {
+			setBusca("");
+			void carregarOrcamento(Number(orc[1]));
 			return true;
 		}
 		// "C12" = fechar a comanda/mesa 12
@@ -270,6 +279,42 @@ export default function Pdv({ me }: { me: Me }) {
 		}
 		focar();
 	}
+	/** Traz o orçamento para o carrinho com os preços dele (dentro da validade) e o desconto aprovado. Precisa de internet. */
+	async function carregarOrcamento(numero: number) {
+		if (!Number.isInteger(numero) || numero < 1) return;
+		if (carrinho.length || comanda || orcamento) {
+			setAviso({ tipo: "erro", texto: "Finalize ou cancele a venda atual antes de abrir um orçamento." });
+			return focar();
+		}
+		try {
+			const r = await api<{
+				id: string; numero: number; cliente_nome: string | null; cliente_doc: string | null; customer_id: string | null; desconto_cent: number; vencido: boolean; removidos?: number;
+				itens: { product_id: string; descricao: string; unidade: string; qtd_milesimos: number; preco_cent: number }[];
+			}>("/orcamentos/caixa", { method: "POST", body: { numero } });
+			const porId = new Map(produtos.map((p) => [p.id, p]));
+			setCarrinho(
+				r.itens.map((i) => ({
+					product: porId.get(i.product_id) ?? ({ id: i.product_id, codigo: null, ean: null, descricao: i.descricao, preco_cent: i.preco_cent, unidade: i.unidade } as Product),
+					qtdMilesimos: i.qtd_milesimos,
+					precoCent: i.preco_cent,
+					descontoCent: 0,
+				})),
+			);
+			setDescontoCent(r.desconto_cent);
+			if (r.cliente_doc) setCpf(r.cliente_doc);
+			setOrcamento({ id: r.id, numero: r.numero, nome: r.cliente_nome, customerId: r.customer_id, vencido: r.vencido });
+			setSel(-1);
+			setAviso(
+				r.vencido
+					? { tipo: "erro", texto: `Orçamento ${r.numero} vencido: os itens entraram com o preço de hoje e sem o desconto do orçamento.${r.removidos ? ` ${r.removidos} produto(s) desativado(s) ficaram de fora.` : ""}` }
+					: { tipo: "info", texto: `Orçamento ${r.numero} no caixa${r.cliente_nome ? ` (${r.cliente_nome})` : ""}. Dá para incluir ou tirar itens antes de receber.` },
+			);
+		} catch (e) {
+			setAviso({ tipo: "erro", texto: e instanceof ApiError ? e.message : "Sem internet: o orçamento só pode ser aberto no caixa com internet. Lance os itens à mão." });
+		}
+		focar();
+	}
+
 	/** Caixa desistiu: a comanda volta a receber itens. */
 	function devolverComanda() {
 		if (comanda) void api(`/comandas/${comanda.id}/reabrir`, { method: "POST" }).catch(() => undefined);
@@ -278,6 +323,7 @@ export default function Pdv({ me }: { me: Me }) {
 
 	function limpar() {
 		setComanda(null);
+		setOrcamento(null);
 		setCarrinho([]);
 		setCpf("");
 		setDescontoCent(0);
@@ -292,11 +338,12 @@ export default function Pdv({ me }: { me: Me }) {
 			tipo,
 			criadoEm: new Date().toISOString(),
 			customerDoc: cpf || cliente?.documento || null,
-			customerId: cliente?.id ?? null,
+			customerId: cliente?.id ?? orcamento?.customerId ?? null,
 			descontoCent,
 			pediuNota: false,
 			comandaId: comanda?.id ?? null,
 			comandaCopiaEm: comanda?.copiaEm ?? null,
+			orcamentoId: orcamento?.id ?? null,
 			itens: carrinho.map((i) => ({ productId: i.product.id, qtdMilesimos: i.qtdMilesimos, precoCent: i.precoCent, descontoCent: i.descontoCent })),
 			pagamentos,
 		};
@@ -389,6 +436,7 @@ export default function Pdv({ me }: { me: Me }) {
 				F9: () => !vazio && !semNota && void abrirFiscal(),
 				F10: () => setModal("vendas"),
 				Comanda: () => temComandas && setModal("comanda"),
+				Orcamento: () => setModal("orcamento"),
 				Troca: () => setModal("troca"),
 				F7: () => {
 					atualizarClientes();
@@ -412,6 +460,10 @@ export default function Pdv({ me }: { me: Me }) {
 					if (busca) return setBusca("");
 					if (comanda) {
 						if (vazio || confirm(`Devolver a comanda ${comanda.numero} sem receber?`)) devolverComanda();
+						return;
+					}
+					if (orcamento) {
+						if (vazio || confirm(`Tirar o orçamento ${orcamento.numero} do caixa sem vender? Ele continua em aberto.`)) limpar();
 						return;
 					}
 					if (!vazio && confirm("Cancelar a venda atual?")) limpar();
@@ -565,6 +617,19 @@ export default function Pdv({ me }: { me: Me }) {
 					)}
 				</div>
 
+				{orcamento && (
+					<div className="flex items-center justify-between gap-3 rounded-2xl bg-sky-50 px-4 py-2.5 text-sky-900 ring-1 ring-sky-200">
+						<span className="font-semibold">
+							Orçamento {orcamento.numero}
+							{orcamento.nome && <span className="font-normal"> · {orcamento.nome}</span>}
+							{orcamento.vencido && <span className="ml-1 font-normal text-red-700">(vencido: preço de hoje)</span>}
+						</span>
+						<button onClick={() => executar("Escape")} className="rounded-lg px-2.5 py-1 text-sm font-medium hover:bg-sky-100">
+							Tirar do caixa (Esc)
+						</button>
+					</div>
+				)}
+
 				{comanda && (
 					<div className="flex items-center justify-between gap-3 rounded-2xl bg-amber-50 px-4 py-2.5 text-amber-900 ring-1 ring-amber-200">
 						<span className="font-semibold">
@@ -702,14 +767,14 @@ export default function Pdv({ me }: { me: Me }) {
 						[
 							["F2", "Buscar produto", "F2"], ["F3", "CPF/CNPJ", "F3"], ["F4", "Desconto", "F4"], ["F6", "Quantidade", "F6"],
 							["Del", "Remover item", "Delete"], ["Esc", "Cancelar venda", "Escape"], ["F5", "Caixa", "F5"], ["F10", "Últimas vendas", "F10"],
-							["F7", "Fiado (receber/lançar)", "F7"], ["T ↵", "Troca / devolução", "Troca"],
+							["F7", "Fiado (receber/lançar)", "F7"], ["T ↵", "Troca / devolução", "Troca"], ["O+nº", "Orçamento", "Orcamento"],
 							...(temComandas ? ([["C+nº", "Fechar comanda", "Comanda"]] as const) : []),
 						] as const
 					).map(([k, t, tecla]) => (
 						<button
 							key={k}
 							onClick={() => executar(tecla)}
-							disabled={!["F2", "F3", "F5", "F7", "F10", "Comanda", "Troca"].includes(tecla) && vazio}
+							disabled={!["F2", "F3", "F5", "F7", "F10", "Comanda", "Troca", "Orcamento"].includes(tecla) && vazio}
 							className={`flex min-h-11 items-center justify-center gap-2.5 rounded-xl bg-white px-1.5 py-2 text-center text-xs font-medium leading-tight shadow-sm ring-1 ring-slate-200 transition hover:ring-slate-300 disabled:opacity-40 sm:text-sm lg:justify-start lg:px-3 lg:py-2.5 lg:text-left lg:baixa:min-h-9 lg:baixa:py-1.5 lg:muitobaixa:min-h-8 lg:muitobaixa:gap-1.5 lg:muitobaixa:px-2 lg:muitobaixa:py-1 lg:muitobaixa:text-xs`}
 						>
 							<span className="hidden lg:inline">
@@ -763,6 +828,9 @@ export default function Pdv({ me }: { me: Me }) {
 				</div>
 			</aside>
 
+			{modal === "orcamento" && (
+				<Prompt titulo="Número do orçamento" atalho="O+nº" teclado="numeric" inicial="" onOk={(v) => { setModal(null); void carregarOrcamento(Number(v.replace(/\D/g, ""))); }} />
+			)}
 			{modal === "comanda" && (
 				<Prompt titulo="Número da comanda ou mesa" atalho="C+nº" teclado="numeric" inicial="" onOk={(v) => { setModal(null); void carregarComanda(Number(v.replace(/\D/g, ""))); }} />
 			)}
