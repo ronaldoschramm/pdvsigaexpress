@@ -200,6 +200,7 @@ const FORMA_DEVNOTA: Record<string, string> = {
 	CREDITO: "CartaoCredito",
 	DEBITO: "CartaoDebito",
 	FIADO: "CreditoLoja", // tPag 05: crédito loja (conta do cliente)
+	VALE: "CreditoLoja", // vale-troca também é crédito loja
 };
 
 interface DevNotaErro {

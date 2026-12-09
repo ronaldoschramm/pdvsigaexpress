@@ -31,7 +31,7 @@ export interface CupomDados {
 const cnpjFmt = (c: string) => c.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
 const docFmt = (d: string) => (d.length === 11 ? d.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, "$1.$2.$3-$4") : cnpjFmt(d));
 const dataHora = (iso: string) => new Date(iso).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" });
-const FORMA: Record<string, string> = { DINHEIRO: "Dinheiro", PIX: "PIX", CREDITO: "Cartão de Crédito", DEBITO: "Cartão de Débito", FIADO: "Crédito Loja (fiado)" };
+const FORMA: Record<string, string> = { DINHEIRO: "Dinheiro", PIX: "PIX", CREDITO: "Cartão de Crédito", DEBITO: "Cartão de Débito", FIADO: "Crédito Loja (fiado)", VALE: "Crédito Loja (vale-troca)" };
 
 const centro = { textAlign: "center" } as const;
 const entre = { display: "flex", justifyContent: "space-between", gap: "2mm" } as const;

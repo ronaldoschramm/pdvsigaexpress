@@ -210,7 +210,7 @@ export function mensagemErro(r: Resposta): string {
 // ---------------------------------------------------------------------------
 
 /** Meios de pagamento da NFC-e (tPag). */
-const TPAG: Record<string, string> = { DINHEIRO: "01", CREDITO: "03", DEBITO: "04", FIADO: "05", PIX: "17" };
+const TPAG: Record<string, string> = { DINHEIRO: "01", CREDITO: "03", DEBITO: "04", FIADO: "05", VALE: "05", PIX: "17" };
 
 /** Fuso de cada UF (horário de Brasília = -03:00). */
 const FUSO: Record<string, string> = { AC: "-05:00", AM: "-04:00", RO: "-04:00", RR: "-04:00", MT: "-04:00", MS: "-04:00" };

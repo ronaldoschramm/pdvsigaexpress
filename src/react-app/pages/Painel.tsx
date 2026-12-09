@@ -13,8 +13,8 @@ interface Dados {
 }
 
 type Destino = "estoque" | "clientes" | "relatorios" | "pdv" | "os" | "compras";
-const FORMA: Record<string, string> = { DINHEIRO: "Dinheiro", PIX: "Pix", DEBITO: "Débito", CREDITO: "Crédito", FIADO: "Fiado" };
-const COR: Record<string, string> = { DINHEIRO: "bg-emerald-500", PIX: "bg-teal-500", DEBITO: "bg-sky-500", CREDITO: "bg-indigo-500", FIADO: "bg-amber-500" };
+const FORMA: Record<string, string> = { DINHEIRO: "Dinheiro", PIX: "Pix", DEBITO: "Débito", CREDITO: "Crédito", FIADO: "Fiado", VALE: "Vale-troca" };
+const COR: Record<string, string> = { DINHEIRO: "bg-emerald-500", PIX: "bg-teal-500", DEBITO: "bg-sky-500", CREDITO: "bg-indigo-500", FIADO: "bg-amber-500", VALE: "bg-rose-400" };
 const hora = (iso: string) => new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
 const qtd = (m: number, un: string) => (["UN", "CX", "PC"].includes(un) ? String(Math.round(m / 1000)) : (m / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 3 })) + " " + un;
 const STATUS: Record<string, [string, string]> = {

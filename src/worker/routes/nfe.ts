@@ -130,7 +130,7 @@ export async function nfeDeVenda(tdb: TenantDb, saleId: string, userId: string, 
 			municipio: cli?.municipio ?? "", codigoIbge: cli?.codigo_ibge ?? "", uf: cli?.uf ?? "",
 		},
 		itens: itens.map((i, k) => ({ productId: i.product_id!, quantidade: i.qtd_milesimos / 1000, precoCent: i.preco_cent, descontoCent: i.desconto_cent + partes[k] })),
-		pagamento: { tipo: "AVISTA", forma: pag?.forma === "FIADO" ? "CREDITO_LOJA" : (pag?.forma ?? "DINHEIRO"), parcelas: [] },
+		pagamento: { tipo: "AVISTA", forma: pag?.forma === "FIADO" || pag?.forma === "VALE" ? "CREDITO_LOJA" : (pag?.forma ?? "DINHEIRO"), parcelas: [] },
 		baixarEstoque: false,
 		informacoes: informacoes ?? `Referente à venda do caixa de ${new Date().toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}.`,
 	});

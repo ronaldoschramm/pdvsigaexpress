@@ -370,6 +370,9 @@ export class TenantDO extends DurableObject<Env> {
 		const sale = await tdb.first<{ status: string }>("SELECT status FROM sales WHERE tenant_id = ?1 AND id = ?2", saleId);
 		if (!sale) return { ok: false as const, status: "ERRO", mensagem: "Venda não encontrada" };
 		if (sale.status === "CANCELADA") return { ok: true as const, status: "CANCELADA", mensagem: "Venda já estava cancelada" };
+		// Com troca/devolução os itens já voltaram ao estoque e o valor já virou vale/dinheiro: cancelar inteira duplicaria.
+		if (sale.status !== "CANCELANDO" && (await tdb.first("SELECT 1 FROM devolucoes WHERE tenant_id = ?1 AND sale_id = ?2 LIMIT 1", saleId)))
+			return { ok: false as const, status: "ERRO", mensagem: "Esta venda tem troca/devolução registrada: não dá mais para cancelá-la inteira. Devolva os itens que faltam em Troca / devolução, no caixa." };
 
 		if (sale.status === "GERENCIAL_CONCLUIDA") {
 			await tdb.batch([

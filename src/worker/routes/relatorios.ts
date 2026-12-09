@@ -44,7 +44,7 @@ export const relatoriosRoutes = new Hono<AppEnv>()
 		const [ini, fim] = limites(de, ate);
 		const tdb = c.get("tdb");
 		const P = "s.tenant_id = ?1 AND s.criado_em >= ?2 AND s.criado_em < ?3";
-		const [resumo, porDia, porForma, porOperador, porHora, produtos] = await Promise.all([
+		const [resumo, porDia, porForma, porOperador, porHora, produtos, devolucoes] = await Promise.all([
 			tdb.first<Record<string, number>>(
 				`SELECT COUNT(*) FILTER (WHERE ${ATIVA}) AS vendas,
 				        COALESCE(SUM(total_cent) FILTER (WHERE ${ATIVA}), 0) AS total,
@@ -92,8 +92,13 @@ export const relatoriosRoutes = new Hono<AppEnv>()
 				  GROUP BY COALESCE(i.product_id, i.descricao) ORDER BY total DESC LIMIT 50`,
 				ini, fim,
 			),
+			// Trocas e devoluções do período, por destino do valor
+			tdb.all(
+				"SELECT destino, COUNT(*) AS qtd, SUM(total_cent) AS total FROM devolucoes WHERE tenant_id = ?1 AND criado_em >= ?2 AND criado_em < ?3 GROUP BY destino ORDER BY total DESC",
+				ini, fim,
+			),
 		]);
-		return c.json({ de, ate, resumo, porDia, porForma, porOperador, porHora, produtos });
+		return c.json({ de, ate, resumo, porDia, porForma, porOperador, porHora, produtos, devolucoes });
 	})
 
 	/**

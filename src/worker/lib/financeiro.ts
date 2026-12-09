@@ -128,6 +128,7 @@ export const CATEGORIAS_PADRAO: { nome: string; tipo: "RECEITA" | "DESPESA" }[] 
 	{ nome: "Impostos", tipo: "DESPESA" },
 	{ nome: "Energia, água e internet", tipo: "DESPESA" },
 	{ nome: "Taxas de banco e cartão", tipo: "DESPESA" },
+	{ nome: "Devoluções a clientes", tipo: "DESPESA" },
 	{ nome: "Outras despesas", tipo: "DESPESA" },
 ];
 export const CONTAS_PADRAO: { nome: string; tipo: "CAIXA" | "BANCO" | "CARTEIRA" }[] = [

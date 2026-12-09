@@ -119,7 +119,7 @@ export async function sincronizarVendas(tdb: TenantDb, desde: string, ate: strin
 	const vendas = await tdb.all<{ dia: string; forma: string; total: number }>(
 		`SELECT date(s.criado_em, '-3 hours') AS dia, p.forma, SUM(p.valor_cent - p.troco_cent) AS total
 		   FROM sales s JOIN sale_payments p ON p.tenant_id = s.tenant_id AND p.sale_id = s.id
-		  WHERE s.tenant_id = ?1 AND s.status <> 'CANCELADA' AND p.forma <> 'FIADO'
+		  WHERE s.tenant_id = ?1 AND s.status <> 'CANCELADA' AND p.forma NOT IN ('FIADO', 'VALE')
 		    AND s.criado_em >= ?2 AND s.criado_em < ?3
 		  GROUP BY 1, 2`,
 		`${desde}T03:00:00.000Z`, `${somaDias(ate, 1)}T03:00:00.000Z`,
@@ -131,25 +131,40 @@ export async function sincronizarVendas(tdb: TenantDb, desde: string, ate: strin
 		  GROUP BY 1, 2`,
 		`${desde}T03:00:00.000Z`, `${somaDias(ate, 1)}T03:00:00.000Z`,
 	);
+	const devol = await tdb.all<{ dia: string; forma: string; total: number }>(
+		`SELECT date(criado_em, '-3 hours') AS dia, destino AS forma, SUM(total_cent) AS total
+		   FROM devolucoes
+		  WHERE tenant_id = ?1 AND destino IN ('DINHEIRO', 'ESTORNO') AND criado_em >= ?2 AND criado_em < ?3
+		  GROUP BY 1, 2`,
+		`${desde}T03:00:00.000Z`, `${somaDias(ate, 1)}T03:00:00.000Z`,
+	);
+	const despesas = await tdb.all<{ id: string; nome: string }>("SELECT id, nome FROM fin_categorias WHERE tenant_id = ?1 AND tipo = 'DESPESA'");
+	const catDevol = (despesas.find((c) => c.nome === "Devoluções a clientes") ?? despesas.find((c) => c.nome === "Outras despesas"))?.id ?? null;
 	const NOME: Record<string, string> = { DINHEIRO: "dinheiro", PIX: "Pix", DEBITO: "cartão de débito", CREDITO: "cartão de crédito" };
 	const linhas = [
 		...vendas.map((v) => ({ ...v, id: `vendas:${v.dia}:${v.forma}`, desc: `Vendas no caixa (${NOME[v.forma] ?? v.forma.toLowerCase()})`, cat: catVendas })),
 		...fiado.map((v) => ({ ...v, id: `fiado:${v.dia}:${v.forma}`, desc: `Fiado recebido no caixa (${NOME[v.forma] ?? v.forma.toLowerCase()})`, cat: catFiado })),
-	];
+	].map((l) => ({ ...l, tipo: "ENTRADA" as "ENTRADA" | "SAIDA", conta: l.forma === "DINHEIRO" ? caixa : banco, meio: (l.forma === "DINHEIRO" ? "DINHEIRO" : l.forma === "PIX" ? "PIX" : "CARTAO") as string | null }));
+	// Devoluções a clientes: dinheiro da gaveta (caixa) ou estorno no cartão/Pix (banco)
+	for (const d of devol)
+		linhas.push({
+			...d, id: `devol:${d.dia}:${d.forma}`, desc: d.forma === "DINHEIRO" ? "Devoluções a clientes (dinheiro do caixa)" : "Devoluções a clientes (estorno no cartão/Pix)",
+			cat: catDevol, tipo: "SAIDA" as const, conta: d.forma === "DINHEIRO" ? caixa : banco, meio: d.forma === "DINHEIRO" ? "DINHEIRO" : null,
+		});
 	const stmts = linhas.map((l) =>
 		l.total > 0
 			? tdb.prepare(
 					`INSERT INTO fin_movimentos (tenant_id, id, conta_id, tipo, valor_cent, data, descricao, categoria_id, forma)
-					 VALUES (?1, ?2, ?3, 'ENTRADA', ?4, ?5, ?6, ?7, ?8)
+					 VALUES (?1, ?2, ?3, ?9, ?4, ?5, ?6, ?7, ?8)
 					 ON CONFLICT(tenant_id, id) DO UPDATE SET valor_cent = excluded.valor_cent`,
-					l.id, l.forma === "DINHEIRO" ? caixa : banco, l.total, l.dia, l.desc, l.cat, l.forma === "DINHEIRO" ? "DINHEIRO" : l.forma === "PIX" ? "PIX" : "CARTAO",
+					l.id, l.conta, l.total, l.dia, l.desc, l.cat, l.meio, l.tipo,
 				)
 			: tdb.prepare("DELETE FROM fin_movimentos WHERE tenant_id = ?1 AND id = ?2", l.id),
 	);
 	// dias em que tudo foi cancelado: o lançamento antigo sai
 	stmts.push(
 		tdb.prepare(
-			`DELETE FROM fin_movimentos WHERE tenant_id = ?1 AND titulo_id IS NULL AND (id LIKE 'vendas:%' OR id LIKE 'fiado:%')
+			`DELETE FROM fin_movimentos WHERE tenant_id = ?1 AND titulo_id IS NULL AND (id LIKE 'vendas:%' OR id LIKE 'fiado:%' OR id LIKE 'devol:%')
 			   AND data >= ?2 AND data <= ?3 AND id NOT IN (SELECT value FROM json_each(?4))`,
 			desde, ate, JSON.stringify(linhas.filter((l) => l.total > 0).map((l) => l.id)),
 		),

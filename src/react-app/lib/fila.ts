@@ -20,7 +20,7 @@ export interface VendaLocal {
 	/** Comanda recebida sem internet pela cópia do caixa: hora dessa cópia. */
 	comandaCopiaEm?: string | null;
 	itens: { productId: string; qtdMilesimos: number; precoCent: number; descontoCent: number }[];
-	pagamentos: { forma: "DINHEIRO" | "PIX" | "CREDITO" | "DEBITO" | "FIADO"; valorCent: number; trocoCent: number }[];
+	pagamentos: { forma: "DINHEIRO" | "PIX" | "CREDITO" | "DEBITO" | "FIADO" | "VALE"; valorCent: number; trocoCent: number; valeId?: string }[];
 }
 
 /** Versões anteriores guardavam a fila no localStorage: move para o IndexedDB uma única vez. */

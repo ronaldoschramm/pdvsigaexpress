@@ -37,9 +37,11 @@ const saleSchema = z.object({
 	pagamentos: z
 		.array(
 			z.object({
-				forma: z.enum(["DINHEIRO", "PIX", "CREDITO", "DEBITO", "FIADO"]),
+				forma: z.enum(["DINHEIRO", "PIX", "CREDITO", "DEBITO", "FIADO", "VALE"]),
 				valorCent: z.number().int().positive(),
 				trocoCent: z.number().int().nonnegative().default(0),
+				/** Vale-troca usado (forma VALE). */
+				valeId: z.string().uuid().optional().nullable(),
 			}),
 		)
 		.min(1),
@@ -80,6 +82,13 @@ export const salesRoutes = new Hono<AppEnv>()
 				: [],
 		);
 
+		const valeIds = [...new Set(body.sales.flatMap((s) => s.pagamentos.map((p) => p.valeId)).filter((x): x is string => !!x))];
+		const vales = new Set(
+			valeIds.length
+				? (await tdb.all<{ id: string }>("SELECT id FROM vales WHERE tenant_id = ?1 AND cancelado_em IS NULL AND id IN (SELECT value FROM json_each(?2))", JSON.stringify(valeIds))).map((r) => r.id)
+				: [],
+		);
+
 		const stmts: D1PreparedStatement[] = [];
 		const result: { id: string; ok: boolean; erro?: string }[] = [];
 
@@ -116,6 +125,10 @@ export const salesRoutes = new Hono<AppEnv>()
 				result.push({ id: s.id, ok: false, erro: "Venda no fiado sem cliente" });
 				continue;
 			}
+			if (s.pagamentos.some((p) => p.forma === "VALE" && (p.trocoCent > 0 || !p.valeId || !vales.has(p.valeId)))) {
+				result.push({ id: s.id, ok: false, erro: "Vale-troca inválido (ou com troco)" });
+				continue;
+			}
 			const pago = s.pagamentos.reduce((acc, p) => acc + p.valorCent - p.trocoCent, 0);
 			if (pago !== total) {
 				result.push({ id: s.id, ok: false, erro: `Pagamentos (${pago}) diferem do total (${total})` });
@@ -139,8 +152,8 @@ export const salesRoutes = new Hono<AppEnv>()
 				}),
 				...s.pagamentos.map((p, n) =>
 					tdb.prepare(
-						"INSERT OR IGNORE INTO sale_payments (tenant_id, sale_id, seq, forma, valor_cent, troco_cent) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-						s.id, n + 1, p.forma, p.valorCent, p.trocoCent,
+						"INSERT OR IGNORE INTO sale_payments (tenant_id, sale_id, seq, forma, valor_cent, troco_cent, vale_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+						s.id, n + 1, p.forma, p.valorCent, p.trocoCent, p.forma === "VALE" ? p.valeId : null,
 					),
 				),
 			);

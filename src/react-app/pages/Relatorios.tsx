@@ -13,9 +13,11 @@ interface Dados {
 	porForma: { forma: string; vendas: number; total: number }[];
 	porOperador: { nome: string; vendas: number; total: number; descontos: number; canceladas: number }[];
 	produtos: { descricao: string; unidade: string; qtd_milesimos: number; total: number; vendas: number }[];
+	devolucoes?: { destino: string; qtd: number; total: number }[];
 }
+const DESTINO: Record<string, string> = { VALE: "Vale-troca", DINHEIRO: "Dinheiro devolvido", ESTORNO: "Estorno cartão/Pix", FIADO: "Abatido do fiado" };
 
-const FORMA: Record<string, string> = { DINHEIRO: "Dinheiro", PIX: "Pix", DEBITO: "Débito", CREDITO: "Crédito", FIADO: "Fiado" };
+const FORMA: Record<string, string> = { DINHEIRO: "Dinheiro", PIX: "Pix", DEBITO: "Débito", CREDITO: "Crédito", FIADO: "Fiado", VALE: "Vale-troca" };
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const somaDias = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 const fmtDia = (s: string, opt: Intl.DateTimeFormatOptions = { day: "2-digit", month: "2-digit" }) => new Date(`${s}T12:00:00`).toLocaleDateString("pt-BR", opt);
@@ -119,6 +121,17 @@ export default function Relatorios({ me }: { me: Me }) {
 						<div className="grid gap-4 md:grid-cols-2">
 							<Painel titulo="Por forma de pagamento">
 								<ListaBarras itens={dados!.porForma.map((f) => ({ nome: FORMA[f.forma] ?? f.forma, valor: f.total, sub: `${f.vendas} venda(s)` }))} total={r.total} />
+								{!!dados!.devolucoes?.length && (
+									<div className="mt-4 border-t border-slate-100 pt-3 text-sm">
+										<p className="mb-1 text-xs font-medium uppercase tracking-wider text-slate-400">Trocas e devoluções</p>
+										{dados!.devolucoes.map((d) => (
+											<div key={d.destino} className="flex justify-between py-0.5">
+												<span>{DESTINO[d.destino] ?? d.destino} <span className="text-xs text-slate-400">· {d.qtd}</span></span>
+												<span className="tabular-nums text-red-700">−{brl(d.total)}</span>
+											</div>
+										))}
+									</div>
+								)}
 							</Painel>
 							<Painel titulo="Por operador">
 								<div className="overflow-x-auto"><table className="w-full min-w-[24rem] text-sm">

@@ -24,7 +24,7 @@ async function sessaoAberta(tdb: TenantDb, userId: string) {
 
 /** Calcula o esperado de cada forma: vendas válidas da sessão (líquidas de troco) + fundo + suprimentos − sangrias. */
 async function resumo(tdb: TenantDb, s: Sessao) {
-	const [pags, movs, vendas, pend, receb] = await Promise.all([
+	const [pags, movs, vendas, pend, receb, devs] = await Promise.all([
 		tdb.all<{ forma: Forma; liquido: number }>(
 			`SELECT p.forma, SUM(p.valor_cent - p.troco_cent) AS liquido
 			   FROM sale_payments p JOIN sales v ON v.tenant_id = p.tenant_id AND v.id = p.sale_id
@@ -56,15 +56,23 @@ async function resumo(tdb: TenantDb, s: Sessao) {
 			"SELECT forma, -SUM(valor_cent) AS total FROM customer_moves WHERE tenant_id = ?1 AND session_id = ?2 AND tipo = 'PAGAMENTO' GROUP BY forma",
 			s.id,
 		),
+		// Trocas/devoluções registradas neste caixa (dinheiro devolvido sai da gaveta)
+		tdb.all<{ destino: string; total: number; qtd: number }>(
+			"SELECT destino, SUM(total_cent) AS total, COUNT(*) AS qtd FROM devolucoes WHERE tenant_id = ?1 AND session_id = ?2 GROUP BY destino",
+			s.id,
+		),
 	]);
+	const devolucoes = Object.fromEntries(devs.map((d) => [d.destino, d.total])) as Record<string, number>;
+	const devolvidoDinheiro = devolucoes.DINHEIRO ?? 0;
 	const recebimentosFiado = Object.fromEntries(FORMAS.map((f) => [f, receb.find((r) => r.forma === f)?.total ?? 0])) as Totais;
 	const vendasPorForma = Object.fromEntries(FORMAS.map((f) => [f, pags.find((p) => p.forma === f)?.liquido ?? 0])) as Totais;
 	const sangrias = movs.filter((m) => m.tipo === "SANGRIA").reduce((a, m) => a + m.valor_cent, 0);
 	const suprimentos = movs.filter((m) => m.tipo === "SUPRIMENTO").reduce((a, m) => a + m.valor_cent, 0);
 	const esperado = Object.fromEntries(FORMAS.map((f) => [f, vendasPorForma[f] + recebimentosFiado[f]])) as Totais;
-	esperado.DINHEIRO += s.fundo_cent + suprimentos - sangrias;
+	esperado.DINHEIRO += s.fundo_cent + suprimentos - sangrias - devolvidoDinheiro;
 	const fiado = pags.find((p) => (p.forma as string) === "FIADO")?.liquido ?? 0;
-	return { vendasPorForma, recebimentosFiado, fiado, esperado, sangrias, suprimentos, movimentos: movs, vendas: vendas!, pendencias: pend };
+	const vale = pags.find((p) => (p.forma as string) === "VALE")?.liquido ?? 0;
+	return { vendasPorForma, recebimentosFiado, fiado, vale, devolucoes, devolvidoDinheiro, esperado, sangrias, suprimentos, movimentos: movs, vendas: vendas!, pendencias: pend };
 }
 
 export const caixaRoutes = new Hono<AppEnv>()
@@ -83,7 +91,7 @@ export const caixaRoutes = new Hono<AppEnv>()
 			caixa: {
 				id: s.id, abertoEm: s.aberto_em, fundoCent: s.fundo_cent,
 				qtdVendas: r.vendas.qtd, movimentos: r.movimentos,
-				...(gerente ? { totalVendas: r.vendas.total, vendasPorForma: r.vendasPorForma, recebimentosFiado: r.recebimentosFiado, fiado: r.fiado, esperado: r.esperado } : {}),
+				...(gerente ? { totalVendas: r.vendas.total, vendasPorForma: r.vendasPorForma, recebimentosFiado: r.recebimentosFiado, fiado: r.fiado, vale: r.vale, devolucoes: r.devolucoes, esperado: r.esperado } : {}),
 			},
 		});
 	})
@@ -152,7 +160,7 @@ export const caixaRoutes = new Hono<AppEnv>()
 			ok: true,
 			relatorio: {
 				id: s.id, operador: nome, abertoEm: s.aberto_em, fechadoEm, fundoCent: s.fundo_cent,
-				vendas: r.vendas, vendasPorForma: r.vendasPorForma, recebimentosFiado: r.recebimentosFiado, fiado: r.fiado, sangrias: r.sangrias, suprimentos: r.suprimentos,
+				vendas: r.vendas, vendasPorForma: r.vendasPorForma, recebimentosFiado: r.recebimentosFiado, fiado: r.fiado, vale: r.vale, devolucoes: r.devolucoes, sangrias: r.sangrias, suprimentos: r.suprimentos,
 				esperado: r.esperado, contado: b.contado, diferenca, pendencias: r.pendencias, observacao: b.observacao ?? null,
 			},
 		});

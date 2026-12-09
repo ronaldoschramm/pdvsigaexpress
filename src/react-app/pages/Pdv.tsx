@@ -10,6 +10,7 @@ import LeitorCamera, { cameraDisponivel } from "../components/LeitorCamera";
 /** Aparelho com tela de toque como principal (celular/tablet). */
 const TOQUE = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches;
 import UltimasVendas from "../components/UltimasVendas";
+import Troca, { ComprovanteTroca, type ResultadoTroca } from "../components/Troca";
 import { caixaAtual } from "../lib/estado";
 import { normalizarChavePix } from "../lib/pix";
 import { CobrancaPix, EnviarWhatsApp } from "../components/PixWhats";
@@ -31,6 +32,7 @@ const FORMAS: { forma: Forma; rotulo: string; tecla: string }[] = [
 	{ forma: "DEBITO", rotulo: "Débito", tecla: "B" },
 	{ forma: "CREDITO", rotulo: "Crédito", tecla: "C" },
 	{ forma: "FIADO", rotulo: "Fiado", tecla: "F" },
+	{ forma: "VALE", rotulo: "Vale-troca", tecla: "V" },
 ];
 
 interface ItemCopia { product_id: string; descricao: string; unidade: string; qtd_milesimos: number; preco_cent: number; cancelado_em?: string | null }
@@ -109,9 +111,12 @@ export default function Pdv({ me }: { me: Me }) {
 		const t = setInterval(() => void atualizarCopia(), 30_000);
 		return () => clearInterval(t);
 	}, [atualizarCopia]);
-	const [modal, setModal] = useState<null | "comanda" | "cpf" | "desconto" | "qtd" | "vendas" | "caixa" | "fiado" | { pagar: "GERENCIAL" | "FISCAL" }>(null);
+	const [modal, setModal] = useState<null | "comanda" | "troca" | "cpf" | "desconto" | "qtd" | "vendas" | "caixa" | "fiado" | { pagar: "GERENCIAL" | "FISCAL" }>(null);
 	const { clientes, atualizar: atualizarClientes, guardar: guardarCliente } = useClientes(tenantId);
 	const [recibo, setRecibo] = useState<Recibo | null>(null);
+	/** Última troca registrada (comprovante/vale para imprimir) e o vale para sugerir no pagamento. */
+	const [troca, setTroca] = useState<ResultadoTroca | null>(null);
+	const [valeSugerido, setValeSugerido] = useState("");
 	const [abaFiado, setAbaFiado] = useState<"receber" | "lancar">("receber");
 	const [aviso, setAviso] = useState<{ tipo: "ok" | "erro" | "info"; texto: string } | null>(null);
 	const [pendentes, setPendentes] = useState(0);
@@ -161,6 +166,12 @@ export default function Pdv({ me }: { me: Me }) {
 		const qtd = m ? Math.round(Number(m[1].replace(",", ".")) * 1000) : 1000;
 		const termo = (m ? m[2] : texto).trim();
 		if (!termo) return false;
+		// "T" = troca / devolução
+		if (/^t(roca)?$/i.test(termo) && !m) {
+			setBusca("");
+			setModal("troca");
+			return true;
+		}
 		// "C12" = fechar a comanda/mesa 12
 		const cmd = /^c(\d{1,5})$/i.exec(termo);
 		if (cmd && temComandas && !m) {
@@ -362,6 +373,7 @@ export default function Pdv({ me }: { me: Me }) {
 				F9: () => !vazio && !semNota && void abrirFiscal(),
 				F10: () => setModal("vendas"),
 				Comanda: () => temComandas && setModal("comanda"),
+				Troca: () => setModal("troca"),
 				F7: () => {
 					atualizarClientes();
 					setAbaFiado("receber");
@@ -670,14 +682,14 @@ export default function Pdv({ me }: { me: Me }) {
 						[
 							["F2", "Buscar produto", "F2"], ["F3", "CPF/CNPJ", "F3"], ["F4", "Desconto", "F4"], ["F6", "Quantidade", "F6"],
 							["Del", "Remover item", "Delete"], ["Esc", "Cancelar venda", "Escape"], ["F5", "Caixa", "F5"], ["F10", "Últimas vendas", "F10"],
-							["F7", "Fiado (receber/lançar)", "F7"],
+							["F7", "Fiado (receber/lançar)", "F7"], ["T ↵", "Troca / devolução", "Troca"],
 							...(temComandas ? ([["C+nº", "Fechar comanda", "Comanda"]] as const) : []),
 						] as const
 					).map(([k, t, tecla]) => (
 						<button
 							key={k}
 							onClick={() => executar(tecla)}
-							disabled={!["F2", "F3", "F5", "F7", "F10", "Comanda"].includes(tecla) && vazio}
+							disabled={!["F2", "F3", "F5", "F7", "F10", "Comanda", "Troca"].includes(tecla) && vazio}
 							className={`flex min-h-11 items-center justify-center gap-2.5 rounded-xl bg-white px-1.5 py-2 text-center text-xs font-medium leading-tight shadow-sm ring-1 ring-slate-200 transition hover:ring-slate-300 disabled:opacity-40 sm:text-sm lg:justify-start lg:px-3 lg:py-2.5 lg:text-left lg:baixa:min-h-9 lg:baixa:py-1.5 lg:muitobaixa:min-h-8 lg:muitobaixa:gap-1.5 lg:muitobaixa:px-2 lg:muitobaixa:py-1 lg:muitobaixa:text-xs`}
 						>
 							<span className="hidden lg:inline">
@@ -773,8 +785,12 @@ export default function Pdv({ me }: { me: Me }) {
 					total={total}
 					pix={pix}
 					clientes={clientes}
+					valeSugerido={valeSugerido}
 					onNovoCliente={guardarCliente}
-					onConfirmar={(p, cli) => finalizar(modal.pagar, p, cli)}
+					onConfirmar={(p, cli) => {
+						if (p.some((x) => x.forma === "VALE")) setValeSugerido("");
+						finalizar(modal.pagar, p, cli);
+					}}
 				/>
 			)}
 
@@ -840,6 +856,30 @@ export default function Pdv({ me }: { me: Me }) {
 				/>
 			)}
 
+			{modal === "troca" && (
+				<Troca
+					me={me}
+					onFechar={() => { setModal(null); focar(); }}
+					onFeito={(r) => {
+						setModal(null);
+						setCupom(null);
+						setImpressao(null);
+						setRecibo(null);
+						setTroca(r);
+						if (r.vale) setValeSugerido(r.vale.codigo);
+						if (r.destino === "DINHEIRO") carregarCaixa();
+						setAviso({
+							tipo: "ok",
+							texto: r.vale
+								? `Vale-troca ${r.vale.codigo} de ${brl(r.vale.valorCent)} impresso. Para levar outro produto agora, lance os itens e pague com Vale-troca (V).`
+								: `Devolução de ${brl(r.totalCent)} registrada. O estoque voltou.`,
+						});
+						void imprimirCupom();
+						focar();
+					}}
+				/>
+			)}
+
 			{modal === "caixa" && typeof caixa === "object" && (
 				<JanelaCaixa
 					me={me}
@@ -872,6 +912,7 @@ export default function Pdv({ me }: { me: Me }) {
 			{cupom && <Cupom dados={cupom} logo={logo} />}
 			{!cupom && impressao && <ImpressaoFechamento r={impressao} loja={me.tenant.nome_fantasia || me.tenant.razao_social} />}
 			{!cupom && !impressao && recibo && <ReciboFiado r={recibo} />}
+			{!cupom && !impressao && !recibo && troca && <ComprovanteTroca r={troca} loja={me.tenant.nome_fantasia || me.tenant.razao_social} />}
 		</div>
 	);
 }
@@ -981,10 +1022,10 @@ function Prompt({ titulo, atalho, inicial, teclado = "text", onOk }: { titulo: s
 }
 
 function Pagamento({
-	tipo, total, pix, clientes, onNovoCliente, onConfirmar,
+	tipo, total, pix, clientes, valeSugerido = "", onNovoCliente, onConfirmar,
 }: {
 	tipo: "GERENCIAL" | "FISCAL"; total: number; pix: { chave: string; nome: string; cidade: string } | null;
-	clientes: Cliente[]; onNovoCliente: (c: Cliente) => void;
+	clientes: Cliente[]; valeSugerido?: string; onNovoCliente: (c: Cliente) => void;
 	onConfirmar: (p: VendaLocal["pagamentos"], cliente: Cliente | null) => void;
 }) {
 	/** Cliente do fiado; escolhendo: lista aberta; novo: cadastro rápido. */
@@ -993,8 +1034,29 @@ function Pagamento({
 	const [erroFiado, setErroFiado] = useState("");
 	/** Valor em Pix aguardando o cliente pagar pelo QR Code. */
 	const [cobranca, setCobranca] = useState<number | null>(null);
-	const [pags, setPags] = useState<{ forma: Forma; valorCent: number }[]>([]);
+	const [pags, setPags] = useState<{ forma: Forma; valorCent: number; valeId?: string }[]>([]);
 	const [forma, setForma] = useState<Forma>("DINHEIRO");
+	/** Vale-troca conferido no servidor (precisa de internet). */
+	const [vale, setVale] = useState<{ id: string; codigo: string; saldo: number } | null>(null);
+	const [codigoVale, setCodigoVale] = useState(valeSugerido);
+	const [erroVale, setErroVale] = useState("");
+	const refVale = useRef<HTMLInputElement>(null);
+	const usadoVale = vale ? pags.filter((p) => p.valeId === vale.id).reduce((a, p) => a + p.valorCent, 0) : 0;
+	async function conferirVale() {
+		const cod = codigoVale.replace(/\D/g, "");
+		if (cod.length !== 8) return setErroVale("O código do vale tem 8 números");
+		setErroVale("");
+		try {
+			const r = await api<{ vale: { id: string; codigo: string; saldo_cent: number } }>(`/trocas/vale/${cod}`);
+			const usado = pags.filter((p) => p.valeId === r.vale.id).reduce((a, p) => a + p.valorCent, 0);
+			setVale({ id: r.vale.id, codigo: r.vale.codigo, saldo: r.vale.saldo_cent });
+			setValor((Math.min(r.vale.saldo_cent - usado, falta) / 100).toFixed(2).replace(".", ","));
+			setTimeout(() => ref.current?.focus(), 0);
+		} catch (e) {
+			setVale(null);
+			setErroVale(e instanceof ApiError ? e.message : "Sem internet: o vale-troca só pode ser conferido com internet.");
+		}
+	}
 	const pago = pags.reduce((a, p) => a + p.valorCent, 0);
 	const falta = Math.max(total - pago, 0);
 	const [valor, setValor] = useState((total / 100).toFixed(2).replace(".", ","));
@@ -1005,6 +1067,10 @@ function Pagamento({
 		if (!Number.isFinite(v) || v <= 0) return;
 		if (forma !== "DINHEIRO" && v > falta) return; // troco só em dinheiro
 		setErroFiado("");
+		if (forma === "VALE") {
+			if (!vale) return void conferirVale();
+			if (v > vale.saldo - usadoVale) return setErroVale(`O vale tem ${brl(vale.saldo - usadoVale)} disponível`);
+		}
 		if (forma === "FIADO") {
 			if (!cli) return setEscolhendo("lista");
 			const jaFiado = pags.filter((p) => p.forma === "FIADO").reduce((a, p) => a + p.valorCent, 0);
@@ -1018,7 +1084,7 @@ function Pagamento({
 			return;
 		}
 		setCobranca(null);
-		const novos = [...pags, { forma, valorCent: v }];
+		const novos = [...pags, { forma, valorCent: v, ...(forma === "VALE" && vale ? { valeId: vale.id } : {}) }];
 		const novoPago = pago + v;
 		if (novoPago >= total) {
 			// troco sai do último pagamento em dinheiro
@@ -1087,13 +1153,14 @@ function Pagamento({
 				</div>
 				{pags.length > 0 && <div className="text-right text-sm text-slate-400 tabular-nums">de {brl(total)}</div>}
 			</div>
-			<div className="mt-4 grid grid-cols-5 gap-2">
+			<div className="mt-4 grid grid-cols-3 gap-2 sm:grid-cols-6">
 				{FORMAS.map((f) => (
 					<button
 						key={f.forma}
 						onClick={() => {
 							setForma(f.forma);
 							if (f.forma === "FIADO" && !cliente) setEscolhendo("lista");
+							else if (f.forma === "VALE" && !vale) setTimeout(() => refVale.current?.focus(), 0);
 							else ref.current?.focus();
 						}}
 						className={`flex flex-col items-center gap-1 rounded-xl py-3 text-sm font-medium ring-1 transition ${
@@ -1121,6 +1188,7 @@ function Pagamento({
 						e.preventDefault();
 						setForma(f.forma);
 						if (f.forma === "FIADO" && !cliente) setEscolhendo("lista");
+						if (f.forma === "VALE" && !vale) setTimeout(() => refVale.current?.focus(), 0);
 					}
 					if (e.key === "Enter") {
 						e.preventDefault(); // não deixa o mesmo Enter "clicar" no botão que aparece em seguida (Pix recebido)
@@ -1160,6 +1228,42 @@ function Pagamento({
 				</div>
 			)}
 			{erroFiado && <p className="mt-3 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{erroFiado}</p>}
+			{forma === "VALE" && (
+				<div className="mt-3 rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-900">
+					{vale ? (
+						<div className="flex items-center justify-between gap-2">
+							<span>
+								Vale <b className="tabular-nums">{vale.codigo}</b> · disponível <b>{brl(vale.saldo - usadoVale)}</b>
+								{vale.saldo - usadoVale > falta && <span className="block text-xs">O que sobrar continua no vale para a próxima compra.</span>}
+							</span>
+							<button type="button" onClick={() => (setVale(null), setCodigoVale(""), setTimeout(() => refVale.current?.focus(), 0))} className="shrink-0 rounded-lg px-2 py-1 text-xs ring-1 ring-rose-300">
+								Outro vale
+							</button>
+						</div>
+					) : (
+						<div className="flex gap-2">
+							<input
+								ref={refVale}
+								inputMode="numeric"
+								value={codigoVale}
+								onChange={(e) => setCodigoVale(e.target.value)}
+								onKeyDown={(e) => {
+									if (e.key === "Enter") {
+										e.preventDefault();
+										void conferirVale();
+									}
+								}}
+								placeholder="Código do vale (8 números)"
+								className={`${campo} tabular-nums`}
+							/>
+							<button type="button" onClick={() => void conferirVale()} className="shrink-0 rounded-xl bg-rose-700 px-3 font-semibold text-white">
+								Conferir
+							</button>
+						</div>
+					)}
+					{erroVale && <p className="mt-1 text-red-700">{erroVale}</p>}
+				</div>
+			)}
 			{forma === "PIX" && (
 				<p className="mt-3 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-600">
 					{pix ? "Enter mostra o QR Code do Pix com o valor para o cliente pagar." : "Cadastre a chave Pix da loja em Configurações para mostrar o QR Code aqui."}
@@ -1175,7 +1279,7 @@ function Pagamento({
 						? `Receber ${brl(parseCent(valor))} e continuar`
 						: "Confirmar pagamento"}
 			</button>
-			<p className="mt-3 hidden text-xs text-slate-500 lg:block">D Dinheiro · P Pix · B Débito · C Crédito · F Fiado · Enter confirma · Esc volta</p>
+			<p className="mt-3 hidden text-xs text-slate-500 lg:block">D Dinheiro · P Pix · B Débito · C Crédito · F Fiado · V Vale-troca · Enter confirma · Esc volta</p>
 			</>
 			)}
 		</Modal>
@@ -1238,6 +1342,7 @@ function IconeForma({ forma }: { forma: Forma }) {
 		DEBITO: "M3 6h18v12H3zM3 10h18M7 15h4",
 		CREDITO: "M3 6h18v12H3zM3 10h18M7 15h2M12 15h2",
 		FIADO: "M6 3h9l4 4v14H6zM9 10h7M9 14h7M9 18h4",
+		VALE: "M3 8h18v8H3zM8 8v8M12 11h5M12 14h3",
 	};
 	return (
 		<svg viewBox="0 0 24 24" className="size-6" {...svg}>

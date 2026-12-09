@@ -19,13 +19,26 @@ export interface CaixaAberto {
 	recebimentosFiado?: Totais;
 	/** Vendido no fiado (não entra na gaveta). */
 	fiado?: number;
+	/** Pago com vale-troca (não entra na gaveta). */
+	vale?: number;
+	/** Trocas/devoluções registradas neste caixa, por destino (DINHEIRO sai da gaveta). */
+	devolucoes?: Record<string, number>;
 	esperado?: Totais;
 }
+/** Resumo das trocas do caixa em texto curto. */
+const textoTrocas = (d?: Record<string, number>, vale?: number) =>
+	[
+		d?.DINHEIRO ? `devolvido em dinheiro ${brl(d.DINHEIRO)}` : "",
+		d?.VALE ? `vales-troca dados ${brl(d.VALE)}` : "",
+		d?.ESTORNO ? `estornos ${brl(d.ESTORNO)}` : "",
+		d?.FIADO ? `abatido do fiado ${brl(d.FIADO)}` : "",
+		vale ? `pago com vale ${brl(vale)}` : "",
+	].filter(Boolean);
 
 export interface Relatorio {
 	id: string; operador: string; abertoEm: string; fechadoEm: string; fundoCent: number;
 	vendas: { qtd: number; total: number; canceladas: number; fiscais: number; gerenciais: number };
-	vendasPorForma: Totais; recebimentosFiado?: Totais; fiado?: number; sangrias: number; suprimentos: number;
+	vendasPorForma: Totais; recebimentosFiado?: Totais; fiado?: number; vale?: number; devolucoes?: Record<string, number>; sangrias: number; suprimentos: number;
 	esperado: Totais; contado: Totais; diferenca: Totais;
 	pendencias: { id: string; status: string; total_cent: number; pediu_nota: number }[];
 	observacao: string | null;
@@ -176,6 +189,7 @@ export function JanelaCaixa({
 										visível só para o gerente · total vendido {brl(caixa.totalVendas ?? 0)}
 										{caixa.fiado ? ` · no fiado ${brl(caixa.fiado)}` : ""}
 										{caixa.recebimentosFiado && FORMAS.some((f) => caixa.recebimentosFiado![f]) ? ` · fiado recebido ${brl(FORMAS.reduce((a, f) => a + caixa.recebimentosFiado![f], 0))}` : ""}
+										{textoTrocas(caixa.devolucoes, caixa.vale).map((t) => ` · ${t}`).join("")}
 									</span>
 								</div>
 								<div className="grid grid-cols-4 gap-2 text-sm">
@@ -407,6 +421,7 @@ function VerRelatorio({ r, onImprimir, onConcluir }: { r: Relatorio; onImprimir:
 				{r.vendas.canceladas ? `, ${r.vendas.canceladas} canceladas` : ""}) · fundo {brl(r.fundoCent)} · sangrias {brl(r.sangrias)} · suprimentos {brl(r.suprimentos)}
 				{r.fiado ? ` · vendido no fiado ${brl(r.fiado)}` : ""}
 				{r.recebimentosFiado && FORMAS.some((f) => r.recebimentosFiado![f]) ? ` · fiado recebido ${brl(FORMAS.reduce((a, f) => a + r.recebimentosFiado![f], 0))}` : ""}
+				{textoTrocas(r.devolucoes, r.vale).map((t) => ` · ${t}`).join("")}
 			</p>
 			{r.pendencias.length > 0 && (
 				<div className="rounded-2xl bg-amber-50 p-4 text-sm text-amber-900">
@@ -454,6 +469,10 @@ export function ImpressaoFechamento({ r, loja }: { r: Relatorio; loja: string })
 			{l("Sangrias", brl(r.sangrias))}
 			{!!r.fiado && l("Vendido no fiado", brl(r.fiado))}
 			{r.recebimentosFiado && FORMAS.some((f) => r.recebimentosFiado![f]) && l("Fiado recebido", brl(FORMAS.reduce((a, f) => a + r.recebimentosFiado![f], 0)))}
+			{!!r.devolucoes?.DINHEIRO && l("Devolvido em dinheiro", brl(r.devolucoes.DINHEIRO))}
+			{!!r.devolucoes?.VALE && l("Vales-troca dados", brl(r.devolucoes.VALE))}
+			{!!r.devolucoes?.ESTORNO && l("Estornos cartão/Pix", brl(r.devolucoes.ESTORNO))}
+			{!!r.vale && l("Pago com vale-troca", brl(r.vale))}
 			{linha}
 			<div style={{ fontWeight: "bold" }}>FORMA      ESPERADO   CONTADO   DIFER.</div>
 			{FORMAS.map((f) => (
