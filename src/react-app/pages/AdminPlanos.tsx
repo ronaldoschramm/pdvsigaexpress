@@ -119,10 +119,10 @@ export default function AdminPlanos() {
 					</p>
 				</div>
 
-				<div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+				<div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
 					{d.planos.map((p) => (
 						<fieldset key={p.codigo} className="space-y-2 rounded-2xl bg-white p-4 ring-1 ring-slate-200">
-							<legend className="px-1 text-xs font-semibold uppercase tracking-[0.15em] text-slate-500">{p.codigo}</legend>
+							<legend className="px-1 text-xs font-semibold uppercase tracking-[0.15em] text-slate-500">{p.codigo}{p.codigo === "COMPLETO" ? " · com Financeiro, Notas e Compras" : ""}</legend>
 							<label className="block text-sm">
 								Nome
 								<input name={`${p.codigo}.nome`} required minLength={2} maxLength={30} defaultValue={p.nome} className={input} />

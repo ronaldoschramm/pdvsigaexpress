@@ -2,7 +2,13 @@ import { useEffect, useState } from "react";
 import { api, brl, type SituacaoCobranca } from "../lib/api";
 import NotasAvulsas from "../components/NotasAvulsas";
 
-export interface Plano { codigo: string; nome: string; precoCent: number; usuarios: number; nfceMes: number; descricao: string }
+export interface Plano { codigo: string; nome: string; precoCent: number; usuarios: number; nfceMes: number; descricao: string; inclui?: string[] }
+
+const NOME_INCLUSO: Record<string, string> = { FINANCEIRO: "Financeiro", NOTAS: "Notas (NF-e, NFS-e e OS)", COMPRAS: "Compras" };
+const listaInclusos = (ms: string[]) => {
+	const n = ms.map((m) => NOME_INCLUSO[m] ?? m);
+	return n.length > 1 ? `${n.slice(0, -1).join(", ")} e ${n[n.length - 1]}` : n[0];
+};
 interface Resposta {
 	plano: string; planos: Plano[]; notaExtraCent: number; nfceMes: number; nfcePersonalizada: boolean; usuariosMax: number; usuariosPersonalizado: boolean;
 	uso: { mes: string; nfce: number; usuarios: number };
@@ -150,7 +156,8 @@ export default function PlanoLoja({ onMudou }: { onMudou?: () => void }) {
 					</div>
 				</div>
 				<p className="mt-1 text-sm text-slate-300">
-					{d.nfceMes > 0 ? `${d.nfceMes} NFC-e por mês e cupom gerencial ilimitado.` : "Cupom gerencial ilimitado. Não emite NFC-e."}
+					{d.nfceMes > 0 ? `${d.nfceMes} ${atual.inclui?.length ? "notas fiscais (NFC-e, NF-e ou NFS-e)" : "NFC-e"} por mês e cupom gerencial ilimitado.` : "Cupom gerencial ilimitado. Não emite NFC-e."}
+					{atual.inclui?.length ? ` Inclui ${listaInclusos(atual.inclui)}.` : ""}
 					{atual.descricao ? ` ${atual.descricao}` : ""}
 				</p>
 			</div>
@@ -168,7 +175,7 @@ export default function PlanoLoja({ onMudou }: { onMudou?: () => void }) {
 			</div>
 			{d.nfceMes > 0 && <NotasAvulsas />}
 
-			<div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+			<div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
 				{d.planos.map((p) => (
 					<div key={p.codigo} className={`rounded-xl p-3 ring-1 ${p.codigo === d.plano ? "bg-emerald-50 ring-2 ring-emerald-500" : "ring-slate-200"}`}>
 						<div className="flex items-baseline justify-between">
@@ -181,8 +188,9 @@ export default function PlanoLoja({ onMudou }: { onMudou?: () => void }) {
 						</div>
 						<ul className="mt-2 space-y-0.5 text-sm text-slate-600">
 							<li>{p.usuarios} {p.usuarios === 1 ? "usuário" : "usuários"}</li>
-							<li>{p.nfceMes ? `${p.nfceMes} NFC-e por mês` : "Sem NFC-e"}</li>
+							<li>{p.nfceMes ? `${p.nfceMes} ${p.inclui?.length ? "notas fiscais" : "NFC-e"} por mês` : "Sem NFC-e"}</li>
 							<li>Cupom gerencial ilimitado</li>
+							{p.inclui?.length ? <li className="font-medium text-emerald-700">+ {listaInclusos(p.inclui)}</li> : null}
 						</ul>
 						{podeEscolher(p) && (
 							<button onClick={() => setEscolhido(p)} className="mt-3 w-full rounded-lg bg-slate-900 py-2 text-sm font-semibold text-white hover:bg-slate-800">
@@ -212,6 +220,16 @@ export default function PlanoLoja({ onMudou }: { onMudou?: () => void }) {
 							</>
 						)}
 					</p>
+					{escolhido.inclui?.length ? (
+						<p className="text-sm text-emerald-950">
+							Vêm incluídos <strong>{listaInclusos(escolhido.inclui)}</strong>, sem mensalidade à parte. Se você já paga algum deles separado, essa assinatura é cancelada.
+						</p>
+					) : null}
+					{atual.inclui?.length && atual.inclui.some((m) => !escolhido.inclui?.includes(m)) ? (
+						<p className="rounded-lg bg-amber-50 p-2 text-sm text-amber-900">
+							⚠ Ao sair do {atual.nome}, <strong>{listaInclusos(atual.inclui.filter((m) => !escolhido.inclui?.includes(m)))}</strong> deixam de funcionar. Os dados ficam guardados e voltam se você contratar o adicional de novo.
+						</p>
+					) : null}
 					<div className="flex gap-2">
 						<button
 							disabled={ocupado}

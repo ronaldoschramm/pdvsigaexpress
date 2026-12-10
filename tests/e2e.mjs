@@ -173,7 +173,7 @@ ok((await A("/auth/me")).json.user.limiteDescontoPct === 5, "me informa o limite
 {
 	const rp = await fetch(BASE + "/publico/planos", { headers: { Origin: "https://sigacerto.com.br" } });
 	const jp = await rp.json();
-	ok(rp.status === 200 && jp.planos.length === 4 && jp.testeDias === 14 && jp.pacotesNfce.length > 0 && rp.headers.get("access-control-allow-origin") === "https://sigacerto.com.br", "planos públicos para o site, com CORS do sigacerto.com.br");
+	ok(rp.status === 200 && jp.planos.length === 5 && jp.planos[3].codigo === "COMPLETO" && jp.planos[3].inclui.join() === "FINANCEIRO,NOTAS,COMPRAS" && jp.testeDias === 14 && jp.pacotesNfce.length > 0 && rp.headers.get("access-control-allow-origin") === "https://sigacerto.com.br", "planos públicos para o site, com CORS do sigacerto.com.br");
 	ok(!(await fetch(BASE + "/publico/planos", { headers: { Origin: "https://outro.site" } })).headers.get("access-control-allow-origin"), "outro site não recebe CORS");
 }
 
@@ -427,7 +427,7 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 	ok(r.status === 201 && (await Q("/auth/me")).json.tenant.plano === "GRATIS" && (await Q("/auth/me")).json.cobranca.estado === "GRATIS", "loja nova começa no Plano Grátis");
 	ok((await Q("/auth/me")).json.user.admin === false, "gerente comum não é administrador");
 	r = await Q("/tenant/plano");
-	ok(r.status === 200 && r.json.plano === "GRATIS" && r.json.planos.length === 4 && r.json.conta.totalCent === 0 && r.json.nfceMes === 0 && r.json.notaExtraCent === 69, "tela do plano: Grátis R$ 0,00, sem NFC-e");
+	ok(r.status === 200 && r.json.plano === "GRATIS" && r.json.planos.length === 5 && r.json.conta.totalCent === 0 && r.json.nfceMes === 0 && r.json.notaExtraCent === 69, "tela do plano: Grátis R$ 0,00, sem NFC-e");
 	ok((await Q("/admin/lojas")).status === 403, "gerente comum não vê a administração");
 	ok((await Q(`/admin/lojas/${(await Q("/auth/me")).json.tenant.id}/plano`, { method: "PUT", body: { plano: "PRATA" } })).status === 403, "gerente comum não muda o próprio plano");
 
@@ -861,6 +861,27 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 			r = await mudarPlano(K, "BASICO");
 			me = (await K("/auth/me")).json;
 			ok(r.status === 200 && me.tenant.plano === "BASICO" && me.cobranca.estado === "TESTE" && me.cobranca.diasTeste === 14, "administrador libera plano pago para loja do Grátis: 14 dias de teste, sem cobrança");
+				// Combo Loja Completa: Financeiro, Notas e Compras dentro do plano, numa mensalidade só
+				ok((await K("/tenant/modulos/financeiro/experimentar", { body: {} })).status === 200, "Loja Completa: loja testa o Financeiro antes");
+				ok((await K("/tenant/modulos/compras/contratar", { body: {} })).status === 200, "Loja Completa: loja paga o Compras à parte antes");
+				const subCompK = m.subs.find((s) => s.externalReference === `${kid}:modulo:COMPRAS`);
+				r = await K("/tenant/plano/assinar", { body: { plano: "COMPLETO" } });
+				const subPlanoK = m.subs.find((s) => s.externalReference === kid && !s.deleted);
+				ok(r.status === 200 && subPlanoK?.value === 69 && subCompK?.deleted, `assina o Loja Completa (R$ 69) e a assinatura avulsa do Compras é cancelada (${r.status} ${JSON.stringify(r.json)})`);
+				me = (await K("/auth/me")).json;
+				ok(["FINANCEIRO", "NOTAS", "OS", "COMPRAS"].every((x) => me.modulos.includes(x)) && !me.modulos.includes("ORCAMENTOS") && me.tenant.nfceMes === 50, `Loja Completa libera Financeiro, Notas (com OS) e Compras, com 50 notas (${me.modulos})`);
+				let modsK = (await K("/tenant/modulos")).json.modulos;
+				const mk = (x) => modsK.find((y) => y.modulo === x);
+				ok(["FINANCEIRO", "NOTAS", "COMPRAS"].every((x) => mk(x).incluso && mk(x).liberado && !mk(x).podeTestar && mk(x).planoNome) && !mk("ORCAMENTOS").incluso && mk("ORCAMENTOS").podeTestar, "tela de adicionais: os três aparecem como incluídos no plano; Orçamentos continua à parte");
+				r = await K("/tenant/modulos/notas/experimentar", { body: {} });
+				ok(r.status === 409 && /já vem no seu plano/.test(r.json.erro), "adicional incluído não é testado à parte");
+				ok((await K("/tenant/modulos/compras/contratar", { body: {} })).status === 409, "adicional incluído não é contratado à parte");
+				ok((await K("/compras/config")).status === 200 && (await K("/financeiro/contas")).status === 200, "rotas do Compras e do Financeiro abertas no combo");
+				ok((await K("/tenant/plano/assinar", { body: { plano: "ESSENCIAL" } })).status === 200 && subPlanoK.value === 29, "sai do combo para o Loja: mensalidade volta a R$ 29");
+				me = (await K("/auth/me")).json;
+				modsK = (await K("/tenant/modulos")).json.modulos;
+				ok(!["FINANCEIRO", "NOTAS", "COMPRAS"].some((x) => me.modulos.includes(x)) && mk("COMPRAS").status === "CANCELADO" && !mk("COMPRAS").podeTestar && !m.subs.some((s) => s.externalReference?.startsWith(`${kid}:modulo:`) && !s.deleted), "fora do combo: os três ficam desligados, sem assinatura avulsa nova");
+				ok((await K("/compras/config")).status === 404, "fora do combo: rotas do Compras somem");
 
 			// Teste vencido e isenção pelo administrador
 			const G = client(true);
@@ -934,7 +955,7 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 			// Administração › Planos: preço, franquia e usuários editáveis; assinaturas só mudam quando o admin manda
 			r = await ADM("/admin/planos");
 			const orig = r.json;
-			ok(r.status === 200 && orig.planos.length === 4 && orig.notaExtraCent === 69 && orig.planos[3].precoCent === 7900 && orig.planos[0].codigo === "GRATIS", "admin vê a tabela de planos (padrão)");
+			ok(r.status === 200 && orig.planos.length === 5 && orig.notaExtraCent === 69 && orig.planos[4].precoCent === 7900 && orig.planos[3].precoCent === 6900 && orig.planos[0].codigo === "GRATIS", "admin vê a tabela de planos (padrão)");
 			const compras0 = orig.adicionais?.find((a) => a.codigo === "COMPRAS");
 			ok(orig.adicionais?.length === 5 && compras0?.precoCent === 3900 && compras0.notasMes === 120 && orig.adicionais.find((a) => a.codigo === "ORCAMENTOS")?.notasMes === undefined, "admin vê os adicionais (preço, teste e franquia do Compras)");
 			ok((await F("/admin/planos")).status === 403, "gerente comum não vê nem altera os planos");

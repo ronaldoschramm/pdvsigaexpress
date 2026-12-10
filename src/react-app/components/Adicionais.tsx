@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, brl } from "../lib/api";
 
-interface Modulo { modulo: string; nome: string; precoCent: number; testeDias: number; notasMes?: number; status: string | null; testeAte: string | null; liberado: boolean; podeTestar: boolean; avisos?: string[] }
+interface Modulo { modulo: string; nome: string; precoCent: number; testeDias: number; notasMes?: number; status: string | null; testeAte: string | null; liberado: boolean; podeTestar: boolean; incluso?: boolean; planoNome?: string | null; avisos?: string[] }
 
 const dataBr = (d: string | null) => (d ? new Date(`${d}T12:00:00Z`).toLocaleDateString("pt-BR", { timeZone: "UTC" }) : "");
 
@@ -107,7 +107,8 @@ export default function Adicionais({ onMudou }: { onMudou?: () => void }) {
 			{d.modulos.map((m) => {
 				const t = TEXTO[m.modulo] ?? { titulo: m.nome, itens: [] };
 				const situacao =
-					m.status === "ATIVO" ? ["Contratado", "bg-emerald-100 text-emerald-800"]
+					m.incluso ? [`Incluído no seu plano ${m.planoNome ?? ""}`.trim(), "bg-emerald-100 text-emerald-800"]
+					: m.status === "ATIVO" ? ["Contratado", "bg-emerald-100 text-emerald-800"]
 					: m.status === "CORTESIA" ? ["Liberado pela administração", "bg-emerald-100 text-emerald-800"]
 					: m.status === "TESTE" && m.liberado ? [`Teste grátis até ${dataBr(m.testeAte)}`, "bg-sky-100 text-sky-800"]
 					: m.status === "TESTE" ? ["Teste grátis acabou", "bg-amber-100 text-amber-800"]
@@ -117,12 +118,12 @@ export default function Adicionais({ onMudou }: { onMudou?: () => void }) {
 					<div key={m.modulo} className="rounded-xl p-4 ring-1 ring-slate-200">
 						<div className="flex flex-wrap items-baseline justify-between gap-2">
 							<div className="text-base font-semibold">{t.titulo}</div>
-							<div className="text-sm"><b className="text-lg">{brl(m.precoCent)}</b>/mês</div>
+							{m.incluso ? <div className="text-sm font-medium text-emerald-700">no plano</div> : <div className="text-sm"><b className="text-lg">{brl(m.precoCent)}</b>/mês</div>}
 						</div>
 						{situacao && <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-xs font-medium ${situacao[1]}`}>{situacao[0]}</span>}
 						<ul className="mt-2 space-y-1 text-sm text-slate-600">
 							{t.itens.map((x) => <li key={x}>✓ {x}</li>)}
-							{m.notasMes ? <li>✓ Até {m.notasMes} notas de fornecedor por mês; passou disso, cada uma usa 1 nota avulsa</li> : null}
+							{m.notasMes ? <li>✓ Busca automática na SEFAZ: até {m.notasMes} notas de fornecedor por mês (passou disso, cada uma usa 1 nota avulsa). A entrada de notas por XML ou digitada é ilimitada.</li> : null}
 							{m.avisos?.map((x) => <li key={x} className="rounded-lg bg-amber-50 p-2 text-amber-900">⚠ {x}</li>)}
 						</ul>
 						<div className="mt-3 flex flex-wrap gap-2">
@@ -131,12 +132,12 @@ export default function Adicionais({ onMudou }: { onMudou?: () => void }) {
 									Testar {m.testeDias} dias grátis
 								</button>
 							)}
-							{m.status !== "ATIVO" && m.status !== "CORTESIA" && d.cobrancaConfigurada && (
+							{!m.incluso && m.status !== "ATIVO" && m.status !== "CORTESIA" && d.cobrancaConfigurada && (
 								<button disabled={ocupado} onClick={() => acao(m, "contratar", `${m.nome} contratado. A mensalidade chega junto com a cobrança da plataforma${m.status === "TESTE" && m.liberado ? ", depois do teste" : ""}.`)} className="rounded-xl bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-500 disabled:opacity-50">
 									Contratar
 								</button>
 							)}
-							{(m.status === "ATIVO" || (m.status === "TESTE" && m.liberado)) && (
+							{!m.incluso && (m.status === "ATIVO" || (m.status === "TESTE" && m.liberado)) && (
 								<button disabled={ocupado} onClick={() => acao(m, "cancelar", `${m.nome} cancelado.`)} className="rounded-xl bg-white px-4 py-2 font-medium text-red-700 ring-1 ring-slate-300 hover:bg-red-50 disabled:opacity-50">
 									Cancelar
 								</button>

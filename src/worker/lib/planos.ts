@@ -12,8 +12,8 @@ export interface Plano {
 	descricao: string;
 }
 
-export type CodigoPlano = "GRATIS" | "BASICO" | "ESSENCIAL" | "PRATA";
-export const CODIGOS_PLANO: CodigoPlano[] = ["GRATIS", "BASICO", "ESSENCIAL", "PRATA"];
+export type CodigoPlano = "GRATIS" | "BASICO" | "ESSENCIAL" | "COMPLETO" | "PRATA";
+export const CODIGOS_PLANO: CodigoPlano[] = ["GRATIS", "BASICO", "ESSENCIAL", "COMPLETO", "PRATA"];
 /** Plano Grátis: igual ao MEI (BASICO), sem mensalidade e sem NFC-e (só cupom gerencial). Preço e NFC-e são sempre 0. */
 export const PLANO_GRATIS: CodigoPlano = "GRATIS";
 
@@ -41,6 +41,12 @@ export interface ConfigModulo {
 export type CodigoModulo = "FINANCEIRO" | "NOTAS" | "OS" | "COMPRAS" | "COMANDAS" | "ORCAMENTOS";
 export const CODIGOS_MODULO: CodigoModulo[] = ["FINANCEIRO", "NOTAS", "OS", "COMPRAS", "COMANDAS", "ORCAMENTOS"];
 export const NOME_MODULO: Record<CodigoModulo, string> = { FINANCEIRO: "Financeiro", NOTAS: "Notas fiscais (NF-e e NFS-e) e Ordem de serviço", OS: "Ordem de serviço", COMPRAS: "Compras", COMANDAS: "Mesas e comandas", ORCAMENTOS: "Orçamentos" };
+/** Adicionais que vêm dentro do plano (combo): liberados enquanto a loja estiver nele, sem assinatura própria. */
+export const MODULOS_DO_PLANO: Partial<Record<CodigoPlano, CodigoModulo[]>> = { COMPLETO: ["FINANCEIRO", "NOTAS", "COMPRAS"] };
+export const modulosDoPlano = (p: string | null | undefined): CodigoModulo[] => MODULOS_DO_PLANO[codigoPlano(p)] ?? [];
+/** Planos (códigos) que trazem o adicional. */
+export const planosComModulo = (m: CodigoModulo) => CODIGOS_PLANO.filter((p) => MODULOS_DO_PLANO[p]?.includes(m));
+
 /** Adicionais à venda. A Ordem de serviço vem no pacote de Notas (não é vendida separada; cortesias antigas de OS continuam valendo). */
 export const MODULOS_DISPONIVEIS: CodigoModulo[] = ["FINANCEIRO", "NOTAS", "COMPRAS", "COMANDAS", "ORCAMENTOS"];
 
@@ -49,6 +55,8 @@ export const PLANOS_PADRAO: TabelaPlanos = {
 		GRATIS: { nome: "Plano Grátis", precoCent: 0, usuarios: 1, nfceMes: 0, descricao: "" },
 		BASICO: { nome: "Básico", precoCent: 900, usuarios: 2, nfceMes: 0, descricao: "" },
 		ESSENCIAL: { nome: "Essencial", precoCent: 2900, usuarios: 3, nfceMes: 20, descricao: "" },
+		/** Combo: o Plano Loja com Financeiro, Notas (com OS) e Compras incluídos, numa mensalidade só (MODULOS_DO_PLANO). */
+		COMPLETO: { nome: "Loja Completa", precoCent: 6900, usuarios: 3, nfceMes: 50, descricao: "" },
 		PRATA: { nome: "Prata", precoCent: 7900, usuarios: 6, nfceMes: 100, descricao: "" },
 	},
 	notaExtraCent: 69,
@@ -78,8 +86,15 @@ export const tabelaPlanos = () => tabela;
 
 /** Completa com o padrão o que faltar (ex.: configuração gravada antes de um campo novo existir). */
 /** Resumo do plano para o cliente, sempre com os números atuais (não fica desatualizado como um texto digitado). */
-export const resumoPlano = (nfceMes: number) =>
-	nfceMes > 0 ? `${nfceMes} NFC-e por mês e cupom gerencial ilimitado.` : "Cupom gerencial ilimitado. Não emite NFC-e.";
+export const resumoPlano = (nfceMes: number, plano?: string) => {
+	const inclui = plano ? modulosDoPlano(plano) : [];
+	if (inclui.length) return `${nfceMes} notas fiscais por mês (NFC-e, NF-e ou NFS-e), cupom gerencial ilimitado e os adicionais ${listaNomes(inclui)} incluídos.`;
+	return nfceMes > 0 ? `${nfceMes} NFC-e por mês e cupom gerencial ilimitado.` : "Cupom gerencial ilimitado. Não emite NFC-e.";
+};
+const listaNomes = (ms: CodigoModulo[]) => {
+	const n = ms.map((m) => (m === "NOTAS" ? "Notas (NF-e, NFS-e e OS)" : NOME_MODULO[m]));
+	return n.length > 1 ? `${n.slice(0, -1).join(", ")} e ${n[n.length - 1]}` : n[0];
+};
 
 /** Descrições antigas que repetiam os números (viraram o resumo automático): descartadas. */
 const DESCRICAO_ANTIGA = /^\s*(\d+ NFC-e por mês e cupom gerencial ilimitado\.|Cupom gerencial ilimitado\. Não emite NFC-e\.)\s*$/;

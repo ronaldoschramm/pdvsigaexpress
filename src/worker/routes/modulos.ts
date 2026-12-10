@@ -7,7 +7,7 @@ import { asaas, asaasConfigurado } from "../lib/asaas";
 import { hojeBrasilia, somaDias } from "../lib/cobranca";
 import { prepararFinanceiro } from "../lib/financeiro";
 import { fimDoTeste, moduloLiberado, type LinhaModulo } from "../lib/modulos";
-import { CODIGOS_MODULO, MODULOS_DISPONIVEIS, NOME_MODULO, tabelaPlanos, type CodigoModulo } from "../lib/planos";
+import { CODIGOS_MODULO, MODULOS_DISPONIVEIS, NOME_MODULO, modulosDoPlano, planoDe, tabelaPlanos, type CodigoModulo } from "../lib/planos";
 import { garantirClienteAsaas } from "./planos";
 
 /** `todos`: a administração também mexe em módulos fora de venda (ex.: OS antiga, hoje no pacote de Notas). */
@@ -32,6 +32,34 @@ async function cancelarAssinatura(env: Env, assinatura: string | null) {
 	if (assinatura && asaasConfigurado(env)) await asaas(env, "DELETE", `/subscriptions/${encodeURIComponent(assinatura)}`).catch((e) => console.error("cancelar assinatura do adicional", e));
 }
 
+/**
+ * A loja entrou num plano que traz adicionais (ex.: Loja Completa): os que ela pagava à parte ou testava
+ * são encerrados (assinatura do adicional cancelada no Asaas, para não cobrar duas vezes) e os dados
+ * iniciais são preparados. Cortesia fica como está. Ao sair do plano, eles ficam desligados.
+ */
+export async function incluirModulosDoPlano(env: Env, tenantId: string, plano: string, userId: string, nome: string) {
+	const inclui = modulosDoPlano(plano);
+	if (!inclui.length) return;
+	const db = env.DB;
+	for (const m of inclui) {
+		const atual = await linha(db, tenantId, m);
+		if (atual && (atual.status === "ATIVO" || atual.status === "TESTE")) {
+			await cancelarAssinatura(env, atual.asaas_subscription_id);
+			await db.batch([
+				db.prepare("UPDATE tenant_modulos SET status = 'CANCELADO', asaas_subscription_id = NULL, atualizado_em = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE tenant_id = ?1 AND modulo = ?2").bind(tenantId, m),
+				auditoria(db, tenantId, userId, "MODULO_INCLUIDO_NO_PLANO", { modulo: m, plano, antes: atual.status, assinaturaCancelada: atual.asaas_subscription_id, por: nome }),
+			]);
+		}
+		await preparar(db, tenantId, m);
+	}
+}
+
+/** Recusa testar ou contratar à parte um adicional que já vem no plano da loja. */
+async function recusarSeIncluso(db: D1Database, tenantId: string, m: CodigoModulo) {
+	const t = await db.prepare("SELECT plano FROM tenants WHERE id = ?1").bind(tenantId).first<{ plano: string | null }>();
+	if (modulosDoPlano(t?.plano).includes(m)) throw new HTTPException(409, { message: `O ${NOME_MODULO[m]} já vem no seu plano ${planoDe(t?.plano).nome}.` });
+}
+
 const auditoria = (db: D1Database, tenantId: string, userId: string, acao: string, dados: unknown) =>
 	db.prepare("INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, ?4, ?1, ?5)").bind(tenantId, crypto.randomUUID(), userId, acao, JSON.stringify(dados));
 
@@ -41,6 +69,8 @@ export const modulosRoutes = new Hono<AppEnv>()
 		const tdb = c.get("tdb");
 		const hoje = hojeBrasilia();
 		const linhas = await tdb.all<LinhaModulo>("SELECT modulo, status, teste_ate, asaas_subscription_id, valor_cent FROM tenant_modulos WHERE tenant_id = ?1");
+		const planoLoja = (await tdb.tenant<{ plano: string | null }>("plano"))?.plano ?? null;
+		const doPlano = modulosDoPlano(planoLoja);
 		// Notas: antes de contratar, avisa se a loja não emite pela ACBr ou se a cidade não tem NFS-e
 		const avisos: Record<string, string[]> = { NOTAS: [] };
 		const t = await tdb.tenant<{ ambiente: string; emissor: string | null; municipio: string | null }>("ambiente, emissor, municipio");
@@ -54,15 +84,19 @@ export const modulosRoutes = new Hono<AppEnv>()
 			cobrancaConfigurada: asaasConfigurado(c.env),
 			modulos: MODULOS_DISPONIVEIS.map((m) => {
 				const l = linhas.find((x) => x.modulo === m);
+				const incluso = doPlano.includes(m);
 				return {
 					modulo: m,
 					nome: NOME_MODULO[m],
 					...tabelaPlanos().modulos[m],
 					status: l?.status ?? null,
 					testeAte: l?.teste_ate ?? null,
-					liberado: l ? moduloLiberado(l, hoje) : false,
+					liberado: incluso || (l ? moduloLiberado(l, hoje) : false),
+					/** Vem dentro do plano da loja (combo): sem contratar, testar nem cancelar à parte. */
+					incluso,
+					planoNome: incluso ? planoDe(planoLoja).nome : null,
 					// o teste grátis vale uma vez por loja
-					podeTestar: !l,
+					podeTestar: !l && !incluso,
 					avisos: avisos[m] ?? [],
 				};
 			}),
@@ -73,6 +107,7 @@ export const modulosRoutes = new Hono<AppEnv>()
 	.post("/:modulo/experimentar", requireGerente, async (c) => {
 		const m = moduloParam(c);
 		const { tenantId, userId, nome } = c.get("auth");
+		await recusarSeIncluso(c.env.DB, tenantId, m);
 		if (await linha(c.env.DB, tenantId, m)) throw new HTTPException(409, { message: `O teste grátis do ${NOME_MODULO[m]} já foi usado nesta loja. Contrate para continuar.` });
 		const ate = fimDoTeste(m);
 		await c.env.DB.batch([
@@ -91,6 +126,7 @@ export const modulosRoutes = new Hono<AppEnv>()
 		const m = moduloParam(c);
 		const { tenantId, userId, nome } = c.get("auth");
 		if (!asaasConfigurado(c.env)) throw new HTTPException(409, { message: "A cobrança da plataforma não está configurada. Fale com o suporte." });
+		await recusarSeIncluso(c.env.DB, tenantId, m);
 		const atual = await linha(c.env.DB, tenantId, m);
 		if (atual?.status === "ATIVO" || atual?.status === "CORTESIA") throw new HTTPException(409, { message: `O ${NOME_MODULO[m]} já está contratado.` });
 		const t = await c.env.DB.prepare("SELECT cnpj, razao_social, telefone, asaas_customer_id FROM tenants WHERE id = ?1").bind(tenantId).first<{
