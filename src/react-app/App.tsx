@@ -322,7 +322,7 @@ function AppLogado() {
 				) : tela === "produtos" ? (
 					<Produtos modoCadastro={me.cadastroModo ?? "PROPRIO"} />
 				) : tela === "estoque" ? (
-					<Estoque />
+					<Estoque grupo={!!me.grupo} temNotas={!!me.modulos?.includes("NOTAS")} />
 				) : tela === "orcamentos" && me.modulos?.includes("ORCAMENTOS") ? (
 					<Orcamentos me={me} />
 				) : tela === "clientes" ? (

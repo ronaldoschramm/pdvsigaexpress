@@ -93,6 +93,12 @@ async function gravar(tdb: TenantDb, d: NfeDados, id: string | null, userId: str
 	return novo;
 }
 
+/** Novo rascunho de NF-e com os dados prontos (ex.: transferência entre lojas do grupo). Devolve o id. */
+export async function rascunhoNfe(tdb: TenantDb, d: NfeDados, userId: string) {
+	const t = await tdb.tenant<{ ambiente: string; serie_nfe: number }>("ambiente, serie_nfe");
+	return gravar(tdb, d, null, userId, { ambiente: t?.ambiente, serie: t?.serie_nfe });
+}
+
 const stub = (env: Env, tenantId: string) => env.TENANT.get(env.TENANT.idFromName(tenantId));
 
 /** Rascunho de NF-e a partir de uma venda gerencial do caixa (estoque já baixado pela venda). Devolve o id. */

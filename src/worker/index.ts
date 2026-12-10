@@ -35,6 +35,7 @@ import { salesRoutes } from "./routes/sales";
 import { fiscalRoutes } from "./routes/fiscal";
 import { caixaRoutes } from "./routes/caixa";
 import { sincronizarTodas } from "./lib/grupo-cadastro";
+import { transferenciasRoutes } from "./routes/transferencias";
 import { grupoRoutes } from "./routes/grupo";
 import { relatoriosRoutes } from "./routes/relatorios";
 import { ibscbsRoutes } from "./routes/ibscbs";
@@ -135,6 +136,7 @@ app.route("/sales", salesRoutes);
 app.route("/caixa", caixaRoutes);
 app.route("/relatorios", relatoriosRoutes);
 app.route("/grupo", grupoRoutes);
+app.route("/transferencias", transferenciasRoutes);
 
 const agoraCron = (c: ScheduledController) => new Date(c.scheduledTime);
 

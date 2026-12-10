@@ -67,6 +67,8 @@ export const nfeDadosSchema = z.object({
 	baixarEstoque: z.boolean().default(true),
 	/** Venda a prazo: lança as parcelas em Contas a receber (adicional Financeiro). */
 	lancarFinanceiro: z.boolean().default(true),
+	/** CFOP de todos os itens no lugar do perfil fiscal do produto (ex.: 5152/6152 na transferência entre filiais). */
+	cfop: z.string().regex(/^[1-7]\d{3}$/, "CFOP com 4 dígitos").nullish(),
 });
 export type NfeDados = z.infer<typeof nfeDadosSchema>;
 
@@ -110,7 +112,7 @@ export function itensNfe(d: NfeDados, produtos: Map<string, ProdutoNfe>, ibsCbs:
 		if (!p.cfop || !p.csosn_cst) return { erro: `${nome}: produto sem perfil fiscal (CFOP/CSOSN). Defina um perfil padrão em Configurações` };
 		if (i.descontoCent > totalItemCent(i.precoCent, i.quantidade)) return { erro: `${nome}: desconto maior que o valor do item` };
 		out.push({
-			seq: k + 1, codigo: p.codigo || p.id, ean: p.ean, descricao: p.descricao, ncm: p.ncm!, cest: p.cest, cfop: p.cfop, csosnCst: p.csosn_cst,
+			seq: k + 1, codigo: p.codigo || p.id, ean: p.ean, descricao: p.descricao, ncm: p.ncm!, cest: p.cest, cfop: d.cfop || p.cfop, csosnCst: p.csosn_cst,
 			pisCofinsCst: p.pis_cofins_cst ?? "49", origem: p.origem ?? 0, unidade: p.unidade || "UN",
 			quantidade: i.quantidade, valorUnitario: i.precoCent / 100, desconto: i.descontoCent / 100, ibsCbs: ibsCbs[k] ?? null, icmsPct: p.icms_pct,
 		});

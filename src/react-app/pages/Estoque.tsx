@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, brl, parseCent, parseQtd } from "../lib/api";
 import { MatrizGrade } from "../components/Grade";
 import Validade from "./Validade";
+import Transferencias from "./Transferencias";
 
 export interface ProdutoEstoque {
 	id: string; codigo: string | null; ean: string | null; descricao: string; unidade: string; preco_cent: number;
@@ -25,9 +26,9 @@ export const fmtQtd = (m: number, un: string) =>
 	(m / 1000).toLocaleString("pt-BR", { minimumFractionDigits: fracionado(un) ? 3 : 0, maximumFractionDigits: 3 });
 const reais = (c: number | null) => (c === null ? "" : (c / 100).toFixed(2).replace(".", ","));
 const campo = "w-full rounded-lg bg-white px-3 py-2 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500";
-const TIPO: Record<string, string> = { VENDA: "Venda", CANCELAMENTO: "Venda cancelada", ENTRADA: "Entrada", COMPRA: "Compra (NF-e)", AJUSTE: "Ajuste", PERDA: "Perda por vencimento", DEVOLUCAO: "Devolução do cliente" };
+const TIPO: Record<string, string> = { TRANSFERENCIA: "Transferência entre lojas", VENDA: "Venda", CANCELAMENTO: "Venda cancelada", ENTRADA: "Entrada", COMPRA: "Compra (NF-e)", AJUSTE: "Ajuste", PERDA: "Perda por vencimento", DEVOLUCAO: "Devolução do cliente" };
 
-export default function Estoque() {
+export default function Estoque({ grupo = false, temNotas = false }: { grupo?: boolean; temNotas?: boolean }) {
 	const [produtos, setProdutos] = useState<ProdutoEstoque[] | null>(null);
 	const [filtro, setFiltro] = useState<"todos" | "controlados" | "baixo">("controlados");
 	const [busca, setBusca] = useState("");
@@ -37,10 +38,10 @@ export default function Estoque() {
 	/** Modelos com grade abertos na tabela tamanho × cor. */
 	const [abertas, setAbertas] = useState<Set<string>>(new Set());
 	/** O Painel abre direto na aba Validade (aviso de vencidos). */
-	const [aba, setAba] = useState<"estoque" | "validade">(() => {
+	const [aba, setAba] = useState<"estoque" | "validade" | "transferencias">(() => {
 		const a = sessionStorage.getItem("estoque:aba");
 		sessionStorage.removeItem("estoque:aba");
-		return a === "validade" ? "validade" : "estoque";
+		return a === "validade" || a === "transferencias" ? a : "estoque";
 	});
 
 	const carregar = () => api<{ produtos: ProdutoEstoque[] }>("/estoque").then((r) => setProdutos(r.produtos)).catch((e) => setMsg({ ok: false, texto: (e as Error).message }));
@@ -99,6 +100,7 @@ export default function Estoque() {
 						[
 							["estoque", "Saldo e reposição"],
 							["validade", "Validade"],
+							...(grupo ? ([["transferencias", "Transferências entre lojas"]] as const) : []),
 						] as const
 					).map(([k, t]) => (
 						<button key={k} onClick={() => setAba(k)} className={`-mb-px border-b-2 px-4 py-2 text-sm font-semibold ${aba === k ? "border-emerald-600 text-emerald-700" : "border-transparent text-slate-500 hover:text-slate-800"}`}>
@@ -107,7 +109,9 @@ export default function Estoque() {
 					))}
 				</div>
 
-				{aba === "validade" ? (
+				{aba === "transferencias" ? (
+					<Transferencias produtos={produtos} temNotas={temNotas} onMudouEstoque={carregar} />
+				) : aba === "validade" ? (
 					<Validade produtos={produtos} />
 				) : (
 				<>

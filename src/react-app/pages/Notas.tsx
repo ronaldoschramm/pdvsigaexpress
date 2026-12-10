@@ -19,6 +19,8 @@ interface Dados {
 	volumes?: { quantidade?: number | null; especie?: string | null; pesoLiquido?: number | null; pesoBruto?: number | null } | null;
 	pagamento: { tipo: "AVISTA" | "PRAZO" | "SEM_PAGAMENTO"; forma: string; parcelas: Parcela[] };
 	informacoes?: string | null; baixarEstoque: boolean; lancarFinanceiro: boolean;
+	/** CFOP de todos os itens (transferência entre filiais: 5152/6152). */
+	cfop?: string | null;
 	difal?: { pICMSUFDest: number; pFCPUFDest: number; baseDupla: boolean } | null;
 }
 interface Nota {
@@ -465,6 +467,11 @@ function Editor({ id, cfg, temFinanceiro, onFechar, onAbrir }: { id: string | nu
 			<section className="space-y-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
 				<div className="grid gap-3 sm:grid-cols-2">
 					<label className="text-sm">Natureza da operação<input value={d.natureza} maxLength={60} onChange={(e) => up({ natureza: e.target.value.toUpperCase() })} className={inp} /></label>
+					{d.cfop && (
+						<p className="text-xs text-sky-800 sm:col-span-2">
+							Todos os itens saem com o CFOP <b>{d.cfop}</b> (transferência entre lojas do grupo), no lugar do CFOP do perfil fiscal de cada produto. Confira com o contador a tributação (CSOSN/CST) da transferência.
+						</p>
+					)}
 					<label className="flex items-center gap-2 pt-5 text-sm"><input type="checkbox" checked={d.baixarEstoque} onChange={(e) => up({ baixarEstoque: e.target.checked })} />Baixar os produtos do estoque</label>
 				</div>
 				<label className="block text-sm">Informações complementares (aparecem no DANFE)<textarea value={d.informacoes ?? ""} maxLength={2000} rows={2} onChange={(e) => up({ informacoes: e.target.value })} className={inp} /></label>
