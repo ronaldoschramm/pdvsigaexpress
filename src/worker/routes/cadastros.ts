@@ -1,4 +1,4 @@
-import { MSG_TESTE_PRODUCAO } from "../lib/cota-nfce";
+import { MSG_GRATIS_PRODUCAO, MSG_TESTE_PRODUCAO } from "../lib/cota-nfce";
 import { Hono } from "hono";
 import type { TenantDb } from "../lib/tenant-db";
 import { limiteUsuarios, planoDe } from "../lib/planos";
@@ -512,6 +512,8 @@ export const tenantRoutes = new Hono<AppEnv>()
 			if (!ie || !comp) throw new HTTPException(422, { message: "Para ativar PRODUÇÃO informe a Inscrição Estadual e o UUID da empresa no ambiente criptografado" });
 			// teste grátis: só Treino e Homologação
 			if (t?.cobranca === "TESTE" && t.ambiente !== "PRODUCAO") throw new HTTPException(409, { message: MSG_TESTE_PRODUCAO });
+			// Plano Grátis: não emite nota fiscal
+			if (t?.cobranca === "GRATIS" && t.ambiente !== "PRODUCAO") throw new HTTPException(409, { message: MSG_GRATIS_PRODUCAO });
 		}
 		const token = s.devnotaToken ? await encryptSecret(c.env, s.devnotaToken) : null;
 		await c.env.DB.prepare(

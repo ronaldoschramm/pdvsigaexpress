@@ -93,6 +93,10 @@ export async function ativarLote(db: D1Database, tenantId: string, loteId: strin
 export const MSG_TESTE_PRODUCAO =
 	"Loja em teste grátis: notas fiscais em produção só depois de assinar um plano (engrenagem › Plano e adicionais). Durante o teste, use o modo Treino ou Homologação.";
 
+/** Plano Grátis: sem nota fiscal; Treino e Homologação continuam para aprender e testar. */
+export const MSG_GRATIS_PRODUCAO =
+	"O Plano Grátis não emite nota fiscal. Para emitir NFC-e em produção, assine um plano em engrenagem › Plano e adicionais. Enquanto isso, use o modo Treino (notas fictícias).";
+
 export const MSG_SEM_NOTAS =
 	"As NFC-e do plano deste mês acabaram e não há notas avulsas: a venda ficou registrada como GERENCIAL (sem valor fiscal). O gerente compra mais notas em engrenagem › Plano e adicionais (Pix, liberação na hora); depois, emita a nota em Últimas vendas (F10) › Pendências › Converter em NFC-e.";
 

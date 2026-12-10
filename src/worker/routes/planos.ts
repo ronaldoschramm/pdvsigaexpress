@@ -259,11 +259,13 @@ export const adminRoutes = new Hono<AppEnv>()
 		const id = c.req.param("id");
 		const t = await c.env.DB.prepare("SELECT cobranca FROM tenants WHERE id = ?1").bind(id).first<{ cobranca: string }>();
 		if (!t) throw new HTTPException(404, { message: "Loja não encontrada" });
-		if (t.cobranca === "ASSINANTE" || t.cobranca === "GRATIS" || assinar || (plano === PLANO_GRATIS && t.cobranca !== "ISENTA")) {
+		if (t.cobranca === "ASSINANTE" || assinar || (plano === PLANO_GRATIS && t.cobranca !== "ISENTA")) {
 			await assinarLoja(c.env, id, plano, { userId: c.get("auth").userId, nome: c.get("auth").nome, admin: true });
 			return c.json({ ok: true, assinou: true });
 		}
-		await c.env.DB.prepare("UPDATE tenants SET plano = ?2 WHERE id = ?1").bind(id, plano).run();
+		// loja no Grátis: o administrador libera o plano pago em teste de 14 dias, sem cobrança (depois a loja assina)
+		if (t.cobranca === "GRATIS") await c.env.DB.prepare("UPDATE tenants SET plano = ?2, cobranca = 'TESTE', teste_ate = ?3 WHERE id = ?1").bind(id, plano, somaDias(hojeBrasilia(), TESTE_DIAS - 1)).run();
+		else await c.env.DB.prepare("UPDATE tenants SET plano = ?2 WHERE id = ?1").bind(id, plano).run();
 		// registro na auditoria da PRÓPRIA loja alterada (quem mudou e para qual plano)
 		await c.env.DB.prepare("INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, 'PLANO_ALTERADO', ?1, ?4)")
 			.bind(id, crypto.randomUUID(), c.get("auth").userId, JSON.stringify({ plano, por: c.get("auth").nome }))

@@ -115,13 +115,13 @@ export default function Configuracoes({ onSalvo }: { onSalvo: () => void }) {
 					<div className="grid gap-2">
 						{AMBIENTES.map((a) => {
 							// teste grátis: produção só depois de assinar um plano
-							const bloqueado = a.v === "PRODUCAO" && t.cobranca === "TESTE" && t.ambiente !== "PRODUCAO";
+							const bloqueado = a.v === "PRODUCAO" && (t.cobranca === "TESTE" || t.cobranca === "GRATIS") && t.ambiente !== "PRODUCAO";
 							return (
 								<label key={a.v} className={`flex gap-3 rounded-lg border p-3 has-[:checked]:border-slate-900 has-[:checked]:bg-slate-50 ${bloqueado ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}>
 									<input type="radio" name="ambiente" value={a.v} defaultChecked={t.ambiente === a.v} disabled={bloqueado} />
 									<span>
 										<strong>{a.t}</strong>
-										<span className="block text-xs text-slate-500">{bloqueado ? "Disponível depois de assinar um plano (engrenagem › Plano e adicionais). No teste grátis, use Treino ou Homologação." : a.d}</span>
+										<span className="block text-xs text-slate-500">{bloqueado ? t.cobranca === "GRATIS" ? "O Plano Grátis não emite nota fiscal. Disponível depois de assinar um plano (engrenagem › Plano e adicionais). Até lá, use o modo Treino (notas fictícias)." : "Disponível depois de assinar um plano (engrenagem › Plano e adicionais). No teste grátis, use Treino ou Homologação." : a.d}</span>
 									</span>
 								</label>
 							);

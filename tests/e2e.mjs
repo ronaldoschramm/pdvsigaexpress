@@ -424,10 +424,10 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 {
 	const Q = client(true);
 	let r = await Q("/auth/signup", { body: { cnpj: `66777888${sfx}`, razaoSocial: "Loja do Plano Ltda", uf: "SP", nome: "Quim", email: `quim${sfx}@q.test`, senha: "senha1234", pin: "1234" } });
-	ok(r.status === 201 && (await Q("/auth/me")).json.tenant.plano === "BASICO", "loja nova começa no plano Básico");
+	ok(r.status === 201 && (await Q("/auth/me")).json.tenant.plano === "GRATIS" && (await Q("/auth/me")).json.cobranca.estado === "GRATIS", "loja nova começa no Plano Grátis");
 	ok((await Q("/auth/me")).json.user.admin === false, "gerente comum não é administrador");
 	r = await Q("/tenant/plano");
-	ok(r.status === 200 && r.json.plano === "BASICO" && r.json.planos.length === 4 && r.json.conta.totalCent === 900 && r.json.notaExtraCent === 69, "tela do plano: Básico R$ 9,00");
+	ok(r.status === 200 && r.json.plano === "GRATIS" && r.json.planos.length === 4 && r.json.conta.totalCent === 0 && r.json.nfceMes === 0 && r.json.notaExtraCent === 69, "tela do plano: Grátis R$ 0,00, sem NFC-e");
 	ok((await Q("/admin/lojas")).status === 403, "gerente comum não vê a administração");
 	ok((await Q(`/admin/lojas/${(await Q("/auth/me")).json.tenant.id}/plano`, { method: "PUT", body: { plano: "PRATA" } })).status === 403, "gerente comum não muda o próprio plano");
 
@@ -441,7 +441,7 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 	const venda = (tipo) => ({ id: crypto.randomUUID(), tipo, criadoEm: new Date().toISOString(), itens: [{ productId: pr, qtdMilesimos: 1000, precoCent: 100 }], pagamentos: [{ forma: "DINHEIRO", valorCent: 100 }] });
 	ok((await Q("/sales/sync", { body: { sales: [venda("FISCAL")] } })).json.result[0].ok === true, "Básico no Treino: NFC-e fictícia liberada");
 	r = await Q("/tenant", { method: "PUT", body: { ie: "123456789", devnotaCompanyUuid: crypto.randomUUID(), ambiente: "PRODUCAO" } });
-	ok(r.status === 409 && /teste grátis/.test(r.json?.erro ?? "") && (await Q("/tenant")).json.tenant.ambiente === "SANDBOX", "teste grátis: produção recusada (só Treino e Homologação)");
+	ok(r.status === 409 && /Plano Grátis não emite/.test(r.json?.erro ?? "") && (await Q("/tenant")).json.tenant.ambiente === "SANDBOX", "Plano Grátis: produção recusada");
 	ok((await Q("/tenant", { method: "PUT", body: { ie: "123456789", devnotaCompanyUuid: crypto.randomUUID(), ambiente: "HOMOLOGACAO" } })).status === 200, "teste grátis: homologação liberada");
 	ok((await ADM(`/admin/lojas/${(await Q("/auth/me")).json.tenant.id}/cobranca`, { method: "PUT", body: { cobranca: "ISENTA", motivo: "e2e" } })).status === 200, "administração isenta a loja (sai do teste grátis)");
 	ok((await Q("/tenant", { method: "PUT", body: { ie: "123456789", devnotaCompanyUuid: crypto.randomUUID(), ambiente: "PRODUCAO" } })).status === 200, "fora do teste: Básico em produção");
@@ -783,7 +783,10 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 			const cnpjF = `66554433${sfx}`;
 			await F("/auth/signup", { body: { cnpj: cnpjF, razaoSocial: "Loja Assinante Ltda", uf: "SP", nome: "Fábio", email: `fabio${sfx}@f.test`, senha: "senha1234", pin: "1234" } });
 			let me = (await F("/auth/me")).json;
-			ok(me.cobranca?.estado === "TESTE" && me.cobranca.diasTeste === 14 && me.cobranca.testeAte === dia(13) && !me.cobranca.bloqueado, "loja nova: 14 dias de teste grátis");
+			ok(me.cobranca?.estado === "GRATIS" && !me.cobranca.bloqueado && me.tenant.plano === "GRATIS", "loja nova: Plano Grátis, sem teste");
+			ok((await ADM(`/admin/lojas/${me.tenant.id}/cobranca`, { method: "PUT", body: { cobranca: "TESTE", testeAte: dia(13) } })).status === 200, "admin dá 14 dias de teste à loja");
+			me = (await F("/auth/me")).json;
+			ok(me.cobranca?.estado === "TESTE" && me.cobranca.diasTeste === 14 && me.cobranca.testeAte === dia(13) && !me.cobranca.bloqueado, "loja em teste: 14 dias");
 			let pl = (await F("/tenant/plano")).json;
 			ok(pl.cobranca.configurada === true && pl.cobranca.pagamentos.length === 0, "tela do plano: cobrança configurada, sem mensalidades");
 
@@ -853,7 +856,11 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 			r = await K("/tenant/plano/assinar", { body: { plano: "GRATIS" } });
 			pl = (await K("/tenant/plano")).json;
 			ok(r.status === 200 && subK.deleted && pl.plano === "GRATIS" && pl.cobranca.estado === "GRATIS" && !pl.cobranca.pagamentos.some((p) => p.status === "PENDING"), "assinante em dia volta ao Grátis: assinatura cancelada, sem mensalidade em aberto");
-			ok((await mudarPlano(K, "BASICO")).status === 200 && (await K("/tenant/plano")).json.cobranca.estado === "EM_DIA", "administrador tira a loja do Grátis: assina o plano no Asaas");
+			r = await K("/tenant/plano/assinar", { body: { plano: "GRATIS" } });
+			ok(r.status === 409, "Grátis de novo depois de cancelar: já está no plano");
+			r = await mudarPlano(K, "BASICO");
+			me = (await K("/auth/me")).json;
+			ok(r.status === 200 && me.tenant.plano === "BASICO" && me.cobranca.estado === "TESTE" && me.cobranca.diasTeste === 14, "administrador libera plano pago para loja do Grátis: 14 dias de teste, sem cobrança");
 
 			// Teste vencido e isenção pelo administrador
 			const G = client(true);
@@ -874,6 +881,7 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 			const cnpjH = `66554431${sfx}`;
 			await H("/auth/signup", { body: { cnpj: cnpjH, razaoSocial: "Loja Dia Fixo Ltda", uf: "SP", nome: "Hugo", email: `hugo${sfx}@h.test`, senha: "senha1234", pin: "1234" } });
 			const hid = (await H("/auth/me")).json.tenant.id;
+			await ADM(`/admin/lojas/${hid}/cobranca`, { method: "PUT", body: { cobranca: "TESTE", testeAte: dia(13) } });
 			ok((await ADM(`/admin/lojas/${hid}/vencimento`, { method: "PUT", body: { dia: 31 } })).status === 400, "dia de vencimento só de 1 a 28");
 			r = await ADM(`/admin/lojas/${hid}/vencimento`, { method: "PUT", body: { dia: 10 } });
 			ok(r.status === 200 && r.json.proximoVencimento === null && (await H("/tenant/plano")).json.cobranca.diaVencimento === 10, "admin fixa o vencimento no dia 10 (loja ainda em teste)");

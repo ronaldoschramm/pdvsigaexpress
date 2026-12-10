@@ -2,7 +2,6 @@ import { Hono, type Context } from "hono";
 import { ehAdmin, situacaoDaLoja } from "./planos";
 import { modulosDaLoja } from "../lib/modulos";
 import { franquiaNfce } from "../lib/planos";
-import { hojeBrasilia, somaDias, TESTE_DIAS } from "../lib/cobranca";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
@@ -13,7 +12,7 @@ import type { AppEnv } from "../types";
 import { emailRedefinirSenha, enviarEmail } from "../lib/email";
 
 /** Versão dos Termos de Uso e da Política de Privacidade (mude junto com src/react-app/pages/Termos.tsx). */
-export const TERMOS_VERSAO = "2026-12-04";
+export const TERMOS_VERSAO = "2026-12-09";
 
 const SESSION_DAYS = 14;
 
@@ -89,10 +88,10 @@ export const authRoutes = new Hono<AppEnv>()
 			db
 				.prepare(
 					`INSERT INTO tenants (id, slug, cnpj, razao_social, nome_fantasia, uf, regime, ambiente, plano, cobranca, teste_ate, termos_versao, termos_aceito_em)
-					 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'SANDBOX', 'BASICO', 'TESTE', ?8, ?9, strftime('%Y-%m-%dT%H:%M:%fZ','now'))`,
+					 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'SANDBOX', 'GRATIS', 'GRATIS', NULL, ?8, strftime('%Y-%m-%dT%H:%M:%fZ','now'))`,
 				)
-				// teste grátis: hoje + 13 = 14 dias contando hoje
-				.bind(tenantId, slug, d.cnpj, d.razaoSocial, d.nomeFantasia ?? null, d.uf, d.regime, somaDias(hojeBrasilia(), TESTE_DIAS - 1), TERMOS_VERSAO),
+				// loja nova começa no Plano Grátis (sem mensalidade, sem NFC-e); para emitir nota, assina um plano
+				.bind(tenantId, slug, d.cnpj, d.razaoSocial, d.nomeFantasia ?? null, d.uf, d.regime, TERMOS_VERSAO),
 			db
 				.prepare("INSERT INTO users (id, tenant_id, nome, email, senha_hash, pin_hash, papel, limite_desconto_pct) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'GERENTE', 100)")
 				.bind(userId, tenantId, d.nome, d.email, await hashSecret(d.senha), await hashSecret(d.pin)),

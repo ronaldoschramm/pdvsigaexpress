@@ -6,7 +6,7 @@ import { LogoSiga, NomeProduto } from "../components/Marca";
  * Recomendado: revisão de um advogado.
  * Ao mudar o texto, mude também TERMOS_VERSAO em src/worker/routes/auth.ts (novos cadastros guardam a versão aceita).
  */
-export const TERMOS_VERSAO = "2026-12-04";
+export const TERMOS_VERSAO = "2026-12-09";
 
 const EMPRESA = {
 	nome: "Sigacerto Technology",
@@ -60,9 +60,9 @@ export function TermosDeUso() {
 			<Secao t="2. Conta e acesso">
 				<p>O Lojista é responsável pelos dados informados no cadastro, por manter em sigilo as senhas e PINs de seus usuários e por tudo o que for feito com eles. Avise-nos imediatamente em caso de uso não autorizado.</p>
 			</Secao>
-			<Secao t="3. Teste grátis, planos e pagamento">
-				<p>A loja começa com 14 dias de teste grátis. Depois disso o uso depende da assinatura de um plano, cobrado mensalmente por Pix, boleto ou cartão através do nosso intermediador de pagamentos. Quando a franquia mensal de NFC-e do plano acaba, novas notas dependem de notas avulsas, compradas em pacotes por Pix pelo valor informado na tela do plano; elas valem pelo prazo informado nessa tela, contado da liberação, não são reembolsáveis e a mensalidade não muda.</p>
-				<p>Sem pagamento após 5 dias de carência, o acesso fica bloqueado (as vendas já feitas sem internet continuam sendo enviadas) até a regularização. Preços podem ser reajustados com aviso prévio de 30 dias.</p>
+			<Secao t="3. Plano Grátis, planos pagos e pagamento">
+				<p>A loja começa no Plano Grátis, sem mensalidade, com venda gerencial (cupom não fiscal) e sem emissão de NFC-e. Para emitir notas fiscais é preciso assinar um plano pago, cobrado mensalmente por Pix, boleto ou cartão através do nosso intermediador de pagamentos. Quando a franquia mensal de NFC-e do plano acaba, novas notas dependem de notas avulsas, compradas em pacotes por Pix pelo valor informado na tela do plano; elas valem pelo prazo informado nessa tela, contado da liberação, não são reembolsáveis e a mensalidade não muda.</p>
+				<p>No plano pago, sem pagamento após 5 dias de carência, o acesso fica bloqueado (as vendas já feitas sem internet continuam sendo enviadas) até a regularização. Preços podem ser reajustados com aviso prévio de 30 dias.</p>
 			</Secao>
 			<Secao t="4. Responsabilidade fiscal do Lojista">
 				<p>
