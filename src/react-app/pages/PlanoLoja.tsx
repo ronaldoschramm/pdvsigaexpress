@@ -5,6 +5,23 @@ import NotasAvulsas from "../components/NotasAvulsas";
 export interface Plano { codigo: string; nome: string; precoCent: number; usuarios: number; nfceMes: number; descricao: string; inclui?: string[] }
 
 const NOME_INCLUSO: Record<string, string> = { FINANCEIRO: "Financeiro", NOTAS: "Notas (NF-e, NFS-e e OS)", COMPRAS: "Compras" };
+/** Funções que vêm em todos os planos (o que muda entre eles é usuários e notas fiscais por mês). */
+const EM_TODOS = [
+	"Caixa (PDV) rápido pelo teclado: dinheiro, Pix, débito, crédito e fiado",
+	"Cupom gerencial (não fiscal) ilimitado",
+	"Continua vendendo sem internet; as vendas sobem sozinhas quando ela volta",
+	"Vários caixas e app instalável no computador",
+	"Cupom pelo WhatsApp e reimpressão das últimas vendas",
+	"Produtos com grade (tamanho e cor), importação por planilha e estoque",
+	"Entrada de nota de compra pelo XML, ilimitada",
+	"Clientes e fiado, com extrato e cobrança pelo WhatsApp",
+	"Troca e devolução, com vale para o cliente",
+	"Operadores com usuário próprio, permissões e limite de desconto",
+	"Fechamento de caixa, relatórios e painel do dono no celular",
+	"Pacote do contador com os XMLs do mês",
+	"Modo Treino: NFC-e de demonstração, sem valor fiscal",
+];
+
 const listaInclusos = (ms: string[]) => {
 	const n = ms.map((m) => NOME_INCLUSO[m] ?? m);
 	return n.length > 1 ? `${n.slice(0, -1).join(", ")} e ${n[n.length - 1]}` : n[0];
@@ -175,7 +192,7 @@ export default function PlanoLoja({ onMudou }: { onMudou?: () => void }) {
 			</div>
 			{d.nfceMes > 0 && <NotasAvulsas />}
 
-			<div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+			<div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
 				{d.planos.map((p) => (
 					<div key={p.codigo} className={`rounded-xl p-3 ring-1 ${p.codigo === d.plano ? "bg-emerald-50 ring-2 ring-emerald-500" : "ring-slate-200"}`}>
 						<div className="flex items-baseline justify-between">
@@ -187,10 +204,12 @@ export default function PlanoLoja({ onMudou }: { onMudou?: () => void }) {
 							<span className="text-xs font-normal text-slate-500">/mês</span>
 						</div>
 						<ul className="mt-2 space-y-0.5 text-sm text-slate-600">
-							<li>{p.usuarios} {p.usuarios === 1 ? "usuário" : "usuários"}</li>
-							<li>{p.nfceMes ? `${p.nfceMes} ${p.inclui?.length ? "notas fiscais" : "NFC-e"} por mês` : "Sem NFC-e"}</li>
-							<li>Cupom gerencial ilimitado</li>
-							{p.inclui?.length ? <li className="font-medium text-emerald-700">+ {listaInclusos(p.inclui)}</li> : null}
+							<li>✓ {p.usuarios} {p.usuarios === 1 ? "usuário" : "usuários"}</li>
+							<li>✓ {p.nfceMes ? `${p.nfceMes} ${p.inclui?.length ? "notas fiscais (NFC-e, NF-e ou NFS-e)" : "NFC-e"} por mês` : "Sem NFC-e (só cupom gerencial e Treino)"}</li>
+							{p.nfceMes > 0 && <li>✓ Notas avulsas por Pix quando a franquia acabar</li>}
+							<li>✓ Caixa, estoque, clientes e relatórios (veja abaixo)</li>
+							{p.inclui?.length ? <li className="font-medium text-emerald-700">+ {listaInclusos(p.inclui)} incluídos</li> : null}
+							{p.descricao ? <li className="text-xs text-slate-500">{p.descricao}</li> : null}
 						</ul>
 						{podeEscolher(p) && (
 							<button onClick={() => setEscolhido(p)} className="mt-3 w-full rounded-lg bg-slate-900 py-2 text-sm font-semibold text-white hover:bg-slate-800">
@@ -200,6 +219,18 @@ export default function PlanoLoja({ onMudou }: { onMudou?: () => void }) {
 					</div>
 				))}
 			</div>
+			<details open className="rounded-xl bg-slate-50 p-3 text-sm ring-1 ring-slate-200">
+				<summary className="cursor-pointer font-semibold">O que vem em todos os planos</summary>
+				<ul className="mt-2 grid gap-1 text-slate-600 sm:grid-cols-2">
+					{EM_TODOS.map((x) => (
+						<li key={x}>✓ {x}</li>
+					))}
+				</ul>
+				<p className="mt-2 text-xs text-slate-500">
+					Entre os planos muda só a quantidade de usuários e de notas fiscais por mês. O Plano Grátis não emite NFC-e. O Loja Completa já traz Financeiro, Notas e Compras;
+					nos outros planos eles são adicionais, contratados abaixo.
+				</p>
+			</details>
 			{escolhido && (
 				<div className="space-y-2 rounded-xl bg-emerald-50 p-4 ring-1 ring-emerald-300">
 					<p className="text-sm text-emerald-950">
