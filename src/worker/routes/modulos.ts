@@ -67,7 +67,7 @@ async function recusarSeIncluso(db: D1Database, tenantId: string, m: CodigoModul
  */
 async function conferirVagas(db: D1Database, tenantId: string, adicionais: number) {
 	const t = await db.prepare("SELECT plano, usuarios_custom FROM tenants WHERE id = ?1").bind(tenantId).first<{ plano: string | null; usuarios_custom: number | null }>();
-	const ativos = (await db.prepare("SELECT COUNT(*) AS n FROM users WHERE tenant_id = ?1 AND ativo = 1").bind(tenantId).first<{ n: number }>())?.n ?? 0;
+	const ativos = (await db.prepare("SELECT COUNT(*) AS n FROM users WHERE tenant_id = ?1 AND ativo = 1 AND vinculo_user_id IS NULL").bind(tenantId).first<{ n: number }>())?.n ?? 0;
 	const limite = limiteUsuarios(t?.plano, t?.usuarios_custom, adicionais);
 	if (ativos > limite) {
 		throw new HTTPException(409, { message: `A loja tem ${ativos} usuários ativos e ficaria com ${limite} vagas. Desative ${ativos - limite} usuário(s) em Operadores antes.` });

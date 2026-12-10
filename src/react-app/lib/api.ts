@@ -40,6 +40,8 @@ export interface Me {
 	cobranca?: SituacaoCobranca;
 	/** Adicionais liberados (contratados, em teste ou cortesia), ex.: ["FINANCEIRO"]. */
 	modulos?: string[];
+	/** Grupo de lojas (filiais). `lojas` só vem para o gerente da matriz (quem troca de loja). */
+	grupo?: { nome: string; dono: boolean; lojas?: { id: string; nome: string; matriz: boolean }[] } | null;
 }
 
 /** Mesma forma de src/worker/lib/cobranca.ts (situacao). */

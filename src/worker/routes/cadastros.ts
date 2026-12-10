@@ -382,7 +382,7 @@ const userUpdateSchema = z.object({
 async function conferirLimiteUsuarios(tdb: TenantDb) {
 	const [t, n, ad] = await Promise.all([
 		tdb.tenant<{ plano: string; usuarios_custom: number | null }>("plano, usuarios_custom"),
-		tdb.first<{ n: number }>("SELECT COUNT(*) AS n FROM users WHERE tenant_id = ?1 AND ativo = 1"),
+		tdb.first<{ n: number }>("SELECT COUNT(*) AS n FROM users WHERE tenant_id = ?1 AND ativo = 1 AND vinculo_user_id IS NULL"),
 		tdb.first<{ n: number }>(SQL_USUARIOS_ADICIONAIS),
 	]);
 	const p = planoDe(t?.plano);
@@ -413,11 +413,11 @@ export const userRoutes = new Hono<AppEnv>()
 			return c.json({
 				users: await tdb.all(
 					`SELECT id, nome, email, papel, limite_desconto_pct, ativo, (pin_hash IS NOT NULL) AS tem_pin, criado_em
-					   FROM users WHERE tenant_id = ?1 ORDER BY ativo DESC, nome`,
+					   FROM users WHERE tenant_id = ?1 AND vinculo_user_id IS NULL ORDER BY ativo DESC, nome`,
 				),
 			});
 		}
-		return c.json({ users: await tdb.all("SELECT id, nome, papel FROM users WHERE tenant_id = ?1 AND ativo = 1 ORDER BY nome") });
+		return c.json({ users: await tdb.all("SELECT id, nome, papel FROM users WHERE tenant_id = ?1 AND ativo = 1 AND vinculo_user_id IS NULL ORDER BY nome") });
 	})
 
 	.post("/", requireGerente, async (c) => {
@@ -459,7 +459,7 @@ export const userRoutes = new Hono<AppEnv>()
 		if (perdeGerencia) {
 			if (id === userId) throw new HTTPException(422, { message: "Você não pode tirar o seu próprio acesso de gerente. Peça a outro gerente." });
 			const outros = await tdb.first<{ n: number }>(
-				"SELECT COUNT(*) AS n FROM users WHERE tenant_id = ?1 AND papel = 'GERENTE' AND ativo = 1 AND id <> ?2", id,
+				"SELECT COUNT(*) AS n FROM users WHERE tenant_id = ?1 AND papel = 'GERENTE' AND ativo = 1 AND id <> ?2 AND vinculo_user_id IS NULL", id,
 			);
 			if (!outros?.n) throw new HTTPException(422, { message: "A loja precisa ter pelo menos um gerente ativo" });
 		}

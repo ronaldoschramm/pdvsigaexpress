@@ -86,9 +86,9 @@ export async function garantirClienteAsaas(
 	const db = env.DB;
 	// e-mail de cobrança: quem pediu, ou (pelo administrador) o gerente mais antigo da loja
 	const g = emailUserId
-		? await db.prepare("SELECT email FROM users WHERE tenant_id = ?1 AND id = ?2").bind(tenantId, emailUserId).first<{ email: string | null }>()
+		? await db.prepare("SELECT COALESCE(u.email, o.email) AS email FROM users u LEFT JOIN users o ON o.id = u.vinculo_user_id WHERE u.tenant_id = ?1 AND u.id = ?2").bind(tenantId, emailUserId).first<{ email: string | null }>()
 		: await db
-				.prepare("SELECT email FROM users WHERE tenant_id = ?1 AND papel = 'GERENTE' AND ativo = 1 AND email IS NOT NULL ORDER BY criado_em LIMIT 1")
+				.prepare("SELECT COALESCE(u.email, o.email) AS email FROM users u LEFT JOIN users o ON o.id = u.vinculo_user_id WHERE u.tenant_id = ?1 AND u.papel = 'GERENTE' AND u.ativo = 1 AND COALESCE(u.email, o.email) IS NOT NULL ORDER BY u.criado_em LIMIT 1")
 				.bind(tenantId)
 				.first<{ email: string | null }>();
 	const novo = await asaas<{ id: string }>(env, "POST", "/customers", {
@@ -102,7 +102,7 @@ export async function garantirClienteAsaas(
 /** Recusa a troca se a loja tem mais usuários ativos do que o plano novo permite. */
 async function conferirUsuarios(db: D1Database, tenantId: string, plano: CodigoPlano, custom: number | null | undefined) {
 	const [ativos, adicionais] = await Promise.all([
-		db.prepare("SELECT COUNT(*) AS n FROM users WHERE tenant_id = ?1 AND ativo = 1").bind(tenantId).first<{ n: number }>(),
+		db.prepare("SELECT COUNT(*) AS n FROM users WHERE tenant_id = ?1 AND ativo = 1 AND vinculo_user_id IS NULL").bind(tenantId).first<{ n: number }>(),
 		usuariosAdicionais(db, tenantId),
 	]);
 	const limite = limiteUsuarios(plano, custom, adicionais);
@@ -178,7 +178,7 @@ export const planoRoutes = new Hono<AppEnv>().get("/", requireGerente, async (c)
 	);
 	const [nfce, usuarios, adicionais] = await Promise.all([
 		tdb.first<{ n: number }>(SQL_NFCE_MES, de, ate),
-		tdb.first<{ n: number }>("SELECT COUNT(*) AS n FROM users WHERE tenant_id = ?1 AND ativo = 1"),
+		tdb.first<{ n: number }>("SELECT COUNT(*) AS n FROM users WHERE tenant_id = ?1 AND ativo = 1 AND vinculo_user_id IS NULL"),
 		tdb.first<{ n: number }>(SQL_USUARIOS_ADICIONAIS),
 	]);
 	const plano = codigoPlano(t?.plano);
@@ -237,7 +237,7 @@ export const adminRoutes = new Hono<AppEnv>()
 			        EXISTS (SELECT 1 FROM fin_integracoes i WHERE i.tenant_id = t.id AND i.provedor = 'ASAAS' AND i.ativo = 1) AS asaas_ligado, t.ambiente, t.emissor, t.regime, t.regime_normal, t.criado_em, t.cobranca, t.teste_ate, t.dia_vencimento,
 			        (SELECT MIN(b.vencimento) FROM billing_payments b WHERE b.tenant_id = t.id
 			            AND (b.status = 'OVERDUE' OR (b.status = 'PENDING' AND b.vencimento < ?3))) AS atraso,
-			        (SELECT COUNT(*) FROM users u WHERE u.tenant_id = t.id AND u.ativo = 1) AS usuarios,
+			        (SELECT COUNT(*) FROM users u WHERE u.tenant_id = t.id AND u.ativo = 1 AND u.vinculo_user_id IS NULL) AS usuarios,
 			        (SELECT COALESCE(SUM(a.quantidade), 0) FROM tenant_modulos a WHERE a.tenant_id = t.id AND a.modulo = 'USUARIOS' AND a.status IN ('ATIVO','CORTESIA')) AS usuarios_adicionais,
 			        (SELECT COUNT(*) FROM notas_fiscais f WHERE f.tenant_id = t.id AND f.ambiente = 'PRODUCAO'
 			            AND f.status IN ('AUTORIZADA','CANCELANDO','CANCELADA') AND f.credito_id IS NULL AND f.autorizado_em >= ?1 AND f.autorizado_em < ?2) AS nfce,
@@ -444,7 +444,7 @@ export const adminRoutes = new Hono<AppEnv>()
 		const t = await c.env.DB.prepare("SELECT plano, usuarios_custom FROM tenants WHERE id = ?1").bind(id).first<{ plano: string; usuarios_custom: number | null }>();
 		if (!t) throw new HTTPException(404, { message: "Loja não encontrada" });
 		await carregarPlanos(c.env.DB);
-		const ativos = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE tenant_id = ?1 AND ativo = 1").bind(id).first<{ n: number }>();
+		const ativos = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE tenant_id = ?1 AND ativo = 1 AND vinculo_user_id IS NULL").bind(id).first<{ n: number }>();
 		await c.env.DB.batch([
 			c.env.DB.prepare("UPDATE tenants SET usuarios_custom = ?2 WHERE id = ?1").bind(id, usuarios),
 			c.env.DB.prepare("INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, 'USUARIOS_LIMITE_ALTERADO', ?1, ?4)").bind(

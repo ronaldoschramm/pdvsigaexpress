@@ -1,6 +1,7 @@
 import { Hono, type Context } from "hono";
 import { ehAdmin, situacaoDaLoja } from "./planos";
 import { modulosDaLoja } from "../lib/modulos";
+import { grupoDoMe } from "./grupo";
 import { franquiaNfce } from "../lib/planos";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
@@ -41,7 +42,7 @@ const LOGIN_JANELA_MIN = 15;
 const RESET_VALIDADE_MIN = 60;
 const RESET_MAX_POR_HORA = 3;
 
-async function openSession(c: Context<AppEnv>, tenantId: string, userId: string) {
+export async function openSession(c: Context<AppEnv>, tenantId: string, userId: string) {
 	const token = randomToken();
 	const expira = new Date(Date.now() + SESSION_DAYS * 864e5).toISOString();
 	await c.env.DB.prepare("INSERT INTO sessions (id, tenant_id, user_id, expira_em) VALUES (?1, ?2, ?3, ?4)")
@@ -65,6 +66,35 @@ const slugify = (s: string) =>
 		.replace(/^-|-$/g, "")
 		.slice(0, 40);
 
+/**
+ * Comandos (para um db.batch) que criam uma loja nova no Plano Grátis com os perfis fiscais padrão.
+ * Usado pelo cadastro e pela criação de filial do grupo (que passa grupoId).
+ */
+export function stmtsNovaLoja(
+	db: D1Database,
+	tenantId: string,
+	d: { cnpj: string; razaoSocial: string; nomeFantasia?: string | null; uf: string; regime: "MEI" | "SIMPLES" | "NORMAL"; grupoId?: string | null },
+) {
+	// 12 primeiros dígitos do CNPJ: únicos por estabelecimento (os 2 últimos são verificadores).
+	const slug = `${slugify(d.nomeFantasia || d.razaoSocial)}-${d.cnpj.slice(0, 12)}`;
+	const perfis = { MEI: PERFIS_MEI, SIMPLES: PERFIS_SIMPLES, NORMAL: PERFIS_NORMAL }[d.regime];
+	const stmts = [
+		db
+			.prepare(
+				`INSERT INTO tenants (id, slug, cnpj, razao_social, nome_fantasia, uf, regime, ambiente, plano, cobranca, teste_ate, termos_versao, termos_aceito_em, grupo_id)
+				 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'SANDBOX', 'GRATIS', 'GRATIS', NULL, ?8, strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?9)`,
+			)
+			// loja nova começa no Plano Grátis (sem mensalidade, sem NFC-e); para emitir nota, assina um plano
+			.bind(tenantId, slug, d.cnpj, d.razaoSocial, d.nomeFantasia || null, d.uf, d.regime, TERMOS_VERSAO, d.grupoId ?? null),
+		...perfis.map((p) =>
+			db
+				.prepare("INSERT INTO fiscal_profiles (id, tenant_id, nome, cfop, csosn_cst, pis_cofins_cst, padrao, ibscbs_cst, ibscbs_cclasstrib) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '000', '000001')")
+				.bind(uuid(), tenantId, p.nome, p.cfop, p.csosn_cst, p.pis_cofins_cst, p.padrao),
+		),
+	];
+	return { slug, stmts };
+}
+
 export const authRoutes = new Hono<AppEnv>()
 	/** Cria uma loja (tenant) + o gerente + perfis fiscais padrão, numa transação. */
 	.post("/signup", async (c) => {
@@ -80,26 +110,13 @@ export const authRoutes = new Hono<AppEnv>()
 
 		const tenantId = uuid();
 		const userId = uuid();
-		// 12 primeiros dígitos do CNPJ: únicos por estabelecimento (os 2 últimos são verificadores).
-		const slug = `${slugify(d.nomeFantasia || d.razaoSocial)}-${d.cnpj.slice(0, 12)}`;
-		const perfis = { MEI: PERFIS_MEI, SIMPLES: PERFIS_SIMPLES, NORMAL: PERFIS_NORMAL }[d.regime];
+		const { slug, stmts } = stmtsNovaLoja(db, tenantId, d);
 
 		await db.batch([
-			db
-				.prepare(
-					`INSERT INTO tenants (id, slug, cnpj, razao_social, nome_fantasia, uf, regime, ambiente, plano, cobranca, teste_ate, termos_versao, termos_aceito_em)
-					 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'SANDBOX', 'GRATIS', 'GRATIS', NULL, ?8, strftime('%Y-%m-%dT%H:%M:%fZ','now'))`,
-				)
-				// loja nova começa no Plano Grátis (sem mensalidade, sem NFC-e); para emitir nota, assina um plano
-				.bind(tenantId, slug, d.cnpj, d.razaoSocial, d.nomeFantasia ?? null, d.uf, d.regime, TERMOS_VERSAO),
+			...stmts,
 			db
 				.prepare("INSERT INTO users (id, tenant_id, nome, email, senha_hash, pin_hash, papel, limite_desconto_pct) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'GERENTE', 100)")
 				.bind(userId, tenantId, d.nome, d.email, await hashSecret(d.senha), await hashSecret(d.pin)),
-			...perfis.map((p) =>
-				db
-					.prepare("INSERT INTO fiscal_profiles (id, tenant_id, nome, cfop, csosn_cst, pis_cofins_cst, padrao, ibscbs_cst, ibscbs_cclasstrib) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '000', '000001')")
-					.bind(uuid(), tenantId, p.nome, p.cfop, p.csosn_cst, p.pis_cofins_cst, p.padrao),
-			),
 			db
 				.prepare("INSERT INTO audit_log (tenant_id, id, user_id, acao, dados_json) VALUES (?1, ?2, ?3, 'TERMOS_ACEITOS', ?4)")
 				.bind(tenantId, uuid(), userId, JSON.stringify({ versao: TERMOS_VERSAO, ip: c.req.header("CF-Connecting-IP") ?? null, email: d.email })),
@@ -188,6 +205,8 @@ export const authRoutes = new Hono<AppEnv>()
 			// os outros links pendentes deste usuário deixam de valer
 			db.prepare("UPDATE password_resets SET usado_em = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE user_id = ?1 AND usado_em IS NULL").bind(r.user_id),
 			db.prepare("DELETE FROM sessions WHERE user_id = ?1").bind(r.user_id),
+			// e as sessões dele nas filiais do grupo
+			db.prepare("DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE vinculo_user_id = ?1)").bind(r.user_id),
 			db.prepare("DELETE FROM login_falhas WHERE email = ?1").bind(r.email ?? ""),
 			db.prepare("INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo) VALUES (?1, ?2, ?3, 'SENHA_REDEFINIDA', ?3)").bind(r.tenant_id, uuid(), r.user_id),
 		]);
@@ -213,7 +232,7 @@ export const authRoutes = new Hono<AppEnv>()
 			);
 		const t = tenant as { plano?: string; nfce_mes_custom?: number | null } | null;
 		const comFranquia = tenant && { ...tenant, nfceMes: franquiaNfce(t?.plano, t?.nfce_mes_custom) };
-		return c.json({ user: { id: a.userId, nome: a.nome, papel: a.papel, limiteDescontoPct: a.limiteDescontoPct, admin: await ehAdmin(c) }, tenant: comFranquia, cobranca: await situacaoDaLoja(c), modulos: await modulosDaLoja(c.env.DB, a.tenantId) });
+		return c.json({ user: { id: a.userId, nome: a.nome, papel: a.papel, limiteDescontoPct: a.limiteDescontoPct, admin: await ehAdmin(c) }, tenant: comFranquia, cobranca: await situacaoDaLoja(c), modulos: await modulosDaLoja(c.env.DB, a.tenantId), grupo: await grupoDoMe(c) });
 	})
 
 	/** Troca de operador no caixa: sessão continua na mesma loja, só muda o usuário. */

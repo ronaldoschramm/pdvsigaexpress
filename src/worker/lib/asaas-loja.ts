@@ -130,7 +130,7 @@ export async function ligarAsaasLoja(
 	await chamarAsaas(cli, "GET", "/customers?limit=1"); // chave errada → 422 com mensagem clara
 	const token = randomToken(32);
 	const url = `${origem}/api/webhooks/financeiro/asaas/${tdb.tenantId}`;
-	const email = await tdb.first<{ email: string | null }>("SELECT email FROM users WHERE tenant_id = ?1 AND id = ?2", userId);
+	const email = await tdb.first<{ email: string | null }>("SELECT COALESCE(u.email, o.email) AS email FROM users u LEFT JOIN users o ON o.id = u.vinculo_user_id WHERE u.tenant_id = ?1 AND u.id = ?2", userId);
 	let webhookOk = 1;
 	let aviso: string | null = null;
 	try {

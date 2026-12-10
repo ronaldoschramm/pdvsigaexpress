@@ -34,6 +34,7 @@ import { fiscalProfileRoutes, productRoutes, tenantRoutes, userRoutes } from "./
 import { salesRoutes } from "./routes/sales";
 import { fiscalRoutes } from "./routes/fiscal";
 import { caixaRoutes } from "./routes/caixa";
+import { grupoRoutes } from "./routes/grupo";
 import { relatoriosRoutes } from "./routes/relatorios";
 import { ibscbsRoutes } from "./routes/ibscbs";
 import { cupomRoutes, numeracaoRoutes } from "./routes/cupom";
@@ -90,7 +91,8 @@ app.get("/publico/planos", (c) => {
 app.use("/*", requireAuth);
 
 // Loja sem pagar: só a tela do plano (para assinar/pagar), o envio de vendas já feitas e a administração.
-const LIBERADO_SEM_PAGAR = ["/api/tenant/plano", "/api/admin", "/api/sales/sync"];
+// /api/grupo: o dono do grupo sai de uma filial bloqueada voltando para outra loja.
+const LIBERADO_SEM_PAGAR = ["/api/tenant/plano", "/api/admin", "/api/sales/sync", "/api/grupo"];
 app.use("/*", async (c, next) => {
 	if (c.get("auth").bloqueado && !LIBERADO_SEM_PAGAR.some((p) => c.req.path.startsWith(p))) {
 		throw new HTTPException(402, { message: "Loja bloqueada por falta de pagamento. O gerente regulariza em engrenagem › Plano e adicionais." });
@@ -131,6 +133,7 @@ app.route("/users", userRoutes);
 app.route("/sales", salesRoutes);
 app.route("/caixa", caixaRoutes);
 app.route("/relatorios", relatoriosRoutes);
+app.route("/grupo", grupoRoutes);
 
 const agoraCron = (c: ScheduledController) => new Date(c.scheduledTime);
 

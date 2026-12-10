@@ -132,7 +132,7 @@ export const osRoutes = new Hono<AppEnv>()
 		return c.json({ abertas: r?.abertas ?? 0, prontas: r?.prontas ?? 0, atrasadas: r?.atrasadas ?? 0, orcamentos: r?.orcamentos ?? 0 });
 	})
 
-	.get("/tecnicos", async (c) => c.json({ tecnicos: await c.get("tdb").all("SELECT id, nome, papel FROM users WHERE tenant_id = ?1 AND ativo = 1 ORDER BY nome") }))
+	.get("/tecnicos", async (c) => c.json({ tecnicos: await c.get("tdb").all("SELECT id, nome, papel FROM users WHERE tenant_id = ?1 AND ativo = 1 AND vinculo_user_id IS NULL ORDER BY nome") }))
 
 	/** Serviços (mesmo cadastro da NFS-e). O código nacional é opcional aqui; a NFS-e cobra na emissão. */
 	.get("/servicos", async (c) =>

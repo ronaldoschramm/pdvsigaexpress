@@ -29,8 +29,11 @@ import Notas from "./pages/Notas";
 import Comandas from "./pages/Comandas";
 import TelaCozinha from "./pages/TelaCozinha";
 import TrocarOperador from "./components/TrocarOperador";
+import Grupo from "./pages/Grupo";
+import TrocarLoja from "./components/TrocarLoja";
+import { lerFila, sincronizar } from "./lib/fila";
 
-type Tela = "painel" | "orcamentos" | "os" | "comandas" | "compras" | "pdv" | "produtos" | "estoque" | "clientes" | "operadores" | "relatorios" | "financeiro" | "notas" | "config" | "adicionais" | "lojas" | "planos" | "exportar" | "etiquetas";
+type Tela = "painel" | "orcamentos" | "os" | "comandas" | "compras" | "pdv" | "produtos" | "estoque" | "clientes" | "operadores" | "relatorios" | "financeiro" | "notas" | "config" | "adicionais" | "lojas" | "planos" | "exportar" | "etiquetas" | "grupo";
 
 /** Páginas públicas (abrem sem login) e o link de nova senha do e-mail. */
 export default function App() {
@@ -66,6 +69,7 @@ function AppLogado() {
 		return () => window.removeEventListener("abrir-nfe", abrir);
 	}, []);
 	const [trocando, setTrocando] = useState(false);
+	const [avisoLoja, setAvisoLoja] = useState<{ erro: boolean; texto: string } | null>(null);
 	// F12: trocar operador (em qualquer tela, com alguém logado)
 	useEffect(() => {
 		const tecla = (e: KeyboardEvent) => {
@@ -133,6 +137,33 @@ function AppLogado() {
 	const gerente = me.user.papel === "GERENTE";
 	const temNotas = gerente && !!me.modulos?.includes("NOTAS");
 
+	/**
+	 * Troca de loja do grupo. Antes, manda as vendas guardadas neste aparelho para a loja atual:
+	 * com venda pendente (sem internet) a troca espera, para nenhuma venda ir para a loja errada.
+	 */
+	const trocarLoja = async (tenantId: string) => {
+		setAvisoLoja(null);
+		try {
+			if ((await lerFila(me.tenant.id)).length) {
+				const r = await sincronizar(me.tenant.id);
+				if (r.pendentes) {
+					setAvisoLoja({ erro: true, texto: `Há ${r.pendentes} venda(s) desta loja ainda não enviada(s) (sem internet?). Espere enviar antes de trocar de loja.` });
+					return;
+				}
+			}
+			await api("/grupo/entrar", { body: { tenantId } });
+			const nome = me.grupo?.lojas?.find((l) => l.id === tenantId)?.nome ?? "outra loja";
+			await kvSet("me", null);
+			setMe(undefined);
+			// a outra loja pode não ter o mesmo adicional aberto agora: volta para uma tela que toda loja tem
+			setTela((t) => (["grupo", "painel", "relatorios", "produtos", "estoque", "pdv"] as Tela[]).includes(t) ? t : "painel");
+			carregar();
+			setAvisoLoja({ erro: false, texto: `Você está na loja ${nome}.` });
+		} catch (e) {
+			setAvisoLoja({ erro: true, texto: (e as Error).message });
+		}
+	};
+
 	const sair = async () => {
 		await api("/auth/logout", { method: "POST" }).catch(() => undefined);
 		await kvSet("me", null);
@@ -146,7 +177,11 @@ function AppLogado() {
 					<LogoSiga className="size-8" />
 					<div className="min-w-0 leading-tight">
 						<NomeProduto escuro className="text-[15px]" />
-						<div className="hidden max-w-[40vw] truncate text-[11px] text-slate-500 sm:block lg:max-w-[16rem]">{me.tenant.nome_fantasia || me.tenant.razao_social}</div>
+						{me.grupo?.lojas && me.grupo.lojas.length > 1 ? (
+							<TrocarLoja me={me} onTrocar={trocarLoja} />
+						) : (
+							<div className="hidden max-w-[40vw] truncate text-[11px] text-slate-500 sm:block lg:max-w-[16rem]">{me.tenant.nome_fantasia || me.tenant.razao_social}</div>
+						)}
 					</div>
 				</div>
 				{me.tenant.ambiente === "SANDBOX" && (
@@ -164,6 +199,7 @@ function AppLogado() {
 							["estoque", "Estoque", me.user.papel === "GERENTE"],
 							["clientes", "Clientes", me.user.papel === "GERENTE" && !temNotas],
 							["relatorios", "Relatórios", me.user.papel === "GERENTE"],
+							["grupo", "Rede", !!me.grupo?.dono && (me.grupo.lojas?.length ?? 0) > 1],
 							["lojas", "Lojas", me.user.papel === "GERENTE" && !!me.user.admin],
 							["planos", "Planos", me.user.papel === "GERENTE" && !!me.user.admin],
 						] as const
@@ -211,12 +247,13 @@ function AppLogado() {
 						<div className="text-[11px] capitalize text-slate-500">{me.user.papel.toLowerCase()}</div>
 					</div>
 					<MenuEngrenagem
-						ativo={tela === "operadores" || tela === "config" || tela === "adicionais" || tela === "exportar" || tela === "etiquetas"}
+						ativo={tela === "operadores" || tela === "config" || tela === "adicionais" || tela === "exportar" || tela === "etiquetas" || tela === "grupo"}
 						itens={[
 							...(me.user.papel === "GERENTE" ? [{ rotulo: "Operadores", ativo: tela === "operadores", onClick: () => setTela("operadores") }] : []),
 							{ rotulo: "Trocar operador (F12)", dica: "Outra pessoa vai assumir o caixa. Atalho: F12", destaque: true, onClick: () => setTrocando(true) },
 							...(instalar ? [{ rotulo: "Instalar app", dica: "Instala o PDV como aplicativo neste computador (abre em janela própria e funciona sem internet)", onClick: instalar }] : []),
 							...(me.user.papel === "GERENTE" ? [{ rotulo: "Plano e adicionais", ativo: tela === "adicionais", onClick: () => setTela("adicionais") }] : []),
+							...(me.user.papel === "GERENTE" ? [{ rotulo: "Filiais e grupo de lojas", dica: "Juntar lojas num grupo (grátis): trocar de loja sem novo login e ver a rede somada", ativo: tela === "grupo", onClick: () => setTela("grupo") }] : []),
 							...(me.user.papel === "GERENTE" ? [{ rotulo: "Etiquetas", dica: "Etiquetas de gôndola e de código de barras", ativo: tela === "etiquetas", onClick: () => setTela("etiquetas") }] : []),
 							...(me.user.papel === "GERENTE" ? [{ rotulo: "Exportar dados", dica: "Planilhas para o Excel e \"baixar todos os meus dados\" (.zip)", ativo: tela === "exportar", onClick: () => setTela("exportar") }] : []),
 							...(me.user.papel === "GERENTE" ? [{ rotulo: "Configurações", ativo: tela === "config", onClick: () => setTela("config") }] : []),
@@ -252,7 +289,15 @@ function AppLogado() {
 					)}
 				</button>
 			)}
-			<main className="min-h-0 flex-1">
+			{avisoLoja && (
+				<div className={`px-4 py-2 text-center text-sm ${avisoLoja.erro ? "bg-red-600 text-white" : "bg-emerald-600 text-white"}`}>
+					{avisoLoja.texto}
+					<button className="ml-3 underline" onClick={() => setAvisoLoja(null)}>
+						fechar
+					</button>
+				</div>
+			)}
+			<main key={me.tenant.id} className="min-h-0 flex-1">
 				{me.cobranca?.bloqueado && !((tela === "lojas" || tela === "planos") && me.user.admin) ? (
 					me.user.papel === "GERENTE" ? (
 						<div className="h-full overflow-auto p-2 sm:p-4">
@@ -302,6 +347,8 @@ function AppLogado() {
 					<ExportarDados me={me} />
 				) : tela === "adicionais" ? (
 					<PlanoAdicionais onMudou={carregar} />
+				) : tela === "grupo" && me.user.papel === "GERENTE" ? (
+					<Grupo me={me} onTrocarLoja={trocarLoja} onMudou={carregar} />
 				) : tela === "lojas" && me.user.admin ? (
 					<AdminLojas />
 				) : tela === "planos" && me.user.admin ? (

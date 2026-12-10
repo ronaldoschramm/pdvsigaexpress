@@ -21,7 +21,11 @@ export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
 		   FROM sessions s
 		   JOIN users u   ON u.id = s.user_id AND u.tenant_id = s.tenant_id AND u.ativo = 1
 		   JOIN tenants t ON t.id = s.tenant_id AND t.ativo = 1
-		  WHERE s.id = ?1 AND s.expira_em > strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
+		  WHERE s.id = ?1 AND s.expira_em > strftime('%Y-%m-%dT%H:%M:%fZ','now')
+		    -- acesso pelo grupo de lojas: o gerente de origem continua ativo e a loja continua no grupo dele
+		    AND (u.vinculo_user_id IS NULL OR EXISTS (
+		          SELECT 1 FROM users o JOIN tenants ot ON ot.id = o.tenant_id JOIN grupos g ON g.id = t.grupo_id
+		           WHERE o.id = u.vinculo_user_id AND o.ativo = 1 AND o.papel = 'GERENTE' AND ot.id = g.matriz_tenant_id))`,
 	)
 		.bind(await sha256(token), hojeBrasilia())
 		.first<{ id: string; tenant_id: string; user_id: string; papel: Papel; nome: string; limite_desconto_pct: number; cobranca: string; teste_ate: string | null; atraso: string | null }>();

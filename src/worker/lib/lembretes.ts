@@ -22,7 +22,7 @@ export async function enviarLembretes(env: Env, agora = new Date()) {
 		if (!etapas.length) continue;
 		const loja = await tdb.tenant<{ razao_social: string; nome_fantasia: string | null }>("razao_social, nome_fantasia");
 		const nomeLoja = loja?.nome_fantasia || loja?.razao_social || "Loja";
-		const gerente = await tdb.first<{ email: string | null }>("SELECT email FROM users WHERE tenant_id = ?1 AND papel = 'GERENTE' AND ativo = 1 AND email IS NOT NULL ORDER BY criado_em LIMIT 1");
+		const gerente = await tdb.first<{ email: string | null }>("SELECT COALESCE(u.email, o.email) AS email FROM users u LEFT JOIN users o ON o.id = u.vinculo_user_id WHERE u.tenant_id = ?1 AND u.papel = 'GERENTE' AND u.ativo = 1 AND COALESCE(u.email, o.email) IS NOT NULL ORDER BY u.criado_em LIMIT 1");
 		const titulos = await tdb.all<{ id: string; descricao: string; pessoa_nome: string | null; pessoa_email: string; valor_cent: number; vencimento: string; parcela: number; parcelas: number }>(
 			`SELECT id, descricao, pessoa_nome, pessoa_email, valor_cent, vencimento, parcela, parcelas FROM fin_titulos
 			  WHERE tenant_id = ?1 AND tipo = 'RECEBER' AND status = 'ABERTO' AND pessoa_email IS NOT NULL AND pessoa_email <> ''
