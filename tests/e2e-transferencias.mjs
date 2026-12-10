@@ -8,7 +8,10 @@ function client() {
 		const r = await fetch(BASE + path, { method: method ?? (body ? "POST" : "GET"), headers: { ...(body ? { "content-type": "application/json" } : {}), ...(cookie ? { cookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
 		const sc = r.headers.get("set-cookie");
 		if (sc) cookie = sc.split(";")[0];
-		return { status: r.status, json: await r.json().catch(() => null) };
+		const text = await r.text();
+		let json = null;
+		try { json = JSON.parse(text); } catch { /* planilha */ }
+		return { status: r.status, json, text, tipo: r.headers.get("content-type") };
 	};
 }
 const sfx = Date.now().toString().slice(-6);
@@ -110,3 +113,25 @@ const O = client();
 await O("/auth/login", { body: { email: `tdono${sfx}@tr.test`, senha: "senha1234" } });
 await O("/auth/pin", { body: { userId: op, pin: "4321" } });
 ok((await O("/transferencias")).status === 403, "operador de caixa não vê transferências");
+
+// Relatório de transferências e diferenças
+const hoje = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+const per = `de=${hoje}&ate=${hoje}`;
+r = await B(`/transferencias/relatorio?${per}`);
+ok(r.status === 200 && !r.json.podeRede && !r.json.rede, "filial vê o relatório só da própria loja");
+ok(r.json.resumo.com_diferenca === 1 && r.json.resumo.faltou_cent === -1200 && r.json.resumo.sobrou_cent === 0, "bairro: 1 transferência com diferença, faltou R$ 12,00 (1 café)");
+ok(r.json.diferencas.length === 1 && r.json.diferencas[0].descricao === "Café 500 g" && r.json.diferencas[0].dif_milesimos === -1000, "diferença item a item: café, faltou 1");
+ok(r.json.resumo.enviadas === 1 && r.json.resumo.enviadas_cent === 1200, "bairro enviou 1 transferência (R$ 12,00)");
+ok(r.json.aCaminho.length === 1 && r.json.resumo.a_caminho === 1, "1 transferência ainda sem conferir no bairro");
+ok((await B(`/transferencias/relatorio?${per}&escopo=rede`)).json.rede === false, "filial não vê a rede toda");
+r = await M(`/transferencias/relatorio?${per}&escopo=rede`);
+ok(r.json.podeRede && r.json.rede && r.json.resumo.canceladas === 2, "matriz vê a rede toda (2 canceladas)");
+const rota = r.json.rotas.find((x) => x.origem === "Transf Centro" && x.destino === "Transf Bairro");
+ok(rota && rota.transferencias === 2 && rota.diferenca_cent === -1200 && rota.a_caminho === 1, "rota Centro → Bairro: 2 transferências, diferença R$ -12,00, 1 a caminho");
+ok(!r.json.rotas.some((x) => x.destino === "Transf Minas"), "a cancelada para Minas fica fora dos valores");
+const planilha = await fetch(`${BASE}/transferencias/relatorio.csv?${per}`, { headers: { cookie: "" } });
+ok(planilha.status === 401, "planilha pede login");
+const csvB = await B(`/transferencias/relatorio.csv?${per}`);
+ok(csvB.status === 200 && /text\/csv/.test(csvB.tipo) && /Recebida com diferença;Transf Centro;Transf Bairro;Café 500 g;CF5;;UN;5;4;-1;12,00;60,00;-12,00/.test(csvB.text), "planilha item a item com a diferença do café");
+r = await B(`/transferencias/relatorio?de=${hoje}&ate=2000-01-01`);
+ok(r.status === 400, "período invertido é recusado");

@@ -30,6 +30,7 @@ export default function Transferencias({ produtos, temNotas, onMudouEstoque }: {
 	const [msg, setMsg] = useState<{ ok: boolean; texto: string } | null>(null);
 	const [nova, setNova] = useState(false);
 	const [aberta, setAberta] = useState<string | null>(null);
+	const [vendoRelatorio, setVendoRelatorio] = useState(false);
 
 	const carregar = () => api<Lista>("/transferencias").then((r) => { setL(r); setErro(""); }).catch((e) => setErro((e as Error).message));
 	useEffect(() => {
@@ -44,6 +45,7 @@ export default function Transferencias({ produtos, temNotas, onMudouEstoque }: {
 			</div>
 		);
 	}
+	if (vendoRelatorio) return <Relatorio onVoltar={() => setVendoRelatorio(false)} />;
 	const aReceber = l.recebidas.filter((t) => t.status === "ENVIADA");
 	const feito = (texto: string) => { setMsg({ ok: true, texto }); carregar(); onMudouEstoque(); };
 
@@ -51,9 +53,14 @@ export default function Transferencias({ produtos, temNotas, onMudouEstoque }: {
 		<div className="space-y-4">
 			<div className="flex flex-wrap items-center justify-between gap-2">
 				<p className="text-sm text-slate-500">Mande mercadoria para outra loja do grupo. Sai daqui na hora e entra lá quando a outra loja conferir.</p>
-				<button onClick={() => { setNova(true); setMsg(null); }} disabled={!l.lojas.length} className="rounded-xl bg-emerald-600 px-4 py-2.5 font-semibold text-white shadow-sm hover:bg-emerald-500 disabled:opacity-50">
-					Nova transferência
-				</button>
+				<div className="flex gap-2">
+					<button onClick={() => setVendoRelatorio(true)} className="rounded-xl bg-white px-4 py-2.5 font-semibold text-slate-700 shadow-sm ring-1 ring-slate-200 hover:ring-slate-300">
+						Relatório e diferenças
+					</button>
+					<button onClick={() => { setNova(true); setMsg(null); }} disabled={!l.lojas.length} className="rounded-xl bg-emerald-600 px-4 py-2.5 font-semibold text-white shadow-sm hover:bg-emerald-500 disabled:opacity-50">
+						Nova transferência
+					</button>
+				</div>
 			</div>
 			{msg && <p className={`rounded-lg px-3 py-2 text-sm ${msg.ok ? "bg-emerald-50 text-emerald-800" : "bg-red-50 text-red-700"}`}>{msg.texto}</p>}
 			{erro && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{erro}</p>}
@@ -324,3 +331,164 @@ function Detalhe({ id, onFechar, onFeito }: { id: string; onFechar: () => void; 
 		</Janela>
 	);
 }
+
+interface Rel {
+	de: string; ate: string; podeRede: boolean; rede: boolean;
+	resumo: {
+		total: number; canceladas: number | null; a_caminho: number | null; a_caminho_cent: number; com_diferenca: number | null;
+		enviadas: number | null; enviadas_cent: number; recebidas: number | null; recebidas_cent: number; movimentado_cent: number; faltou_cent: number; sobrou_cent: number;
+	};
+	rotas: { origem_id: string; destino_id: string; origem: string; destino: string; transferencias: number; valor_cent: number; com_diferenca: number; a_caminho: number; diferenca_cent: number }[];
+	diferencas: { id: string; criado_em: string; origem: string; destino: string; descricao: string; codigo: string | null; ean: string | null; unidade: string; qtd_milesimos: number; recebido_milesimos: number; dif_milesimos: number; dif_cent: number; conferido_por: string | null }[];
+	aCaminho: { id: string; criado_em: string; origem: string; destino: string; total_cent: number; dias: number }[];
+}
+
+const isoDia = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+function atalhos() {
+	const h = new Date();
+	return [
+		["Este mês", isoDia(new Date(h.getFullYear(), h.getMonth(), 1)), isoDia(h)],
+		["Mês passado", isoDia(new Date(h.getFullYear(), h.getMonth() - 1, 1)), isoDia(new Date(h.getFullYear(), h.getMonth(), 0))],
+		["90 dias", isoDia(new Date(h.getFullYear(), h.getMonth(), h.getDate() - 89)), isoDia(h)],
+	] as const;
+}
+
+/** Relatório de transferências e diferenças (desta loja ou, na matriz, da rede toda). */
+function Relatorio({ onVoltar }: { onVoltar: () => void }) {
+	const [periodo, setPeriodo] = useState(() => ({ de: atalhos()[0][1], ate: atalhos()[0][2] }));
+	const [rede, setRede] = useState(false);
+	const [r, setR] = useState<Rel | null>(null);
+	const [erro, setErro] = useState("");
+	const qs = `de=${periodo.de}&ate=${periodo.ate}${rede ? "&escopo=rede" : ""}`;
+
+	useEffect(() => {
+		api<Rel>(`/transferencias/relatorio?${qs}`).then((x) => { setR(x); setErro(""); }).catch((e) => setErro((e as Error).message));
+	}, [qs]);
+
+	const n = (v: number | null | undefined) => v ?? 0;
+	const res = r?.resumo;
+	return (
+		<div className="space-y-4">
+			<div className="flex flex-wrap items-center gap-2">
+				<button onClick={onVoltar} className="rounded-lg px-2 py-1.5 text-sm font-medium text-slate-600 hover:bg-slate-100">← Voltar</button>
+				<h2 className="mr-auto text-lg font-semibold">Relatório de transferências e diferenças</h2>
+				{r?.podeRede && (
+					<div className="flex rounded-xl bg-white p-1 text-sm shadow-sm ring-1 ring-slate-200">
+						{([[false, "Esta loja"], [true, "Rede toda"]] as const).map(([v, t]) => (
+							<button key={t} onClick={() => setRede(v)} className={`rounded-lg px-3 py-1.5 font-medium ${rede === v ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"}`}>{t}</button>
+						))}
+					</div>
+				)}
+				<div className="flex rounded-xl bg-white p-1 text-sm shadow-sm ring-1 ring-slate-200">
+					{atalhos().map(([rot, de, ate]) => (
+						<button key={rot} onClick={() => setPeriodo({ de, ate })} className={`rounded-lg px-3 py-1.5 font-medium ${periodo.de === de && periodo.ate === ate ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"}`}>{rot}</button>
+					))}
+				</div>
+				<div className="flex items-center gap-1 rounded-xl bg-white px-2 py-1 text-sm shadow-sm ring-1 ring-slate-200">
+					<input type="date" value={periodo.de} max={periodo.ate} onChange={(e) => e.target.value && setPeriodo((p) => ({ ...p, de: e.target.value }))} className="rounded px-1 py-0.5" />
+					<span className="text-slate-400">até</span>
+					<input type="date" value={periodo.ate} min={periodo.de} onChange={(e) => e.target.value && setPeriodo((p) => ({ ...p, ate: e.target.value }))} className="rounded px-1 py-0.5" />
+				</div>
+				<a href={`/api/transferencias/relatorio.csv?${qs}`} title="Planilha item a item (abre no Excel)" className="rounded-xl bg-white px-3 py-2 text-sm font-medium shadow-sm ring-1 ring-slate-200 hover:ring-slate-300">
+					Baixar planilha
+				</a>
+			</div>
+			<p className="text-xs text-slate-500">Pela data do envio. Valores pelo custo da loja que enviou. Canceladas ficam fora dos valores.</p>
+			{erro && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{erro}</p>}
+
+			{!r || !res ? (
+				<p className="py-10 text-center text-slate-400">{erro ? "" : "Carregando…"}</p>
+			) : (
+				<>
+					<div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+						{r.rede ? (
+							<Card rot="Movimentado na rede" val={brl(res.movimentado_cent)} sub={`${n(res.total) - n(res.canceladas)} transferências`} />
+						) : (
+							<>
+								<Card rot="Enviado por esta loja" val={brl(res.enviadas_cent)} sub={`${n(res.enviadas)} transferências`} />
+								<Card rot="Recebido de outras lojas" val={brl(res.recebidas_cent)} sub={`${n(res.recebidas)} transferências`} />
+							</>
+						)}
+						<Card rot="A caminho" val={brl(res.a_caminho_cent)} sub={`${n(res.a_caminho)} sem conferir`} alerta={n(res.a_caminho) > 0} />
+						<Card rot="Diferenças na conferência" val={brl(res.faltou_cent + res.sobrou_cent)} alerta={n(res.com_diferenca) > 0}
+							sub={`${n(res.com_diferenca)} com diferença · faltou ${brl(-res.faltou_cent)}${res.sobrou_cent ? ` · sobrou ${brl(res.sobrou_cent)}` : ""}`} />
+						{r.rede && <Card rot="Canceladas" val={String(n(res.canceladas))} sub="o estoque voltou" />}
+					</div>
+
+					<Bloco titulo="Por loja (de → para)">
+						{!r.rotas.length ? <Vazio /> : (
+							<table className="w-full text-sm">
+								<thead className="text-left text-xs text-slate-500"><tr><th className="px-4 py-2">De</th><th>Para</th><th className="text-right">Transf.</th><th className="text-right">Valor</th><th className="text-right">A caminho</th><th className="px-4 text-right">Diferença</th></tr></thead>
+								<tbody className="divide-y divide-slate-100">
+									{r.rotas.map((x) => (
+										<tr key={`${x.origem_id}>${x.destino_id}`}>
+											<td className="px-4 py-2">{x.origem}</td><td>{x.destino}</td>
+											<td className="text-right">{x.transferencias}</td><td className="text-right">{brl(x.valor_cent)}</td>
+											<td className="text-right">{x.a_caminho || "—"}</td>
+											<td className={`px-4 text-right ${x.diferenca_cent ? "font-semibold text-orange-700" : "text-slate-400"}`}>{x.diferenca_cent ? brl(x.diferenca_cent) : "—"}</td>
+										</tr>
+									))}
+								</tbody>
+							</table>
+						)}
+					</Bloco>
+
+					<Bloco titulo="Diferenças na conferência (item a item)">
+						{!r.diferencas.length ? <Vazio texto="Nenhuma diferença no período." /> : (
+							<table className="w-full text-sm">
+								<thead className="text-left text-xs text-slate-500"><tr><th className="px-4 py-2">Enviada</th><th>De → para</th><th>Produto</th><th className="text-right">Enviado</th><th className="text-right">Chegou</th><th className="text-right">Diferença</th><th className="px-4 text-right">Valor</th></tr></thead>
+								<tbody className="divide-y divide-slate-100">
+									{r.diferencas.map((x, k) => (
+										<tr key={`${x.id}-${k}`}>
+											<td className="px-4 py-2 text-slate-500">{data(x.criado_em)}</td>
+											<td>{x.origem} → {x.destino}{x.conferido_por && <span className="block text-xs text-slate-400">conferido por {x.conferido_por}</span>}</td>
+											<td>{x.descricao}<span className="block text-xs text-slate-400">{x.ean || x.codigo || ""}</span></td>
+											<td className="text-right">{fmtQtd(x.qtd_milesimos, x.unidade)}</td>
+											<td className="text-right">{fmtQtd(x.recebido_milesimos, x.unidade)}</td>
+											<td className={`text-right font-semibold ${x.dif_milesimos < 0 ? "text-red-700" : "text-sky-700"}`}>
+												{x.dif_milesimos < 0 ? "faltou " : "sobrou "}{fmtQtd(Math.abs(x.dif_milesimos), x.unidade)} {x.unidade}
+											</td>
+											<td className="px-4 text-right">{brl(x.dif_cent)}</td>
+										</tr>
+									))}
+								</tbody>
+							</table>
+						)}
+					</Bloco>
+
+					{r.aCaminho.length > 0 && (
+						<Bloco titulo="Ainda sem conferir">
+							<ul className="divide-y divide-slate-100 text-sm">
+								{r.aCaminho.map((x) => (
+									<li key={x.id} className="flex flex-wrap gap-x-3 px-4 py-2">
+										<span>{x.origem} → {x.destino}</span><span className="text-slate-500">{brl(x.total_cent)}</span>
+										<span className={`ml-auto ${x.dias >= 3 ? "font-semibold text-red-700" : "text-slate-500"}`}>{x.dias === 0 ? "enviada hoje" : `há ${x.dias} ${x.dias === 1 ? "dia" : "dias"}`}</span>
+									</li>
+								))}
+							</ul>
+						</Bloco>
+					)}
+				</>
+			)}
+		</div>
+	);
+}
+
+function Card({ rot, val, sub, alerta }: { rot: string; val: string; sub?: string; alerta?: boolean }) {
+	return (
+		<div className={`rounded-2xl p-4 ring-1 ${alerta ? "bg-amber-50 ring-amber-200" : "bg-white ring-slate-200"}`}>
+			<p className="text-xs font-medium text-slate-500">{rot}</p>
+			<p className="text-xl font-semibold">{val}</p>
+			{sub && <p className="text-xs text-slate-500">{sub}</p>}
+		</div>
+	);
+}
+function Bloco({ titulo, children }: { titulo: string; children: React.ReactNode }) {
+	return (
+		<div className="overflow-x-auto rounded-2xl bg-white ring-1 ring-slate-200">
+			<h3 className="border-b border-slate-100 px-4 py-3 font-semibold">{titulo}</h3>
+			{children}
+		</div>
+	);
+}
+const Vazio = ({ texto = "Nada no período." }: { texto?: string }) => <p className="px-4 py-3 text-sm text-slate-400">{texto}</p>;

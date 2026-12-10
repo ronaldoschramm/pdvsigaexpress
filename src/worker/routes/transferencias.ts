@@ -8,6 +8,7 @@ import { nfeDadosSchema } from "../lib/nfe";
 import { requireGerente } from "../middleware/auth";
 import type { AppEnv } from "../types";
 import { rascunhoNfe } from "./nfe";
+import { brt, csv, limites, periodoSchema, reais } from "./relatorios";
 
 /**
  * Filiais, Fase 3: transferência de estoque entre lojas do mesmo grupo.
@@ -49,8 +50,121 @@ const novaSchema = z.object({
 	nfe: z.boolean().default(false),
 });
 
+/**
+ * Filtro do relatório: só esta loja (enviadas e recebidas) ou, para a matriz, a rede inteira.
+ * Período pela data do envio (dias de Brasília).
+ */
+async function filtroRelatorio(c: Context<AppEnv>) {
+	const q = periodoSchema.parse(c.req.query());
+	const [ini, fim] = limites(q.de, q.ate);
+	const me = c.get("auth").tenantId;
+	const g = await c.env.DB.prepare("SELECT t.grupo_id, g.matriz_tenant_id FROM tenants t LEFT JOIN grupos g ON g.id = t.grupo_id WHERE t.id = ?1")
+		.bind(me)
+		.first<{ grupo_id: string | null; matriz_tenant_id: string | null }>();
+	const podeRede = !!g?.grupo_id && g.matriz_tenant_id === me;
+	const rede = podeRede && c.req.query("escopo") === "rede";
+	return {
+		de: q.de, ate: q.ate, podeRede, rede,
+		where: rede ? "t.grupo_id = ?1 AND t.criado_em >= ?2 AND t.criado_em < ?3" : "(t.tenant_id = ?1 OR t.destino_tenant_id = ?1) AND t.criado_em >= ?2 AND t.criado_em < ?3",
+		params: [rede ? g!.grupo_id! : me, ini, fim],
+	};
+}
+
+const NOME_LOJA = (a: string) => `COALESCE(${a}.nome_fantasia, ${a}.razao_social)`;
+/** Diferença do item em milésimos (recebido − enviado): negativo = faltou, positivo = sobrou. */
+const DIF = "(COALESCE(i.recebido_milesimos, i.qtd_milesimos) - i.qtd_milesimos)";
+const STATUS_CSV: Record<string, string> = { ENVIADA: "A receber", RECEBIDA: "Recebida", RECEBIDA_DIFERENCA: "Recebida com diferença", CANCELADA: "Cancelada" };
+
 export const transferenciasRoutes = new Hono<AppEnv>()
 	.use("*", requireGerente)
+
+	/** Relatório de transferências e diferenças: ?de=&ate= (AAAA-MM-DD) &escopo=rede (só a matriz). */
+	.get("/relatorio", async (c) => {
+		const f = await filtroRelatorio(c);
+		const db = c.env.DB;
+		const me = c.get("auth").tenantId;
+		const nao = "t.status <> 'CANCELADA'";
+		const [resumo, rotas, diferencas, aCaminho] = await Promise.all([
+			db.prepare(
+				`SELECT COUNT(*) AS total,
+				        SUM(t.status = 'CANCELADA') AS canceladas,
+				        SUM(t.status = 'ENVIADA') AS a_caminho, COALESCE(SUM(CASE WHEN t.status = 'ENVIADA' THEN t.total_cent END), 0) AS a_caminho_cent,
+				        SUM(t.status = 'RECEBIDA_DIFERENCA') AS com_diferenca,
+				        SUM(${nao} AND t.tenant_id = ?4) AS enviadas, COALESCE(SUM(CASE WHEN ${nao} AND t.tenant_id = ?4 THEN t.total_cent END), 0) AS enviadas_cent,
+				        SUM(${nao} AND t.destino_tenant_id = ?4) AS recebidas, COALESCE(SUM(CASE WHEN ${nao} AND t.destino_tenant_id = ?4 THEN t.total_cent END), 0) AS recebidas_cent,
+				        COALESCE(SUM(CASE WHEN ${nao} THEN t.total_cent END), 0) AS movimentado_cent
+				   FROM transferencias t WHERE ${f.where}`,
+			).bind(...f.params, me).first<Record<string, number | null>>(),
+			db.prepare(
+				`SELECT t.tenant_id AS origem_id, t.destino_tenant_id AS destino_id, ${NOME_LOJA("o")} AS origem, ${NOME_LOJA("d")} AS destino,
+				        COUNT(*) AS transferencias, COALESCE(SUM(t.total_cent), 0) AS valor_cent,
+				        SUM(t.status = 'RECEBIDA_DIFERENCA') AS com_diferenca, SUM(t.status = 'ENVIADA') AS a_caminho,
+				        COALESCE((SELECT SUM(ROUND(${DIF} * i.custo_cent / 1000.0)) FROM transferencia_itens i JOIN transferencias t2 ON t2.tenant_id = i.tenant_id AND t2.id = i.transferencia_id
+				                   WHERE t2.tenant_id = t.tenant_id AND t2.destino_tenant_id = t.destino_tenant_id AND t2.status = 'RECEBIDA_DIFERENCA'
+				                     AND t2.criado_em >= ?2 AND t2.criado_em < ?3), 0) AS diferenca_cent
+				   FROM transferencias t JOIN tenants o ON o.id = t.tenant_id JOIN tenants d ON d.id = t.destino_tenant_id
+				  WHERE ${f.where} AND ${nao}
+				  GROUP BY t.tenant_id, t.destino_tenant_id ORDER BY valor_cent DESC`,
+			).bind(...f.params).all(),
+			db.prepare(
+				`SELECT t.id, t.criado_em, t.recebido_em, ${NOME_LOJA("o")} AS origem, ${NOME_LOJA("d")} AS destino, i.descricao, i.codigo, i.ean, i.unidade,
+				        i.qtd_milesimos, i.recebido_milesimos, ${DIF} AS dif_milesimos, i.custo_cent, ROUND(${DIF} * i.custo_cent / 1000.0) AS dif_cent,
+				        u.nome AS conferido_por
+				   FROM transferencias t JOIN transferencia_itens i ON i.tenant_id = t.tenant_id AND i.transferencia_id = t.id
+				   JOIN tenants o ON o.id = t.tenant_id JOIN tenants d ON d.id = t.destino_tenant_id
+				   LEFT JOIN users u ON u.id = t.recebido_por
+				  WHERE ${f.where} AND t.status = 'RECEBIDA_DIFERENCA' AND i.recebido_milesimos IS NOT NULL AND i.recebido_milesimos <> i.qtd_milesimos
+				  ORDER BY t.criado_em DESC, i.seq LIMIT 500`,
+			).bind(...f.params).all(),
+			db.prepare(
+				`SELECT t.id, t.criado_em, ${NOME_LOJA("o")} AS origem, ${NOME_LOJA("d")} AS destino, t.total_cent,
+				        CAST(julianday('now') - julianday(t.criado_em) AS INTEGER) AS dias
+				   FROM transferencias t JOIN tenants o ON o.id = t.tenant_id JOIN tenants d ON d.id = t.destino_tenant_id
+				  WHERE ${f.where} AND t.status = 'ENVIADA' ORDER BY t.criado_em LIMIT 100`,
+			).bind(...f.params).all(),
+		]);
+		const difs = diferencas.results as { dif_cent: number }[];
+		return c.json({
+			de: f.de, ate: f.ate, podeRede: f.podeRede, rede: f.rede,
+			resumo: {
+				...resumo,
+				faltou_cent: difs.reduce((a, d) => a + Math.min(d.dif_cent, 0), 0),
+				sobrou_cent: difs.reduce((a, d) => a + Math.max(d.dif_cent, 0), 0),
+			},
+			rotas: rotas.results, diferencas: difs, aCaminho: aCaminho.results,
+		});
+	})
+
+	/** Planilha item a item das transferências do período (mesmo filtro do relatório). */
+	.get("/relatorio.csv", async (c) => {
+		const f = await filtroRelatorio(c);
+		const { results } = await c.env.DB.prepare(
+			`SELECT t.id, t.criado_em, t.recebido_em, t.status, ${NOME_LOJA("o")} AS origem, ${NOME_LOJA("d")} AS destino, i.descricao, i.codigo, i.ean, i.unidade,
+			        i.qtd_milesimos, i.recebido_milesimos, i.custo_cent
+			   FROM transferencias t JOIN transferencia_itens i ON i.tenant_id = t.tenant_id AND i.transferencia_id = t.id
+			   JOIN tenants o ON o.id = t.tenant_id JOIN tenants d ON d.id = t.destino_tenant_id
+			  WHERE ${f.where} ORDER BY t.criado_em, i.seq`,
+		)
+			.bind(...f.params)
+			.all<{ id: string; criado_em: string; recebido_em: string | null; status: string; origem: string; destino: string; descricao: string; codigo: string | null; ean: string | null; unidade: string; qtd_milesimos: number; recebido_milesimos: number | null; custo_cent: number }>();
+		const q = (m: number | null) => (m == null ? null : (m / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 3, useGrouping: false }));
+		const corpo = csv([
+			["Enviada em", "Recebida em", "Situação", "Loja que enviou", "Loja que recebeu", "Produto", "Código", "Código de barras", "Unidade",
+				"Enviado", "Conferido", "Diferença", "Custo unit. (R$)", "Valor enviado (R$)", "Valor da diferença (R$)", "ID da transferência"],
+			...results.map((r) => {
+				const dif = r.recebido_milesimos == null ? null : r.recebido_milesimos - r.qtd_milesimos;
+				return [
+					brt(r.criado_em), brt(r.recebido_em), STATUS_CSV[r.status] ?? r.status, r.origem, r.destino, r.descricao, r.codigo, r.ean ? `'${r.ean}` : null, r.unidade,
+					q(r.qtd_milesimos), q(r.recebido_milesimos), q(dif), reais(r.custo_cent), reais(Math.round((r.qtd_milesimos * r.custo_cent) / 1000)),
+					dif == null ? null : reais(Math.round((dif * r.custo_cent) / 1000)), r.id,
+				];
+			}),
+		]);
+		return c.body(corpo, 200, {
+			"Content-Type": "text/csv; charset=utf-8",
+			"Content-Disposition": `attachment; filename="transferencias-${f.de}-a-${f.ate}${f.rede ? "-rede" : ""}.csv"`,
+		});
+	})
 
 	/** Enviadas e recebidas por esta loja (e as lojas do grupo para escolher o destino). */
 	.get("/", async (c) => {

@@ -14,11 +14,11 @@ const diaLocal = (col: string) => `date(${col}, '${FUSO}')`;
 const ATIVA = "status NOT IN ('CANCELADA','CANCELANDO')";
 
 const dia = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Data no formato AAAA-MM-DD");
-const periodoSchema = z.object({ de: dia, ate: dia }).refine((p) => p.de <= p.ate, "A data inicial é depois da final");
+export const periodoSchema = z.object({ de: dia, ate: dia }).refine((p) => p.de <= p.ate, "A data inicial é depois da final");
 const mesSchema = z.object({ mes: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Mês no formato AAAA-MM") });
 
 /** Limites UTC do período [de, ate] em dias locais. */
-function limites(de: string, ate: string) {
+export function limites(de: string, ate: string) {
 	const ini = new Date(`${de}T03:00:00.000Z`);
 	const fim = new Date(`${ate}T03:00:00.000Z`);
 	fim.setUTCDate(fim.getUTCDate() + 1);
@@ -31,10 +31,10 @@ function limitesMes(mes: string) {
 	return limites(`${mes}-01`, `${mes}-${String(ultimo).padStart(2, "0")}`);
 }
 
-const csv = (linhas: (string | number | null)[][]) =>
+export const csv = (linhas: (string | number | null)[][]) =>
 	"﻿" + linhas.map((l) => l.map((v) => (v == null ? "" : /[";\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v))).join(";")).join("\r\n");
-const reais = (c: number) => (c / 100).toFixed(2).replace(".", ",");
-const brt = (iso: string | null) => (iso ? new Date(Date.parse(iso) - 3 * 3600e3).toISOString().slice(0, 19).replace("T", " ") : "");
+export const reais = (c: number) => (c / 100).toFixed(2).replace(".", ",");
+export const brt = (iso: string | null) => (iso ? new Date(Date.parse(iso) - 3 * 3600e3).toISOString().slice(0, 19).replace("T", " ") : "");
 
 export const relatoriosRoutes = new Hono<AppEnv>()
 	.use("*", requireGerente)
