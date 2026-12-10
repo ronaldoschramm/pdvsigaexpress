@@ -21,6 +21,7 @@ interface ComandaRow {
 interface ItemRow {
 	seq: number; product_id: string; descricao: string; unidade: string; qtd_milesimos: number; preco_cent: number; obs: string | null;
 	user_id: string | null; user_nome: string | null; criado_em: string; cancelado_em: string | null; cancelado_por: string | null; pago_milesimos: number;
+	preparo: string | null; pronto_em: string | null; entregue_em: string | null;
 }
 
 const agora = () => new Date().toISOString();
@@ -56,11 +57,13 @@ export const comandasRoutes = new Hono<AppEnv>()
 
 	/** Comandas abertas (e as que estão no caixa), com total e quantidade de itens. */
 	.get("/", async (c) => {
-		const comandas = await c.get("tdb").all<ComandaRow & { itens: number; total_cent: number }>(
+		const comandas = await c.get("tdb").all<ComandaRow & { itens: number; total_cent: number; prontos: number }>(
 			`SELECT c.*,
 			        (SELECT COUNT(*) FROM comanda_itens i WHERE i.tenant_id = c.tenant_id AND i.comanda_id = c.id AND i.cancelado_em IS NULL) AS itens,
 			        (SELECT COALESCE(SUM(${EM_ABERTO_SQL}), 0) FROM comanda_itens i
-			          WHERE i.tenant_id = c.tenant_id AND i.comanda_id = c.id AND i.cancelado_em IS NULL) AS total_cent
+			          WHERE i.tenant_id = c.tenant_id AND i.comanda_id = c.id AND i.cancelado_em IS NULL) AS total_cent,
+			        (SELECT COUNT(*) FROM comanda_itens i WHERE i.tenant_id = c.tenant_id AND i.comanda_id = c.id AND i.cancelado_em IS NULL
+			            AND i.pronto_em IS NOT NULL AND i.entregue_em IS NULL) AS prontos
 			   FROM comandas c WHERE c.tenant_id = ?1 AND c.status IN ('ABERTA', 'NO_CAIXA') ORDER BY c.numero`,
 		);
 		return c.json({ comandas, servico: await servicoDaLoja(c.get("tdb")) });
@@ -217,8 +220,8 @@ export const comandasRoutes = new Hono<AppEnv>()
 		const ids = [...new Set(d.itens.map((i) => i.productId))];
 		const prods = new Map(
 			(
-				await tdb.all<{ id: string; descricao: string; unidade: string; preco_cent: number }>(
-					"SELECT id, descricao, unidade, preco_cent FROM products WHERE tenant_id = ?1 AND ativo = 1 AND servico = 0 AND id IN (SELECT value FROM json_each(?2))",
+				await tdb.all<{ id: string; descricao: string; unidade: string; preco_cent: number; preparo: string | null }>(
+					"SELECT id, descricao, unidade, preco_cent, preparo FROM products WHERE tenant_id = ?1 AND ativo = 1 AND servico = 0 AND id IN (SELECT value FROM json_each(?2))",
 					JSON.stringify(ids),
 				)
 			).map((p) => [p.id, p]),
@@ -231,9 +234,9 @@ export const comandasRoutes = new Hono<AppEnv>()
 			d.itens.map((i, n) => {
 				const p = prods.get(i.productId)!;
 				return tdb.prepare(
-					`INSERT INTO comanda_itens (tenant_id, comanda_id, seq, product_id, descricao, unidade, qtd_milesimos, preco_cent, obs, user_id, user_nome, criado_em)
-					 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`,
-					cmd.id, ultimo + n + 1, p.id, p.descricao, p.unidade, i.qtdMilesimos, p.preco_cent, i.obs || null, auth.userId, auth.nome, quando,
+					`INSERT INTO comanda_itens (tenant_id, comanda_id, seq, product_id, descricao, unidade, qtd_milesimos, preco_cent, obs, user_id, user_nome, criado_em, preparo)
+					 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)`,
+					cmd.id, ultimo + n + 1, p.id, p.descricao, p.unidade, i.qtdMilesimos, p.preco_cent, i.obs || null, auth.userId, auth.nome, quando, p.preparo,
 				);
 			}),
 		);
@@ -253,6 +256,19 @@ export const comandasRoutes = new Hono<AppEnv>()
 		await tdb.run(
 			"UPDATE comanda_itens SET cancelado_em = ?4, cancelado_por = ?5 WHERE tenant_id = ?1 AND comanda_id = ?2 AND seq = ?3",
 			cmd.id, item.seq, agora(), auth.nome,
+		);
+		return c.json(await comItens(tdb, cmd));
+	})
+
+	/** Garçom levou à mesa o que a cozinha aprontou (opcional). Sem seqs: tudo o que está pronto. */
+	.post("/:id/entregue", async (c) => {
+		const d = z.object({ seqs: z.array(z.number().int().positive()).max(200).optional() }).parse(await c.req.json().catch(() => ({})));
+		const tdb = c.get("tdb");
+		const cmd = await carregar(tdb, c.req.param("id"));
+		await tdb.run(
+			`UPDATE comanda_itens SET entregue_em = ?4 WHERE tenant_id = ?1 AND comanda_id = ?2 AND pronto_em IS NOT NULL AND entregue_em IS NULL
+			    AND (?3 IS NULL OR seq IN (SELECT value FROM json_each(?3)))`,
+			cmd.id, d.seqs ? JSON.stringify(d.seqs) : null, agora(),
 		);
 		return c.json(await comItens(tdb, cmd));
 	})

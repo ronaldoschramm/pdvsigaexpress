@@ -4,8 +4,8 @@ import { emAberto, pctServico, servicoDe, type ServicoLoja } from "../lib/comand
 
 /** Adicional Mesas e comandas: abrir comanda/mesa, lançar itens e acompanhar as abertas. Fecha no caixa (C + número). */
 
-interface Resumo { id: string; numero: number; nome: string | null; status: "ABERTA" | "NO_CAIXA"; aberta_em: string; itens: number; total_cent: number }
-interface Item { seq: number; product_id: string; descricao: string; unidade: string; qtd_milesimos: number; preco_cent: number; obs: string | null; user_id: string | null; user_nome: string | null; criado_em: string; cancelado_em: string | null; cancelado_por: string | null; pago_milesimos?: number }
+interface Resumo { id: string; numero: number; nome: string | null; status: "ABERTA" | "NO_CAIXA"; aberta_em: string; itens: number; total_cent: number; prontos?: number }
+interface Item { seq: number; product_id: string; descricao: string; unidade: string; qtd_milesimos: number; preco_cent: number; obs: string | null; user_id: string | null; user_nome: string | null; criado_em: string; cancelado_em: string | null; cancelado_por: string | null; pago_milesimos?: number; preparo?: string | null; pronto_em?: string | null; entregue_em?: string | null }
 interface Detalhe { id: string; numero: number; nome: string | null; status: string; aberta_em: string; itens: Item[]; totalCent: number; pagoCent?: number; servico?: ServicoLoja | null }
 interface Novo { product: Product; qtd: number; obs: string }
 
@@ -19,7 +19,7 @@ export default function Comandas({ me }: { me: Me }) {
 	const [erro, setErro] = useState("");
 	const [numero, setNumero] = useState("");
 	const [nome, setNome] = useState("");
-	const [config, setConfig] = useState(false);
+	const [config, setConfig] = useState<"servico" | "cozinha" | null>(null);
 
 	const carregarLista = useCallback(() => {
 		api<{ comandas: Resumo[] }>("/comandas")
@@ -84,12 +84,21 @@ export default function Comandas({ me }: { me: Me }) {
 					<p className="text-sm text-slate-500">Lance os pedidos aqui. Para receber, no caixa digite C e o número (ex.: C12) e tecle Enter.</p>
 				</div>
 				{gerente && (
-					<button onClick={() => setConfig((v) => !v)} className="rounded-xl px-3 py-2 text-sm font-medium text-slate-600 ring-1 ring-slate-300 hover:bg-slate-50">
-						{config ? "Fechar" : "Taxa de serviço"}
-					</button>
+					<span className="flex gap-2">
+						{(["cozinha", "servico"] as const).map((k) => (
+							<button
+								key={k}
+								onClick={() => setConfig((v) => (v === k ? null : k))}
+								className={`rounded-xl px-3 py-2 text-sm font-medium ring-1 ${config === k ? "bg-slate-900 text-white ring-slate-900" : "text-slate-600 ring-slate-300 hover:bg-slate-50"}`}
+							>
+								{k === "cozinha" ? "Tela da cozinha" : "Taxa de serviço"}
+							</button>
+						))}
+					</span>
 				)}
 			</div>
-			{gerente && config && <TaxaServico />}
+			{gerente && config === "servico" && <TaxaServico />}
+			{gerente && config === "cozinha" && <ConfigCozinha />}
 
 			<form
 				onSubmit={(e) => {
@@ -141,6 +150,7 @@ export default function Comandas({ me }: { me: Me }) {
 								</div>
 								{c.nome && <div className="truncate text-sm text-slate-600">{c.nome}</div>}
 								<div className="mt-1 font-semibold tabular-nums text-emerald-700">{brl(c.total_cent)}</div>
+								{(c.prontos ?? 0) > 0 && <div className="mt-1 inline-block rounded-full bg-emerald-600 px-2 py-0.5 text-xs font-bold text-white">PRONTO: {c.prontos}</div>}
 								<div className="text-xs text-slate-400">
 									{c.itens} {c.itens === 1 ? "item" : "itens"}
 									{c.status === "NO_CAIXA" && <span className="ml-1 font-medium text-amber-700">· no caixa</span>}
@@ -332,6 +342,11 @@ function DetalheComanda({ me, gerente, inicial, onVoltar }: { me: Me; gerente: b
 										<div className="text-xs text-slate-400">
 											{hora(i.criado_em)} · {i.user_nome ?? ""}
 											{i.cancelado_em && ` · tirado por ${i.cancelado_por ?? ""}`}
+											{!i.cancelado_em && i.preparo && (
+												<span className={`ml-1 rounded-full px-1.5 font-medium ${i.entregue_em ? "bg-slate-100 text-slate-500" : i.pronto_em ? "bg-emerald-600 text-white" : "bg-amber-100 text-amber-800"}`}>
+													{i.entregue_em ? "entregue" : i.pronto_em ? "PRONTO" : i.preparo === "BAR" ? "no bar" : "na cozinha"}
+												</span>
+											)}
 											{!i.cancelado_em && pago > 0 && (
 												<span className="ml-1 rounded-full bg-emerald-100 px-1.5 font-medium text-emerald-800">
 													{emAberto(i) === 0 ? "pago" : `pago ${fmtQtd(pago, i.unidade)} de ${fmtQtd(i.qtd_milesimos, i.unidade)}`}
@@ -355,6 +370,15 @@ function DetalheComanda({ me, gerente, inicial, onVoltar }: { me: Me; gerente: b
 							);
 						})}
 					</ul>
+					{d.itens.some((i) => !i.cancelado_em && i.pronto_em && !i.entregue_em) && (
+						<button
+							disabled={ocupado}
+							onClick={() => void executar(() => api<Detalhe>(`/comandas/${d.id}/entregue`, { method: "POST", body: {} }))}
+							className="mt-2 w-full rounded-xl bg-emerald-600 py-2.5 font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+						>
+							Levei à mesa o que está pronto
+						</button>
+					)}
 					<div className="mt-2 space-y-0.5 border-t border-slate-200 pt-2 text-sm">
 						{(d.pagoCent ?? 0) > 0 && (
 							<div className="flex justify-between text-emerald-700">
@@ -540,6 +564,232 @@ function TaxaServico() {
 						<p className="mt-1 text-xs text-slate-500">A taxa de cada conta é repartida pelo valor que cada pessoa lançou na comanda.</p>
 					</div>
 				)}
+			</div>
+		</section>
+	);
+}
+
+const SETOR_NOME = { TUDO: "Cozinha e bar", COZINHA: "Só cozinha", BAR: "Só bar" } as const;
+const haQuanto = (iso: string | null) => {
+	if (!iso) return "nunca";
+	const m = Math.floor((Date.now() - Date.parse(iso)) / 60_000);
+	return m < 2 ? "agora" : m < 60 ? `há ${m} min` : m < 1440 ? `há ${Math.floor(m / 60)} h` : `há ${Math.floor(m / 1440)} dia(s)`;
+};
+
+/** Gerente: liga aparelhos da cozinha por código, escolhe o que vai para a tela, as cores e vê o tempo de preparo. */
+function ConfigCozinha() {
+	type Aparelho = { id: string; nome: string; setor: keyof typeof SETOR_NOME; criado_em: string; visto_em: string | null };
+	const [cfg, setCfg] = useState<{ amareloMin: number; vermelhoMin: number; aparelhos: Aparelho[]; produtosNaTela: number } | null>(null);
+	const [msg, setMsg] = useState<{ ok: boolean; texto: string } | null>(null);
+	const [nomeAp, setNomeAp] = useState("Cozinha");
+	const [setorAp, setSetorAp] = useState<keyof typeof SETOR_NOME>("TUDO");
+	const [codigo, setCodigo] = useState<{ codigo: string; expiraEm: string } | null>(null);
+	const [amarelo, setAmarelo] = useState("10");
+	const [vermelho, setVermelho] = useState("20");
+	const [produtos, setProdutos] = useState<{ id: string; codigo: string | null; descricao: string; preparo: string | null }[] | null>(null);
+	const [busca, setBusca] = useState("");
+	const [marcados, setMarcados] = useState<Set<string>>(new Set());
+	const hoje = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+	const [de, setDe] = useState(hoje.slice(0, 8) + "01");
+	const [ate, setAte] = useState(hoje);
+	type Rel = { mediaMin: number; itens: number; pedidos: number; atrasados: number; vermelhoMin: number; porHora: { hora: number; mediaMin: number; itens: number }[]; maisDemorados: { descricao: string; mediaMin: number; itens: number }[] };
+	const [rel, setRel] = useState<Rel | null>(null);
+	const erro = (e: unknown) => setMsg({ ok: false, texto: (e as Error).message });
+
+	const carregar = useCallback(() => {
+		api<NonNullable<typeof cfg>>("/cozinha/config")
+			.then((r) => {
+				setCfg(r);
+				setAmarelo(String(r.amareloMin));
+				setVermelho(String(r.vermelhoMin));
+			})
+			.catch(erro);
+		api<{ produtos: NonNullable<typeof produtos> }>("/cozinha/produtos").then((r) => setProdutos(r.produtos)).catch(erro);
+	}, []);
+	useEffect(carregar, [carregar]);
+	useEffect(() => {
+		api<Rel>(`/cozinha/relatorio?de=${de}&ate=${ate}`).then(setRel).catch(erro);
+	}, [de, ate]);
+	// o aparelho ligou: some o código e aparece na lista
+	useEffect(() => {
+		if (!codigo) return;
+		const t = setInterval(() => api<NonNullable<typeof cfg>>("/cozinha/config").then((r) => {
+			if (cfg && r.aparelhos.length > cfg.aparelhos.length) {
+				setCodigo(null);
+				setMsg({ ok: true, texto: "Aparelho ligado." });
+			}
+			setCfg(r);
+		}).catch(() => null), 3000);
+		const fim = setTimeout(() => setCodigo(null), Date.parse(codigo.expiraEm) - Date.now());
+		return () => (clearInterval(t), clearTimeout(fim));
+	}, [codigo]); // eslint-disable-line react-hooks/exhaustive-deps
+
+	async function gerar() {
+		try {
+			setCodigo(await api<{ codigo: string; expiraEm: string }>("/cozinha/codigo", { body: { nome: nomeAp.trim() || "Cozinha", setor: setorAp } }));
+			setMsg(null);
+		} catch (e) {
+			erro(e);
+		}
+	}
+	async function salvarCores() {
+		try {
+			await api("/cozinha/config", { method: "PUT", body: { amareloMin: Number(amarelo), vermelhoMin: Number(vermelho) } });
+			setMsg({ ok: true, texto: "Tempos salvos." });
+		} catch (e) {
+			erro(e);
+		}
+	}
+	async function definir(preparo: "COZINHA" | "BAR" | null) {
+		if (!marcados.size) return;
+		try {
+			await api("/cozinha/produtos", { method: "PUT", body: { ids: [...marcados], preparo } });
+			setProdutos((ps) => ps?.map((p) => (marcados.has(p.id) ? { ...p, preparo } : p)) ?? null);
+			setMsg({ ok: true, texto: `${marcados.size} produto(s): ${preparo === "COZINHA" ? "vão para a cozinha" : preparo === "BAR" ? "vão para o bar" : "não vão para a tela"}.` });
+			setMarcados(new Set());
+		} catch (e) {
+			erro(e);
+		}
+	}
+
+	if (!cfg) return <p className="text-sm text-slate-400">Carregando…</p>;
+	const termo = busca.trim().toLowerCase();
+	const visiveis = (produtos ?? []).filter((p) => !termo || p.descricao.toLowerCase().includes(termo) || (p.codigo ?? "").toLowerCase().includes(termo));
+	const naTela = (produtos ?? []).filter((p) => p.preparo).length;
+
+	return (
+		<section className="space-y-5 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+			<div>
+				<h2 className="font-semibold">Tela da cozinha</h2>
+				<p className="text-sm text-slate-500">
+					Os pedidos lançados nas comandas aparecem num tablet, TV ou computador da cozinha (ou do bar). A cozinha toca em "Pronto" e o garçom vê na comanda. O aparelho da cozinha não conta como usuário do plano.
+				</p>
+			</div>
+			{msg && <p className={`rounded-lg p-2 text-sm ${msg.ok ? "bg-emerald-50 text-emerald-800" : "bg-red-50 text-red-800"}`}>{msg.texto}</p>}
+
+			<div>
+				<h3 className="mb-2 text-sm font-semibold">1. Ligar um aparelho</h3>
+				{codigo ? (
+					<div className="rounded-2xl bg-slate-900 p-5 text-center text-white">
+						<p className="text-sm text-slate-300">No aparelho da cozinha, abra o endereço abaixo e digite o código:</p>
+						<p className="mt-1 font-mono text-lg text-emerald-300">{window.location.origin}/cozinha</p>
+						<p className="my-3 font-mono text-5xl font-black tracking-[0.3em]">{codigo.codigo}</p>
+						<p className="text-xs text-slate-400">Vale até as {new Date(codigo.expiraEm).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}, uma vez só.</p>
+						<button onClick={() => setCodigo(null)} className="mt-3 text-sm text-slate-300 underline">Fechar</button>
+					</div>
+				) : (
+					<div className="flex flex-wrap items-end gap-2">
+						<label className="block">
+							<span className="text-xs text-slate-500">Nome do aparelho</span>
+							<input value={nomeAp} maxLength={40} onChange={(e) => setNomeAp(e.target.value)} className="mt-1 block w-44 rounded-lg border border-slate-300 px-2 py-2" />
+						</label>
+						<label className="block">
+							<span className="text-xs text-slate-500">Mostra</span>
+							<select value={setorAp} onChange={(e) => setSetorAp(e.target.value as keyof typeof SETOR_NOME)} className="mt-1 block rounded-lg border border-slate-300 px-2 py-2">
+								{Object.entries(SETOR_NOME).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+							</select>
+						</label>
+						<button onClick={() => void gerar()} className="rounded-xl bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-500">Gerar código</button>
+					</div>
+				)}
+				{cfg.aparelhos.length > 0 && (
+					<ul className="mt-3 divide-y divide-slate-100 rounded-xl ring-1 ring-slate-200">
+						{cfg.aparelhos.map((a) => (
+							<li key={a.id} className="flex items-center gap-2 px-3 py-2 text-sm">
+								<span className="flex-1">
+									<b>{a.nome}</b> · {SETOR_NOME[a.setor]} <span className="text-xs text-slate-400">· visto {haQuanto(a.visto_em)}</span>
+								</span>
+								<button
+									onClick={() => window.confirm(`Desligar "${a.nome}"? Ele para de mostrar os pedidos.`) && void api(`/cozinha/aparelhos/${a.id}`, { method: "DELETE" }).then(carregar).catch(erro)}
+									className="rounded-lg px-2 py-1 text-red-600 hover:bg-red-50"
+								>
+									Desligar
+								</button>
+							</li>
+						))}
+					</ul>
+				)}
+			</div>
+
+			<div>
+				<h3 className="mb-1 text-sm font-semibold">2. O que vai para a tela ({naTela} produto{naTela === 1 ? "" : "s"})</h3>
+				<p className="mb-2 text-xs text-slate-500">Marque os produtos e escolha para onde vão. Refrigerante em lata, água e o que não se prepara ficam em "Não vai".</p>
+				<div className="flex flex-wrap items-center gap-2">
+					<input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar produto" className="w-56 rounded-lg border border-slate-300 px-2 py-1.5 text-sm" />
+					<button onClick={() => setMarcados(new Set(visiveis.map((p) => p.id)))} className="rounded-lg px-2 py-1.5 text-sm text-slate-600 ring-1 ring-slate-300">Marcar todos da lista</button>
+					<span className="ml-auto flex gap-1 text-sm">
+						<span className="self-center text-slate-500">{marcados.size} marcado(s):</span>
+						<button disabled={!marcados.size} onClick={() => void definir("COZINHA")} className="rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-white disabled:opacity-40">Cozinha</button>
+						<button disabled={!marcados.size} onClick={() => void definir("BAR")} className="rounded-lg bg-sky-600 px-3 py-1.5 font-semibold text-white disabled:opacity-40">Bar</button>
+						<button disabled={!marcados.size} onClick={() => void definir(null)} className="rounded-lg px-3 py-1.5 font-semibold text-slate-600 ring-1 ring-slate-300 disabled:opacity-40">Não vai</button>
+					</span>
+				</div>
+				<div className="mt-2 max-h-72 divide-y divide-slate-100 overflow-auto rounded-xl ring-1 ring-slate-200">
+					{produtos === null && <p className="p-3 text-sm text-slate-400">Carregando…</p>}
+					{visiveis.slice(0, 300).map((p) => (
+						<label key={p.id} className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm hover:bg-slate-50">
+							<input
+								type="checkbox"
+								checked={marcados.has(p.id)}
+								onChange={(e) => setMarcados((m) => { const n = new Set(m); if (e.target.checked) n.add(p.id); else n.delete(p.id); return n; })}
+							/>
+							<span className="flex-1 truncate">{p.descricao}</span>
+							<span className={`rounded-full px-2 text-xs font-medium ${p.preparo === "COZINHA" ? "bg-amber-100 text-amber-800" : p.preparo === "BAR" ? "bg-sky-100 text-sky-800" : "text-slate-400"}`}>
+								{p.preparo === "COZINHA" ? "Cozinha" : p.preparo === "BAR" ? "Bar" : "não vai"}
+							</span>
+						</label>
+					))}
+					{visiveis.length > 300 && <p className="p-2 text-xs text-slate-500">Mostrando 300 de {visiveis.length}. Use a busca.</p>}
+				</div>
+			</div>
+
+			<div>
+				<h3 className="mb-2 text-sm font-semibold">3. Cor do tempo de espera</h3>
+				<div className="flex flex-wrap items-end gap-2 text-sm">
+					<span className="rounded bg-emerald-600 px-2 py-1 text-white">verde</span> até
+					<input inputMode="numeric" value={amarelo} onChange={(e) => setAmarelo(e.target.value)} className="w-14 rounded-lg border border-slate-300 px-2 py-1 text-right" /> min,
+					<span className="rounded bg-amber-500 px-2 py-1 text-white">amarelo</span> até
+					<input inputMode="numeric" value={vermelho} onChange={(e) => setVermelho(e.target.value)} className="w-14 rounded-lg border border-slate-300 px-2 py-1 text-right" /> min, depois
+					<span className="rounded bg-red-600 px-2 py-1 text-white">vermelho</span>
+					<button onClick={() => void salvarCores()} className="rounded-xl px-3 py-1.5 font-medium ring-1 ring-slate-300 hover:bg-slate-50">Salvar</button>
+				</div>
+			</div>
+
+			<div className="border-t border-slate-100 pt-3">
+				<div className="flex flex-wrap items-end gap-2 text-sm">
+					<h3 className="font-semibold">Tempo de preparo</h3>
+					<input type="date" value={de} onChange={(e) => setDe(e.target.value)} className="rounded-lg border border-slate-300 px-2 py-1" />
+					a
+					<input type="date" value={ate} onChange={(e) => setAte(e.target.value)} className="rounded-lg border border-slate-300 px-2 py-1" />
+				</div>
+				{rel && (rel.itens === 0 ? (
+					<p className="mt-2 text-sm text-slate-400">Nada marcado como pronto no período.</p>
+				) : (
+					<div className="mt-2 space-y-3 text-sm">
+						<p>
+							Média de <b>{rel.mediaMin.toLocaleString("pt-BR")} min</b> por item · {rel.pedidos} pedido(s) · <b className={rel.atrasados ? "text-red-700" : ""}>{rel.atrasados}</b> passaram de {rel.vermelhoMin} min
+						</p>
+						<div className="flex flex-wrap gap-1">
+							{rel.porHora.map((h) => (
+								<span key={h.hora} title={`${h.itens} item(ns)`} className="rounded-lg bg-slate-100 px-2 py-1 text-xs">
+									{h.hora}h: <b>{h.mediaMin.toLocaleString("pt-BR")} min</b>
+								</span>
+							))}
+						</div>
+						<table className="w-full">
+							<thead className="text-left text-xs text-slate-500"><tr><th className="py-1">Mais demorados</th><th className="text-right">Média</th><th className="text-right">Itens</th></tr></thead>
+							<tbody>
+								{rel.maisDemorados.map((p) => (
+									<tr key={p.descricao} className="border-t border-slate-100">
+										<td className="py-1">{p.descricao}</td>
+										<td className="text-right tabular-nums">{p.mediaMin.toLocaleString("pt-BR")} min</td>
+										<td className="text-right tabular-nums">{p.itens}</td>
+									</tr>
+								))}
+							</tbody>
+						</table>
+					</div>
+				))}
 			</div>
 		</section>
 	);

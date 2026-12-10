@@ -11,6 +11,7 @@ import { nfseRoutes } from "./routes/nfse";
 import { osRoutes } from "./routes/os";
 import { comprasRoutes } from "./routes/compras";
 import { comandasRoutes } from "./routes/comandas";
+import { cozinhaRoutes, cozinhaTelaRoutes } from "./routes/cozinha";
 import { trocasRoutes } from "./routes/trocas";
 import { pixAutoRoutes } from "./routes/pix-auto";
 import { orcamentosRoutes } from "./routes/orcamentos";
@@ -62,6 +63,8 @@ app.use("*", async (c, next) => {
 app.route("/auth", authRoutes);
 app.route("/webhooks/asaas", webhookAsaas);
 app.route("/webhooks/financeiro", webhookFinanceiro);
+// Tela da cozinha: o aparelho entra com cookie próprio (não é usuário), antes da sessão
+app.route("/cozinha-tela", cozinhaTelaRoutes);
 
 /**
  * Planos para o site (sigacerto.com.br/pdv): sem login, só dados públicos de preço.
@@ -105,6 +108,7 @@ app.route("/os", osRoutes);
 app.route("/compras/sefaz", comprasSefazRoutes); // antes de /compras
 app.route("/compras", comprasRoutes);
 app.route("/comandas", comandasRoutes);
+app.route("/cozinha", cozinhaRoutes);
 app.route("/trocas", trocasRoutes);
 app.route("/pix-auto", pixAutoRoutes);
 app.route("/orcamentos", orcamentosRoutes);

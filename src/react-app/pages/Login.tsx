@@ -132,6 +132,9 @@ export default function Login({ onEntrou }: { onEntrou: () => void }) {
 								Criar minha loja
 							</button>
 						</div>
+						<a href="/cozinha" className="block text-center text-xs text-slate-400 underline">
+							Este aparelho é a tela da cozinha
+						</a>
 					</>
 				)}
 				{modo === "esqueci" && (

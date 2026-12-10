@@ -27,6 +27,7 @@ import PlanoLoja, { AvisoCobranca } from "./pages/PlanoLoja";
 import Financeiro from "./pages/Financeiro";
 import Notas from "./pages/Notas";
 import Comandas from "./pages/Comandas";
+import TelaCozinha from "./pages/TelaCozinha";
 import TrocarOperador from "./components/TrocarOperador";
 
 type Tela = "painel" | "orcamentos" | "os" | "comandas" | "compras" | "pdv" | "produtos" | "estoque" | "clientes" | "operadores" | "relatorios" | "financeiro" | "notas" | "config" | "adicionais" | "lojas" | "planos" | "exportar" | "etiquetas";
@@ -37,6 +38,7 @@ export default function App() {
 	const [tokenSenha, setTokenSenha] = useState(() => new URLSearchParams(window.location.search).get("redefinir"));
 	if (caminho === "/termos") return <TermosDeUso />;
 	if (caminho === "/privacidade") return <Privacidade />;
+	if (caminho === "/cozinha") return <TelaCozinha />;
 	if (tokenSenha)
 		return (
 			<RedefinirSenha
