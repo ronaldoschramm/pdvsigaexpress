@@ -8,6 +8,7 @@ import { Privacidade, TermosDeUso } from "./pages/Termos";
 import Pdv from "./pages/Pdv";
 import Produtos from "./pages/Produtos";
 import ExportarDados from "./pages/ExportarDados";
+import Etiquetas from "./pages/Etiquetas";
 import Configuracoes from "./pages/Configuracoes";
 import { diasParaVencer } from "./pages/CadastroFiscal";
 import Operadores from "./pages/Operadores";
@@ -28,7 +29,7 @@ import Notas from "./pages/Notas";
 import Comandas from "./pages/Comandas";
 import TrocarOperador from "./components/TrocarOperador";
 
-type Tela = "painel" | "orcamentos" | "os" | "comandas" | "compras" | "pdv" | "produtos" | "estoque" | "clientes" | "operadores" | "relatorios" | "financeiro" | "notas" | "config" | "adicionais" | "lojas" | "planos" | "exportar";
+type Tela = "painel" | "orcamentos" | "os" | "comandas" | "compras" | "pdv" | "produtos" | "estoque" | "clientes" | "operadores" | "relatorios" | "financeiro" | "notas" | "config" | "adicionais" | "lojas" | "planos" | "exportar" | "etiquetas";
 
 /** Páginas públicas (abrem sem login) e o link de nova senha do e-mail. */
 export default function App() {
@@ -208,12 +209,13 @@ function AppLogado() {
 						<div className="text-[11px] capitalize text-slate-500">{me.user.papel.toLowerCase()}</div>
 					</div>
 					<MenuEngrenagem
-						ativo={tela === "operadores" || tela === "config" || tela === "adicionais" || tela === "exportar"}
+						ativo={tela === "operadores" || tela === "config" || tela === "adicionais" || tela === "exportar" || tela === "etiquetas"}
 						itens={[
 							...(me.user.papel === "GERENTE" ? [{ rotulo: "Operadores", ativo: tela === "operadores", onClick: () => setTela("operadores") }] : []),
 							{ rotulo: "Trocar operador (F12)", dica: "Outra pessoa vai assumir o caixa. Atalho: F12", destaque: true, onClick: () => setTrocando(true) },
 							...(instalar ? [{ rotulo: "Instalar app", dica: "Instala o PDV como aplicativo neste computador (abre em janela própria e funciona sem internet)", onClick: instalar }] : []),
 							...(me.user.papel === "GERENTE" ? [{ rotulo: "Plano e adicionais", ativo: tela === "adicionais", onClick: () => setTela("adicionais") }] : []),
+							...(me.user.papel === "GERENTE" ? [{ rotulo: "Etiquetas", dica: "Etiquetas de gôndola e de código de barras", ativo: tela === "etiquetas", onClick: () => setTela("etiquetas") }] : []),
 							...(me.user.papel === "GERENTE" ? [{ rotulo: "Exportar dados", dica: "Planilhas para o Excel e \"baixar todos os meus dados\" (.zip)", ativo: tela === "exportar", onClick: () => setTela("exportar") }] : []),
 							...(me.user.papel === "GERENTE" ? [{ rotulo: "Configurações", ativo: tela === "config", onClick: () => setTela("config") }] : []),
 						]}
@@ -292,6 +294,8 @@ function AppLogado() {
 					<OrdensServico me={me} />
 				) : tela === "notas" && me.modulos?.includes("NOTAS") ? (
 					<Notas key={nfeAbrir ?? ""} abrir={nfeAbrir} temFinanceiro={!!me.modulos?.includes("FINANCEIRO")} />
+				) : tela === "etiquetas" ? (
+					<Etiquetas me={me} />
 				) : tela === "exportar" ? (
 					<ExportarDados me={me} />
 				) : tela === "adicionais" ? (
