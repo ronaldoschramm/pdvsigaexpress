@@ -9,6 +9,7 @@ import { hojeBrasilia, primeiroVencimento, proximoDia, situacao, somaDias, SQL_A
 import { asaas, asaasConfigurado, gravarPagamento, sincronizarAssinatura, type AsaasPagamento } from "../lib/asaas";
 import { cotaNfce, lerRefPacote } from "../lib/cota-nfce";
 import { incluirModulosDoPlano } from "./modulos";
+import { SQL_USUARIOS_ADICIONAIS, usuariosAdicionais } from "../lib/modulos";
 
 /** Situação da cobrança da loja da sessão (teste, em dia, atrasada, bloqueada). */
 export async function situacaoDaLoja(c: Context<AppEnv>) {
@@ -100,9 +101,14 @@ export async function garantirClienteAsaas(
 
 /** Recusa a troca se a loja tem mais usuários ativos do que o plano novo permite. */
 async function conferirUsuarios(db: D1Database, tenantId: string, plano: CodigoPlano, custom: number | null | undefined) {
-	const ativos = await db.prepare("SELECT COUNT(*) AS n FROM users WHERE tenant_id = ?1 AND ativo = 1").bind(tenantId).first<{ n: number }>();
-	if ((ativos?.n ?? 0) > limiteUsuarios(plano, custom)) {
-		throw new HTTPException(409, { message: `O plano ${planoDe(plano).nome} permite ${limiteUsuarios(plano, custom)} usuários e a loja tem ${ativos?.n} ativos. Desative usuários em Operadores antes de trocar.` });
+	const [ativos, adicionais] = await Promise.all([
+		db.prepare("SELECT COUNT(*) AS n FROM users WHERE tenant_id = ?1 AND ativo = 1").bind(tenantId).first<{ n: number }>(),
+		usuariosAdicionais(db, tenantId),
+	]);
+	const limite = limiteUsuarios(plano, custom, adicionais);
+	if ((ativos?.n ?? 0) > limite) {
+		const com = adicionais ? ` (com ${adicionais} usuário(s) adicional(is))` : "";
+		throw new HTTPException(409, { message: `O plano ${planoDe(plano).nome}${com} permite ${limite} usuários e a loja tem ${ativos?.n} ativos. Desative usuários em Operadores ou contrate usuários adicionais antes de trocar.` });
 	}
 }
 
@@ -170,9 +176,10 @@ export const planoRoutes = new Hono<AppEnv>().get("/", requireGerente, async (c)
 	const t = await tdb.tenant<{ plano: string; dia_vencimento: number | null; nfce_mes_custom: number | null; usuarios_custom: number | null }>(
 		"plano, dia_vencimento, nfce_mes_custom, usuarios_custom",
 	);
-	const [nfce, usuarios] = await Promise.all([
+	const [nfce, usuarios, adicionais] = await Promise.all([
 		tdb.first<{ n: number }>(SQL_NFCE_MES, de, ate),
 		tdb.first<{ n: number }>("SELECT COUNT(*) AS n FROM users WHERE tenant_id = ?1 AND ativo = 1"),
+		tdb.first<{ n: number }>(SQL_USUARIOS_ADICIONAIS),
 	]);
 	const plano = codigoPlano(t?.plano);
 	const [sit, pagamentos] = await Promise.all([
@@ -181,7 +188,7 @@ export const planoRoutes = new Hono<AppEnv>().get("/", requireGerente, async (c)
 	]);
 	return c.json({
 		plano, ...catalogo(), nfceMes: franquiaNfce(plano, t?.nfce_mes_custom), nfcePersonalizada: t?.nfce_mes_custom != null,
-		usuariosMax: limiteUsuarios(plano, t?.usuarios_custom), usuariosPersonalizado: t?.usuarios_custom != null,
+		usuariosMax: limiteUsuarios(plano, t?.usuarios_custom, adicionais?.n ?? 0), usuariosPersonalizado: t?.usuarios_custom != null, usuariosAdicionais: adicionais?.n ?? 0,
 		uso: { mes, nfce: nfce?.n ?? 0, usuarios: usuarios?.n ?? 0 }, conta: contaDoMes(plano, nfce?.n ?? 0, t?.nfce_mes_custom),
 		cobranca: { ...sit, diaVencimento: t?.dia_vencimento ?? null, carenciaDias: CARENCIA_DIAS, testeDias: TESTE_DIAS, configurada: asaasConfigurado(c.env), pagamentos },
 	});
@@ -231,6 +238,7 @@ export const adminRoutes = new Hono<AppEnv>()
 			        (SELECT MIN(b.vencimento) FROM billing_payments b WHERE b.tenant_id = t.id
 			            AND (b.status = 'OVERDUE' OR (b.status = 'PENDING' AND b.vencimento < ?3))) AS atraso,
 			        (SELECT COUNT(*) FROM users u WHERE u.tenant_id = t.id AND u.ativo = 1) AS usuarios,
+			        (SELECT COALESCE(SUM(a.quantidade), 0) FROM tenant_modulos a WHERE a.tenant_id = t.id AND a.modulo = 'USUARIOS' AND a.status IN ('ATIVO','CORTESIA')) AS usuarios_adicionais,
 			        (SELECT COUNT(*) FROM notas_fiscais f WHERE f.tenant_id = t.id AND f.ambiente = 'PRODUCAO'
 			            AND f.status IN ('AUTORIZADA','CANCELANDO','CANCELADA') AND f.credito_id IS NULL AND f.autorizado_em >= ?1 AND f.autorizado_em < ?2) AS nfce,
 			        (SELECT COALESCE(SUM(k.quantidade - k.usados), 0) FROM nfce_creditos k WHERE k.tenant_id = t.id AND k.status = 'ATIVO'
@@ -240,9 +248,9 @@ export const adminRoutes = new Hono<AppEnv>()
 			   FROM tenants t WHERE t.ativo = 1 ORDER BY t.criado_em DESC`,
 		)
 			.bind(de, ate, hojeBrasilia())
-			.all<{ id: string; plano: string; nfce_mes_custom: number | null; usuarios_custom: number | null; nfce: number; cobranca: string; teste_ate: string | null; atraso: string | null }>();
+			.all<{ id: string; plano: string; nfce_mes_custom: number | null; usuarios_custom: number | null; usuarios_adicionais: number; nfce: number; cobranca: string; teste_ate: string | null; atraso: string | null }>();
 		const lojas = results.map((l) => ({
-			...l, plano: codigoPlano(l.plano), nfceMes: franquiaNfce(l.plano, l.nfce_mes_custom), usuariosMax: limiteUsuarios(l.plano, l.usuarios_custom), conta: contaDoMes(l.plano, l.nfce, l.nfce_mes_custom), situacao: situacao(l.cobranca, l.teste_ate, l.atraso),
+			...l, plano: codigoPlano(l.plano), nfceMes: franquiaNfce(l.plano, l.nfce_mes_custom), usuariosMax: limiteUsuarios(l.plano, l.usuarios_custom, l.usuarios_adicionais), conta: contaDoMes(l.plano, l.nfce, l.nfce_mes_custom), situacao: situacao(l.cobranca, l.teste_ate, l.atraso),
 			modulos: JSON.parse((l as { modulos_json?: string }).modulos_json ?? "[]") as { modulo: string; status: string; teste_ate: string | null }[],
 		}));
 		// lojas em cortesia (isentas) não entram no total a receber
@@ -444,7 +452,7 @@ export const adminRoutes = new Hono<AppEnv>()
 				JSON.stringify({ de: t.usuarios_custom, para: usuarios, doPlano: planoDe(t.plano).usuarios, por: c.get("auth").nome }),
 			),
 		]);
-		return c.json({ ok: true, limite: limiteUsuarios(t.plano, usuarios), ativos: ativos?.n ?? 0 });
+		return c.json({ ok: true, limite: limiteUsuarios(t.plano, usuarios, await usuariosAdicionais(c.env.DB, id)), ativos: ativos?.n ?? 0 });
 	})
 	/**
 	 * Saldo de notas avulsas desta loja definido direto (para mais ou para menos).

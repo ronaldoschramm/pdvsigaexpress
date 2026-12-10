@@ -14,6 +14,7 @@ export interface LinhaModulo {
 	teste_ate: string | null;
 	asaas_subscription_id: string | null;
 	valor_cent: number | null;
+	quantidade?: number;
 }
 
 export const moduloLiberado = (m: Pick<LinhaModulo, "status" | "teste_ate">, hoje = hojeBrasilia()) =>
@@ -74,3 +75,11 @@ export const requireModulo = (modulo: CodigoModulo) =>
 
 /** Último dia do teste grátis que começa hoje (hoje conta como o 1º dia). */
 export const fimDoTeste = (modulo: CodigoModulo, hoje = hojeBrasilia()) => somaDias(hoje, tabelaPlanos().modulos[modulo].testeDias - 1);
+
+/** SQL: usuários adicionais em vigor (contratados ou liberados pela administração) da loja ?1. */
+export const SQL_USUARIOS_ADICIONAIS = "SELECT COALESCE(SUM(quantidade), 0) AS n FROM tenant_modulos WHERE tenant_id = ?1 AND modulo = 'USUARIOS' AND status IN ('ATIVO','CORTESIA')";
+
+/** Usuários adicionais em vigor da loja (somam ao limite do plano). */
+export async function usuariosAdicionais(db: D1Database, tenantId: string): Promise<number> {
+	return (await db.prepare(SQL_USUARIOS_ADICIONAIS).bind(tenantId).first<{ n: number }>())?.n ?? 0;
+}

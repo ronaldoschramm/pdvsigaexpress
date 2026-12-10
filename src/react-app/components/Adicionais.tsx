@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, brl } from "../lib/api";
 
-interface Modulo { modulo: string; nome: string; precoCent: number; testeDias: number; notasMes?: number; status: string | null; testeAte: string | null; liberado: boolean; podeTestar: boolean; incluso?: boolean; planoNome?: string | null; avisos?: string[] }
+interface Modulo { modulo: string; nome: string; precoCent: number; testeDias: number; notasMes?: number; status: string | null; testeAte: string | null; liberado: boolean; podeTestar: boolean; incluso?: boolean; planoNome?: string | null; avisos?: string[]; quantidade?: number; porQuantidade?: boolean }
 
 const dataBr = (d: string | null) => (d ? new Date(`${d}T12:00:00Z`).toLocaleDateString("pt-BR", { timeZone: "UTC" }) : "");
 
@@ -52,6 +52,16 @@ const TEXTO: Record<string, { titulo: string; itens: string[] }> = {
 			"Lista dos orçamentos em aberto, vencidos, vendidos e cancelados",
 		],
 	},
+	USUARIOS: {
+		titulo: "Usuário adicional",
+		itens: [
+			"Mais uma pessoa no caixa, no balcão ou lançando comandas, sem mudar de plano",
+			"Vale para qualquer plano, inclusive o Grátis",
+			"Cada usuário tem nome e PIN próprios; as vendas ficam registradas com quem vendeu",
+			"Contrate quantos precisar e mude a quantidade quando quiser",
+			"A mensalidade chega junto com a cobrança da plataforma",
+		],
+	},
 	NOTAS: {
 		titulo: "Notas fiscais (NF-e e NFS-e) e Ordem de serviço",
 		itens: [
@@ -76,19 +86,22 @@ export default function Adicionais({ onMudou }: { onMudou?: () => void }) {
 	const [erro, setErro] = useState("");
 	const [aviso, setAviso] = useState("");
 	const [ocupado, setOcupado] = useState(false);
+	/** Quantidade escolhida no Usuário adicional (antes de contratar ou para mudar). */
+	const [qtd, setQtd] = useState<number | null>(null);
 	const carregar = () => api<{ modulos: Modulo[]; cobrancaConfigurada: boolean }>("/tenant/modulos").then(setD).catch((e) => setErro((e as Error).message));
 	useEffect(() => {
 		carregar();
 	}, []);
 	if (!d?.modulos.length) return erro ? <p className="rounded-xl bg-red-50 p-4 text-sm text-red-800">{erro}</p> : null;
 
-	async function acao(m: Modulo, oque: "experimentar" | "contratar" | "cancelar", ok: string) {
-		if (oque === "cancelar" && !confirm(`Cancelar o ${m.nome}? O menu some, mas seus lançamentos ficam guardados caso volte a contratar.`)) return;
+	async function acao(m: Modulo, oque: "experimentar" | "contratar" | "cancelar" | "quantidade", ok: string, quantidade?: number) {
+		if (oque === "cancelar" && !confirm(m.porQuantidade ? `Cancelar os usuários adicionais? A loja volta ao limite de usuários do plano.` : `Cancelar o ${m.nome}? O menu some, mas seus lançamentos ficam guardados caso volte a contratar.`)) return;
 		setErro("");
 		setAviso("");
 		setOcupado(true);
 		try {
-			await api(`/tenant/modulos/${m.modulo.toLowerCase()}/${oque}`, { method: "POST" });
+			await api(`/tenant/modulos/${m.modulo.toLowerCase()}/${oque}`, { method: "POST", ...(quantidade ? { body: { quantidade } } : {}) });
+			setQtd(null);
 			setAviso(ok);
 			await carregar();
 			onMudou?.();
@@ -118,7 +131,7 @@ export default function Adicionais({ onMudou }: { onMudou?: () => void }) {
 					<div key={m.modulo} className="rounded-xl p-4 ring-1 ring-slate-200">
 						<div className="flex flex-wrap items-baseline justify-between gap-2">
 							<div className="text-base font-semibold">{t.titulo}</div>
-							{m.incluso ? <div className="text-sm font-medium text-emerald-700">no plano</div> : <div className="text-sm"><b className="text-lg">{brl(m.precoCent)}</b>/mês</div>}
+							{m.incluso ? <div className="text-sm font-medium text-emerald-700">no plano</div> : <div className="text-sm"><b className="text-lg">{brl(m.precoCent)}</b>/mês{m.porQuantidade ? " por usuário" : ""}</div>}
 						</div>
 						{situacao && <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-xs font-medium ${situacao[1]}`}>{situacao[0]}</span>}
 						<ul className="mt-2 space-y-1 text-sm text-slate-600">
@@ -126,13 +139,41 @@ export default function Adicionais({ onMudou }: { onMudou?: () => void }) {
 							{m.notasMes ? <li>✓ Busca automática na SEFAZ: até {m.notasMes} notas de fornecedor por mês (passou disso, cada uma usa 1 nota avulsa). A entrada de notas por XML ou digitada é ilimitada.</li> : null}
 							{m.avisos?.map((x) => <li key={x} className="rounded-lg bg-amber-50 p-2 text-amber-900">⚠ {x}</li>)}
 						</ul>
+						{m.porQuantidade && !m.incluso && m.status !== "CORTESIA" && d.cobrancaConfigurada && (() => {
+							const ativo = m.status === "ATIVO";
+							const atual = ativo ? m.quantidade ?? 1 : 1;
+							const q = qtd ?? atual;
+							const plural = (n: number) => `${n} usuário${n > 1 ? "s" : ""} adicional${n > 1 ? "is" : ""}`;
+							return (
+								<div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg bg-slate-50 p-3">
+									{ativo && <span className="text-sm">Contratado: <b>{plural(atual)}</b> · {brl(m.precoCent * atual)}/mês</span>}
+									<div className="flex items-center gap-1">
+										<button disabled={ocupado || q <= 1} onClick={() => setQtd(Math.max(1, q - 1))} className="h-9 w-9 rounded-lg bg-white text-lg font-bold ring-1 ring-slate-300 disabled:opacity-40" aria-label="Menos um usuário">−</button>
+										<span className="w-10 text-center text-lg font-bold tabular-nums">{q}</span>
+										<button disabled={ocupado || q >= 50} onClick={() => setQtd(Math.min(50, q + 1))} className="h-9 w-9 rounded-lg bg-white text-lg font-bold ring-1 ring-slate-300 disabled:opacity-40" aria-label="Mais um usuário">+</button>
+									</div>
+									<span className="text-sm text-slate-600">= <b>{brl(m.precoCent * q)}</b>/mês</span>
+									{ativo ? (
+										q !== atual && (
+											<button disabled={ocupado} onClick={() => acao(m, "quantidade", `Agora são ${plural(q)}. A mensalidade do adicional passa a ${brl(m.precoCent * q)}.`, q)} className="rounded-xl bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-500 disabled:opacity-50">
+												Mudar para {q}
+											</button>
+										)
+									) : (
+										<button disabled={ocupado} onClick={() => acao(m, "contratar", `${plural(q)} contratado${q > 1 ? "s" : ""}. Já dá para cadastrar em Operadores; a mensalidade chega junto com a cobrança da plataforma.`, q)} className="rounded-xl bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-500 disabled:opacity-50">
+											Contratar {q}
+										</button>
+									)}
+								</div>
+							);
+						})()}
 						<div className="mt-3 flex flex-wrap gap-2">
 							{m.podeTestar && (
 								<button disabled={ocupado} onClick={() => acao(m, "experimentar", `${m.nome} liberado por ${m.testeDias} dias. Ele já aparece no menu.`)} className="rounded-xl bg-sky-600 px-4 py-2 font-semibold text-white hover:bg-sky-500 disabled:opacity-50">
 									Testar {m.testeDias} dias grátis
 								</button>
 							)}
-							{!m.incluso && m.status !== "ATIVO" && m.status !== "CORTESIA" && d.cobrancaConfigurada && (
+							{!m.porQuantidade && !m.incluso && m.status !== "ATIVO" && m.status !== "CORTESIA" && d.cobrancaConfigurada && (
 								<button disabled={ocupado} onClick={() => acao(m, "contratar", `${m.nome} contratado. A mensalidade chega junto com a cobrança da plataforma${m.status === "TESTE" && m.liberado ? ", depois do teste" : ""}.`)} className="rounded-xl bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-500 disabled:opacity-50">
 									Contratar
 								</button>

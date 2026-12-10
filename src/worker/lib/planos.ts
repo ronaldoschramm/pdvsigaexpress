@@ -38,9 +38,12 @@ export interface ConfigModulo {
 	notasMes?: number;
 }
 
-export type CodigoModulo = "FINANCEIRO" | "NOTAS" | "OS" | "COMPRAS" | "COMANDAS" | "ORCAMENTOS";
-export const CODIGOS_MODULO: CodigoModulo[] = ["FINANCEIRO", "NOTAS", "OS", "COMPRAS", "COMANDAS", "ORCAMENTOS"];
-export const NOME_MODULO: Record<CodigoModulo, string> = { FINANCEIRO: "Financeiro", NOTAS: "Notas fiscais (NF-e e NFS-e) e Ordem de serviço", OS: "Ordem de serviço", COMPRAS: "Compras", COMANDAS: "Mesas e comandas", ORCAMENTOS: "Orçamentos" };
+export type CodigoModulo = "FINANCEIRO" | "NOTAS" | "OS" | "COMPRAS" | "COMANDAS" | "ORCAMENTOS" | "USUARIOS";
+export const CODIGOS_MODULO: CodigoModulo[] = ["FINANCEIRO", "NOTAS", "OS", "COMPRAS", "COMANDAS", "ORCAMENTOS", "USUARIOS"];
+export const NOME_MODULO: Record<CodigoModulo, string> = { FINANCEIRO: "Financeiro", NOTAS: "Notas fiscais (NF-e e NFS-e) e Ordem de serviço", OS: "Ordem de serviço", COMPRAS: "Compras", COMANDAS: "Mesas e comandas", ORCAMENTOS: "Orçamentos", USUARIOS: "Usuário adicional" };
+/** Usuário adicional: vendido por quantidade (cada um soma 1 ao limite de usuários do plano), em qualquer plano, sem teste grátis. */
+export const MODULO_USUARIOS: CodigoModulo = "USUARIOS";
+export const MAX_USUARIOS_ADICIONAIS = 50;
 /** Adicionais que vêm dentro do plano (combo): liberados enquanto a loja estiver nele, sem assinatura própria. */
 export const MODULOS_DO_PLANO: Partial<Record<CodigoPlano, CodigoModulo[]>> = { COMPLETO: ["FINANCEIRO", "NOTAS", "COMPRAS"] };
 export const modulosDoPlano = (p: string | null | undefined): CodigoModulo[] => MODULOS_DO_PLANO[codigoPlano(p)] ?? [];
@@ -48,7 +51,7 @@ export const modulosDoPlano = (p: string | null | undefined): CodigoModulo[] => 
 export const planosComModulo = (m: CodigoModulo) => CODIGOS_PLANO.filter((p) => MODULOS_DO_PLANO[p]?.includes(m));
 
 /** Adicionais à venda. A Ordem de serviço vem no pacote de Notas (não é vendida separada; cortesias antigas de OS continuam valendo). */
-export const MODULOS_DISPONIVEIS: CodigoModulo[] = ["FINANCEIRO", "NOTAS", "COMPRAS", "COMANDAS", "ORCAMENTOS"];
+export const MODULOS_DISPONIVEIS: CodigoModulo[] = ["FINANCEIRO", "NOTAS", "COMPRAS", "COMANDAS", "ORCAMENTOS", "USUARIOS"];
 
 export const PLANOS_PADRAO: TabelaPlanos = {
 	planos: {
@@ -74,6 +77,8 @@ export const PLANOS_PADRAO: TabelaPlanos = {
 		COMANDAS: { precoCent: 1900, testeDias: 7 },
 		/** Orçamento / pré-venda (depósitos, material de construção, autopeças…): finalizado no caixa com O + número. */
 		ORCAMENTOS: { precoCent: 900, testeDias: 7 },
+		/** Preço de cada usuário a mais (quantidade em tenant_modulos.quantidade). Sem teste grátis. */
+		USUARIOS: { precoCent: 990, testeDias: 0 },
 	},
 };
 
@@ -151,8 +156,11 @@ export const planoDe = (p: string | null | undefined) => tabela.planos[codigoPla
 /** NFC-e por mês da loja: a personalizada pela administração (tenants.nfce_mes_custom) ou a do plano. */
 export const franquiaNfce = (plano: string | null | undefined, custom?: number | null) => (codigoPlano(plano) === PLANO_GRATIS ? 0 : custom ?? planoDe(plano).nfceMes);
 
-/** Usuários ativos permitidos na loja: o personalizado pela administração (tenants.usuarios_custom) ou o do plano. */
-export const limiteUsuarios = (plano: string | null | undefined, custom?: number | null) => custom ?? planoDe(plano).usuarios;
+/**
+ * Usuários ativos permitidos na loja: o personalizado pela administração (tenants.usuarios_custom) ou o do plano,
+ * mais os usuários adicionais contratados (usuariosAdicionais).
+ */
+export const limiteUsuarios = (plano: string | null | undefined, custom?: number | null, adicionais = 0) => (custom ?? planoDe(plano).usuarios) + adicionais;
 
 /** Loja sem franquia de NFC-e: só bloqueia fora do modo Treino (no Treino as notas são fictícias). */
 export const emiteNfce = (plano: string | null | undefined, ambiente: string, custom?: number | null) => ambiente === "SANDBOX" || franquiaNfce(plano, custom) > 0;

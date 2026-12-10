@@ -1,7 +1,10 @@
 import { MSG_GRATIS_PRODUCAO, MSG_TESTE_PRODUCAO } from "../lib/cota-nfce";
 import { Hono } from "hono";
 import type { TenantDb } from "../lib/tenant-db";
-import { limiteUsuarios, planoDe } from "../lib/planos";
+import { limiteUsuarios, planoDe, tabelaPlanos } from "../lib/planos";
+import { SQL_USUARIOS_ADICIONAIS } from "../lib/modulos";
+
+const brlCent = (c: number) => `R$ ${(c / 100).toFixed(2).replace(".", ",")}`;
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { encryptSecret, hashSecret, uuid } from "../lib/crypto";
@@ -377,18 +380,22 @@ const userUpdateSchema = z.object({
 
 /** Usuários ativos não podem passar do limite do plano (criar ou reativar). */
 async function conferirLimiteUsuarios(tdb: TenantDb) {
-	const [t, n] = await Promise.all([
+	const [t, n, ad] = await Promise.all([
 		tdb.tenant<{ plano: string; usuarios_custom: number | null }>("plano, usuarios_custom"),
 		tdb.first<{ n: number }>("SELECT COUNT(*) AS n FROM users WHERE tenant_id = ?1 AND ativo = 1"),
+		tdb.first<{ n: number }>(SQL_USUARIOS_ADICIONAIS),
 	]);
 	const p = planoDe(t?.plano);
-	const limite = limiteUsuarios(t?.plano, t?.usuarios_custom);
+	const adicionais = ad?.n ?? 0;
+	const limite = limiteUsuarios(t?.plano, t?.usuarios_custom, adicionais);
 	if ((n?.n ?? 0) >= limite) {
+		const preco = brlCent(tabelaPlanos().modulos.USUARIOS.precoCent);
 		throw new HTTPException(409, {
 			message:
-				t?.usuarios_custom != null
-					? `Sua loja permite ${limite} usuários ativos. Desative um usuário ou fale com o suporte para cadastrar outro.`
-					: `O plano ${p.nome} permite ${limite} usuários ativos. Desative um usuário ou mude de plano para cadastrar outro.`,
+				(t?.usuarios_custom != null
+					? `Sua loja permite ${limite} usuários ativos.`
+					: `O plano ${p.nome}${adicionais ? ` com ${adicionais} usuário(s) adicional(is)` : ""} permite ${limite} usuários ativos.`) +
+				` Desative um usuário ou contrate mais um em engrenagem › Plano e adicionais › Usuário adicional (${preco}/mês por usuário).`,
 		});
 	}
 }
