@@ -12,6 +12,9 @@ export interface VendaLocal {
 	criadoEm: string;
 	customerDoc: string | null;
 	descontoCent: number;
+	/** Desconto da promoção por forma de pagamento. */
+	descontoPromoCent?: number;
+	promocaoId?: string | null;
 	pediuNota: boolean;
 	/** Cliente da venda (obrigatório no fiado). */
 	customerId?: string | null;
@@ -21,7 +24,7 @@ export interface VendaLocal {
 	orcamentoId?: string | null;
 	/** Comanda recebida sem internet pela cópia do caixa: hora dessa cópia. */
 	comandaCopiaEm?: string | null;
-	itens: { productId: string; qtdMilesimos: number; precoCent: number; descontoCent: number }[];
+	itens: { productId: string; qtdMilesimos: number; precoCent: number; descontoCent: number; descontoPromoCent?: number; promocaoId?: string | null }[];
 	pagamentos: { forma: "DINHEIRO" | "PIX" | "CREDITO" | "DEBITO" | "FIADO" | "VALE"; valorCent: number; trocoCent: number; valeId?: string; pixCobrancaId?: string }[];
 }
 

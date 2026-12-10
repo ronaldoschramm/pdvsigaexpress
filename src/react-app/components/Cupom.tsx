@@ -24,6 +24,8 @@ export interface CupomDados {
 	} | null;
 	/** Mensagem da loja (ex.: "Boas Festas!"), já filtrada pelo período de validade. */
 	mensagem?: string | null;
+	/** Quanto o cliente economizou (promoções e descontos): "Você economizou R$ X". */
+	economiaCent?: number;
 	/** Venda no fiado: cliente e quanto ele passa a dever (com linha para assinatura). */
 	fiado?: { cliente: string; saldoCent: number } | null;
 }
@@ -180,6 +182,13 @@ export default function Cupom({ dados: d, logo, id = "cupom" }: { dados: CupomDa
 						<span>{brl(d.fiado.saldoCent)}</span>
 					</div>
 					<div style={{ marginTop: "8mm", borderTop: "1px solid #000", ...centro }}>Assinatura do cliente</div>
+				</>
+			)}
+
+			{(d.economiaCent ?? 0) > 0 && (
+				<>
+					{linha}
+					<div style={{ ...centro, fontWeight: "bold" }}>Você economizou {brl(d.economiaCent!)}</div>
 				</>
 			)}
 

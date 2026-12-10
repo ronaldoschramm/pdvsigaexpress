@@ -5,6 +5,8 @@ import { z } from "zod";
 import type { AppEnv } from "../types";
 import { requireGerente } from "../middleware/auth";
 import { PRAZO_CANCELAMENTO_MIN } from "../durable/tenant-do";
+import { aplicarPromocoes, descontoPagamento, promocaoPagamento } from "../lib/promocoes";
+import { carregarPromocoes } from "./promocoes";
 
 const saleSchema = z.object({
 	id: z.string().uuid(), // gerado no aparelho
@@ -17,6 +19,9 @@ const saleSchema = z.object({
 		.optional()
 		.nullable(),
 	descontoCent: z.number().int().nonnegative().default(0),
+	/** Desconto da promoção por forma de pagamento (fora do limite de desconto do operador). */
+	descontoPromoCent: z.number().int().nonnegative().default(0),
+	promocaoId: z.string().optional().nullable(),
 	/** Cliente da venda (obrigatório quando há pagamento no fiado). */
 	customerId: z.string().uuid().optional().nullable(),
 	pediuNota: z.boolean().default(false),
@@ -33,6 +38,9 @@ const saleSchema = z.object({
 				qtdMilesimos: z.number().int().positive(),
 				precoCent: z.number().int().nonnegative(),
 				descontoCent: z.number().int().nonnegative().default(0),
+				/** Desconto de promoção do item (fora do limite de desconto do operador). */
+				descontoPromoCent: z.number().int().nonnegative().default(0),
+				promocaoId: z.string().optional().nullable(),
 			}),
 		)
 		.min(1),
@@ -54,7 +62,7 @@ type Sale = z.infer<typeof saleSchema>;
 
 const SEM_NFCE = "O plano da loja não emite NFC-e. Faça a venda como gerencial ou mude para um plano com NFC-e (engrenagem › Plano e adicionais).";
 
-const itemTotal = (i: Sale["itens"][number]) => Math.round((i.precoCent * i.qtdMilesimos) / 1000) - i.descontoCent;
+const itemTotal = (i: Sale["itens"][number]) => Math.round((i.precoCent * i.qtdMilesimos) / 1000) - i.descontoCent - i.descontoPromoCent;
 
 export const salesRoutes = new Hono<AppEnv>()
 	/**
@@ -90,7 +98,8 @@ export const salesRoutes = new Hono<AppEnv>()
 		const orcIds = [...new Set(body.sales.map((s) => s.orcamentoId).filter((x): x is string => !!x))];
 		const orcamentos = new Map(
 			orcIds.length
-				? (await tdb.all<{ id: string; desconto_cent: number }>("SELECT id, desconto_cent FROM orcamentos WHERE tenant_id = ?1 AND id IN (SELECT value FROM json_each(?2))", JSON.stringify(orcIds))).map((r) => [r.id, r.desconto_cent])
+				? (await tdb.all<{ id: string; desconto_cent: number }>(`SELECT o.id, o.desconto_cent + COALESCE((SELECT SUM(i.desconto_promo_cent) FROM orcamento_itens i WHERE i.tenant_id = o.tenant_id AND i.orcamento_id = o.id), 0) AS desconto_cent
+				   FROM orcamentos o WHERE o.tenant_id = ?1 AND o.id IN (SELECT value FROM json_each(?2))`, JSON.stringify(orcIds))).map((r) => [r.id, r.desconto_cent])
 				: [],
 		);
 
@@ -100,6 +109,12 @@ export const salesRoutes = new Hono<AppEnv>()
 				? (await tdb.all<{ id: string }>("SELECT id FROM vales WHERE tenant_id = ?1 AND cancelado_em IS NULL AND id IN (SELECT value FROM json_each(?2))", JSON.stringify(valeIds))).map((r) => r.id)
 				: [],
 		);
+
+		// Promoções: conferidas aqui pela hora da venda (inclusive as já desligadas, pois a venda pode ter sido feita sem internet).
+		// O que passar do que a promoção permite conta como desconto manual do operador.
+		const temPromo = body.sales.some((s) => s.descontoPromoCent > 0 || s.itens.some((i) => i.descontoPromoCent > 0));
+		const promocoes = temPromo ? (await carregarPromocoes(tdb, true)).map((p) => ({ ...p, ativo: true })) : [];
+		const idsPromo = new Set(promocoes.map((p) => p.id));
 
 		const stmts: D1PreparedStatement[] = [];
 		const result: { id: string; ok: boolean; erro?: string }[] = [];
@@ -115,14 +130,32 @@ export const salesRoutes = new Hono<AppEnv>()
 				continue;
 			}
 			const bruto = s.itens.reduce((acc, i) => acc + Math.round((i.precoCent * i.qtdMilesimos) / 1000), 0);
-			const total = s.itens.reduce((acc, i) => acc + itemTotal(i), 0) - s.descontoCent;
+			const total = s.itens.reduce((acc, i) => acc + itemTotal(i), 0) - s.descontoCent - s.descontoPromoCent;
 			if (s.itens.some((i) => itemTotal(i) <= 0) || total <= 0) {
 				result.push({ id: s.id, ok: false, erro: "Desconto maior ou igual ao valor do item/venda" });
 				continue;
 			}
-			const descontoPct = bruto ? ((bruto - total) / bruto) * 100 : 0;
+			// Quanto de promoção é aceito em cada item e no pagamento; só isso fica registrado como promoção
+			const aceitoItem = s.itens.map(() => 0);
+			let aceitoPag = 0;
+			if (temPromo) {
+				// Hora da venda e 15 min antes (pagamento demorado no fim de um happy hour, relógio do aparelho um pouco adiantado)
+				const agora = new Date(s.criadoEm);
+				const antes = new Date(agora.getTime() - 15 * 60e3);
+				const linhas = s.itens.map((i) => ({ productId: i.productId, qtdMilesimos: i.qtdMilesimos, precoCent: i.precoCent }));
+				const p1 = aplicarPromocoes(linhas, promocoes, agora), p2 = aplicarPromocoes(linhas, promocoes, antes);
+				s.itens.forEach((i, k) => (aceitoItem[k] = Math.min(i.descontoPromoCent, Math.max(p1[k].descontoCent, p2[k].descontoCent))));
+				if (s.descontoPromoCent > 0) {
+					const base = total + s.descontoPromoCent;
+					const formas = [...new Set(s.pagamentos.map((p) => p.forma))];
+					const pode = Math.max(descontoPagamento(promocaoPagamento(promocoes, formas, agora), base), descontoPagamento(promocaoPagamento(promocoes, formas, antes), base));
+					aceitoPag = Math.min(s.descontoPromoCent, pode);
+				}
+			}
+			const promoAceita = aceitoItem.reduce((a, v) => a + v, 0) + aceitoPag;
+			const descontoPct = bruto ? ((bruto - total - promoAceita) / bruto) * 100 : 0;
 			const aprovadoNoOrcamento = s.orcamentoId ? (orcamentos.get(s.orcamentoId) ?? -1) : -1;
-			if (descontoPct > c.get("auth").limiteDescontoPct + 1e-9 && bruto - total > aprovadoNoOrcamento) {
+			if (descontoPct > c.get("auth").limiteDescontoPct + 1e-9 && bruto - total - promoAceita > aprovadoNoOrcamento) {
 				result.push({ id: s.id, ok: false, erro: `Desconto de ${descontoPct.toFixed(1)}% acima do limite do operador` });
 				continue;
 			}
@@ -150,18 +183,22 @@ export const salesRoutes = new Hono<AppEnv>()
 			const status = s.tipo === "GERENCIAL" ? "GERENCIAL_CONCLUIDA" : "FISCAL_PENDENTE";
 			stmts.push(
 				tdb.prepare(
-					`INSERT OR IGNORE INTO sales (tenant_id, id, user_id, tipo, status, total_cent, desconto_cent, customer_doc, pediu_nota, criado_em, session_id, customer_id, orcamento_id)
+					`INSERT OR IGNORE INTO sales (tenant_id, id, user_id, tipo, status, total_cent, desconto_cent, customer_doc, pediu_nota, criado_em, session_id, customer_id, orcamento_id,
+					                              desconto_promo_cent, promocao_id)
 					 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
-					         (SELECT id FROM cash_sessions WHERE tenant_id = ?1 AND user_id = ?3 AND fechado_em IS NULL), ?11, ?12)`,
-					s.id, userId, s.tipo, status, total, s.descontoCent, s.customerDoc ?? null, s.pediuNota ? 1 : 0, s.criadoEm, s.customerId ?? null,
+					         (SELECT id FROM cash_sessions WHERE tenant_id = ?1 AND user_id = ?3 AND fechado_em IS NULL), ?11, ?12, ?13, ?14)`,
+					s.id, userId, s.tipo, status, total, s.descontoCent + s.descontoPromoCent, s.customerDoc ?? null, s.pediuNota ? 1 : 0, s.criadoEm, s.customerId ?? null,
 					s.orcamentoId && orcamentos.has(s.orcamentoId) ? s.orcamentoId : null,
+					aceitoPag, aceitoPag && s.promocaoId && idsPromo.has(s.promocaoId) ? s.promocaoId : null,
 				),
 				...s.itens.map((i, n) => {
 					const p = byId.get(i.productId)!;
 					return tdb.prepare(
-						`INSERT OR IGNORE INTO sale_items (tenant_id, sale_id, seq, product_id, descricao, qtd_milesimos, preco_cent, desconto_cent, unidade, ncm, cfop, csosn_cst)
-						 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`,
-						s.id, n + 1, p.id, p.descricao, i.qtdMilesimos, i.precoCent, i.descontoCent, p.unidade, p.ncm, p.cfop ?? "5102", p.csosn_cst ?? "102",
+						`INSERT OR IGNORE INTO sale_items (tenant_id, sale_id, seq, product_id, descricao, qtd_milesimos, preco_cent, desconto_cent, unidade, ncm, cfop, csosn_cst,
+						                                   desconto_promo_cent, promocao_id)
+						 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)`,
+						s.id, n + 1, p.id, p.descricao, i.qtdMilesimos, i.precoCent, i.descontoCent + i.descontoPromoCent, p.unidade, p.ncm, p.cfop ?? "5102", p.csosn_cst ?? "102",
+						aceitoItem[n], aceitoItem[n] && i.promocaoId && idsPromo.has(i.promocaoId) ? i.promocaoId : null,
 					);
 				}),
 				...s.pagamentos.map((p, n) =>

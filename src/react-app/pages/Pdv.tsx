@@ -13,6 +13,7 @@ import UltimasVendas from "../components/UltimasVendas";
 import Troca, { ComprovanteTroca, type ResultadoTroca } from "../components/Troca";
 import { agruparGrades, EscolherGrade, faixaPreco } from "../components/Grade";
 import { caixaAtual } from "../lib/estado";
+import { aplicarPromocoes, descontoPagamento, descreverPromocao, promocaoPagamento, usePromocoes, vigente, type Promocao } from "../lib/promocoes";
 import { normalizarChavePix } from "../lib/pix";
 import { CobrancaPix, CobrancaPixAuto, EnviarWhatsApp } from "../components/PixWhats";
 import { useClientes, disponivel, type Cliente } from "../lib/clientes";
@@ -23,8 +24,18 @@ interface ItemCarrinho {
 	product: Product;
 	qtdMilesimos: number;
 	precoCent: number;
+	/** Desconto manual (F4), dentro do limite do operador. */
 	descontoCent: number;
+	/** Desconto de promoção (calculado sozinho; fora do limite do operador). */
+	promoCent?: number;
+	promocaoId?: string | null;
+	promoNome?: string | null;
+	/** Preço combinado no orçamento (dentro da validade): a promoção é a do orçamento, não a de hoje. */
+	fixo?: boolean;
 }
+
+/** Desconto por forma de pagamento escolhido no pagamento (pago tudo nas formas da promoção). */
+interface PromoPagamento { descontoCent: number; promocaoId: string; nome: string }
 
 type Forma = VendaLocal["pagamentos"][number]["forma"];
 const FORMAS: { forma: Forma; rotulo: string; tecla: string }[] = [
@@ -40,7 +51,7 @@ interface ItemCopia { product_id: string; descricao: string; unidade: string; qt
 interface CopiaComandas { agora: string; comandas: { id: string; numero: number; nome: string | null; itens: ItemCopia[] }[] }
 
 const brutoItem = (i: ItemCarrinho) => Math.round((i.precoCent * i.qtdMilesimos) / 1000);
-const subtotalItem = (i: ItemCarrinho) => brutoItem(i) - i.descontoCent;
+const subtotalItem = (i: ItemCarrinho) => brutoItem(i) - i.descontoCent - (i.promoCent ?? 0);
 const fmtQtd = (m: number, un: string) => (un === "UN" || un === "CX" || un === "PC" ? String(m / 1000) : (m / 1000).toFixed(3).replace(".", ","));
 
 /** Catálogo guardado no aparelho (IndexedDB) + sincronização incremental (?since=). Funciona sem internet. */
@@ -71,6 +82,7 @@ function useCatalogo(tenantId: string) {
 export default function Pdv({ me }: { me: Me }) {
 	const tenantId = me.tenant.id;
 	const { produtos, atualizar: atualizarCatalogo } = useCatalogo(tenantId);
+	const { promocoes, agora } = usePromocoes(tenantId);
 	const logo = useLogoLoja(tenantId, me.tenant.logo_versao);
 	const logoTela = useLogoLoja(tenantId, me.tenant.logo_versao, "tela");
 	const semNota = semNfce(me.tenant);
@@ -146,6 +158,24 @@ export default function Pdv({ me }: { me: Me }) {
 	const buscaRef = useRef<HTMLInputElement>(null);
 
 	const total = useMemo(() => carrinho.reduce((a, i) => a + subtotalItem(i), 0) - descontoCent, [carrinho, descontoCent]);
+	/** Promoções: refeitas a cada mudança no carrinho e a cada 30 s (promoção por horário). Não se somam: vale a melhor para o cliente. */
+	useEffect(() => {
+		setCarrinho((c) => {
+			if (!c.length) return c;
+			const r = aplicarPromocoes(
+				c.map((i) => ({ productId: i.product.id, qtdMilesimos: i.qtdMilesimos, precoCent: i.precoCent, descontoCent: i.descontoCent, fixo: i.fixo })),
+				promocoes,
+				agora,
+			);
+			let mudou = false;
+			const novo = c.map((i, k) => {
+				if (i.fixo || ((i.promoCent ?? 0) === r[k].descontoCent && (i.promocaoId ?? null) === r[k].promocaoId)) return i;
+				mudou = true;
+				return { ...i, promoCent: r[k].descontoCent, promocaoId: r[k].promocaoId, promoNome: r[k].nome };
+			});
+			return mudou ? novo : c;
+		});
+	}, [carrinho, promocoes, agora]);
 	/** Combinações de cada grade (tamanho/cor), para o caixa mostrar o modelo uma vez e abrir a escolha. */
 	const grades = useMemo(() => {
 		const m = new Map<string, Product[]>();
@@ -290,7 +320,7 @@ export default function Pdv({ me }: { me: Me }) {
 		try {
 			const r = await api<{
 				id: string; numero: number; cliente_nome: string | null; cliente_doc: string | null; customer_id: string | null; desconto_cent: number; vencido: boolean; removidos?: number;
-				itens: { product_id: string; descricao: string; unidade: string; qtd_milesimos: number; preco_cent: number }[];
+				itens: { product_id: string; descricao: string; unidade: string; qtd_milesimos: number; preco_cent: number; desconto_promo_cent?: number; promocao_id?: string | null }[];
 			}>("/orcamentos/caixa", { method: "POST", body: { numero } });
 			const porId = new Map(produtos.map((p) => [p.id, p]));
 			setCarrinho(
@@ -299,6 +329,8 @@ export default function Pdv({ me }: { me: Me }) {
 					qtdMilesimos: i.qtd_milesimos,
 					precoCent: i.preco_cent,
 					descontoCent: 0,
+					// Dentro da validade vale a promoção do dia do orçamento; vencido, as de hoje
+					...(r.vencido ? {} : { fixo: true, promoCent: i.desconto_promo_cent ?? 0, promocaoId: i.promocao_id ?? null, promoNome: i.desconto_promo_cent ? "promoção do orçamento" : null }),
 				})),
 			);
 			setDescontoCent(r.desconto_cent);
@@ -332,7 +364,8 @@ export default function Pdv({ me }: { me: Me }) {
 		setBusca("");
 	}
 
-	async function finalizar(tipo: "GERENCIAL" | "FISCAL", pagamentos: VendaLocal["pagamentos"], cliente: Cliente | null = null) {
+	async function finalizar(tipo: "GERENCIAL" | "FISCAL", pagamentos: VendaLocal["pagamentos"], cliente: Cliente | null = null, promoPag: PromoPagamento | null = null) {
+		const descPag = promoPag?.descontoCent ?? 0;
 		const noFiado = pagamentos.filter((p) => p.forma === "FIADO").reduce((a, p) => a + p.valorCent, 0);
 		const venda: VendaLocal = {
 			id: crypto.randomUUID(),
@@ -341,11 +374,16 @@ export default function Pdv({ me }: { me: Me }) {
 			customerDoc: cpf || cliente?.documento || null,
 			customerId: cliente?.id ?? orcamento?.customerId ?? null,
 			descontoCent,
+			descontoPromoCent: descPag,
+			promocaoId: promoPag?.promocaoId ?? null,
 			pediuNota: false,
 			comandaId: comanda?.id ?? null,
 			comandaCopiaEm: comanda?.copiaEm ?? null,
 			orcamentoId: orcamento?.id ?? null,
-			itens: carrinho.map((i) => ({ productId: i.product.id, qtdMilesimos: i.qtdMilesimos, precoCent: i.precoCent, descontoCent: i.descontoCent })),
+			itens: carrinho.map((i) => ({
+				productId: i.product.id, qtdMilesimos: i.qtdMilesimos, precoCent: i.precoCent, descontoCent: i.descontoCent,
+				descontoPromoCent: i.promoCent ?? 0, promocaoId: i.promoCent ? (i.promocaoId ?? null) : null,
+			})),
 			pagamentos,
 		};
 		try {
@@ -357,8 +395,9 @@ export default function Pdv({ me }: { me: Me }) {
 		const dadosCupom: CupomDados = {
 			...cabecalhoLoja(me.tenant),
 			itens: carrinho.map((i) => ({ descricao: i.product.descricao, qtd: fmtQtd(i.qtdMilesimos, i.product.unidade), un: i.product.unidade, unit: i.precoCent, total: subtotalItem(i) })),
-			descontoCent,
-			totalCent: total,
+			descontoCent: descontoCent + descPag,
+			totalCent: total - descPag,
+			economiaCent: carrinho.reduce((a, i) => a + brutoItem(i), 0) - (total - descPag),
 			pagamentos,
 			cpf: venda.customerDoc,
 			fiscal: null,
@@ -519,6 +558,7 @@ export default function Pdv({ me }: { me: Me }) {
 	const ultimo = carrinho.length ? carrinho[sel >= 0 ? sel : carrinho.length - 1] : null;
 	const brutoVenda = carrinho.reduce((a, i) => a + brutoItem(i), 0);
 	const descontoItens = carrinho.reduce((a, i) => a + i.descontoCent, 0);
+	const promoVenda = carrinho.reduce((a, i) => a + (i.promoCent ?? 0), 0);
 	const qtdVolumes = carrinho.reduce((a, i) => a + (["UN", "CX", "PC"].includes(i.product.unidade) ? i.qtdMilesimos / 1000 : 1), 0);
 	const vazio = carrinho.length === 0;
 
@@ -596,6 +636,7 @@ export default function Pdv({ me }: { me: Me }) {
 								<div className="truncate text-2xl font-semibold">{ultimo.product.descricao}</div>
 								<div className="mt-1 text-slate-500 tabular-nums">
 									{fmtQtd(ultimo.qtdMilesimos, ultimo.product.unidade)} {ultimo.product.unidade} × {brl(ultimo.precoCent)}
+									{(ultimo.promoCent ?? 0) > 0 && <span className="ml-2 font-medium text-orange-600">promoção − {brl(ultimo.promoCent!)}</span>}
 									{ultimo.descontoCent > 0 && <span className="ml-2 text-emerald-600">− {brl(ultimo.descontoCent)}</span>}
 								</div>
 							</div>
@@ -667,6 +708,11 @@ export default function Pdv({ me }: { me: Me }) {
 									<span className="text-xs text-slate-400">
 										<span className="sm:hidden">{fmtQtd(i.qtdMilesimos, i.product.unidade)} {i.product.unidade} × {brl(i.precoCent)} </span>
 										<span className="hidden sm:inline">{i.product.codigo ?? i.product.ean ?? ""}</span>
+										{(i.promoCent ?? 0) > 0 && (
+											<span className="ml-2 rounded-full bg-orange-100 px-2 py-0.5 font-medium text-orange-700" title={i.promoNome ?? undefined}>
+												promoção − {brl(i.promoCent!)}
+											</span>
+										)}
 										{i.descontoCent > 0 && <span className="ml-2 rounded-full bg-emerald-100 px-2 py-0.5 font-medium text-emerald-700">desconto {brl(i.descontoCent)}</span>}
 									</span>
 								</span>
@@ -716,6 +762,7 @@ export default function Pdv({ me }: { me: Me }) {
 					<div className="hidden space-y-1.5 text-sm lg:block lg:muitobaixa:hidden">
 						<Linha rotulo="Itens" valor={`${carrinho.length} ${carrinho.length === 1 ? "item" : "itens"} · ${Number(qtdVolumes.toFixed(3)).toLocaleString("pt-BR")} vol.`} />
 						<Linha rotulo="Subtotal" valor={brl(brutoVenda)} />
+						{promoVenda > 0 && <Linha rotulo="Promoções" valor={`− ${brl(promoVenda)}`} destaque />}
 						{descontoItens + descontoCent > 0 && <Linha rotulo="Descontos" valor={`− ${brl(descontoItens + descontoCent)}`} destaque />}
 					</div>
 					<div className="flex items-end justify-between gap-3 lg:mt-4 lg:block lg:border-t lg:border-white/10 lg:pt-4 lg:baixa:mt-2 lg:baixa:pt-2 lg:muitobaixa:mt-0 lg:muitobaixa:border-0 lg:muitobaixa:pt-0">
@@ -723,6 +770,7 @@ export default function Pdv({ me }: { me: Me }) {
 							<div className="text-xs font-medium uppercase tracking-[0.2em] text-emerald-300/80">Total a pagar</div>
 							<div className="text-xs text-slate-400 lg:hidden">
 								{carrinho.length} {carrinho.length === 1 ? "item" : "itens"}
+								{promoVenda > 0 && ` · promoção ${brl(promoVenda)}`}
 								{descontoItens + descontoCent > 0 && ` · desconto ${brl(descontoItens + descontoCent)}`}
 							</div>
 						</div>
@@ -873,14 +921,16 @@ export default function Pdv({ me }: { me: Me }) {
 				<Pagamento
 					tipo={modal.pagar}
 					total={total}
+					promocoes={promocoes}
+					agora={agora}
 					pix={pix}
 					pixAuto={!!me.tenant.pix_auto && navigator.onLine}
 					clientes={clientes}
 					valeSugerido={valeSugerido}
 					onNovoCliente={guardarCliente}
-					onConfirmar={(p, cli) => {
+					onConfirmar={(p, cli, promo) => {
 						if (p.some((x) => x.forma === "VALE")) setValeSugerido("");
-						finalizar(modal.pagar, p, cli);
+						finalizar(modal.pagar, p, cli, promo);
 					}}
 				/>
 			)}
@@ -1051,7 +1101,7 @@ function Desconto({
 	const [alvo, setAlvo] = useState<number | "total">(sel >= 0 ? sel : "total");
 	const [v, setV] = useState("");
 	const brutoVenda = carrinho.reduce((a, i) => a + brutoItem(i), 0);
-	const base = alvo === "total" ? carrinho.reduce((a, i) => a + subtotalItem(i), 0) : brutoItem(carrinho[alvo]);
+	const base = alvo === "total" ? carrinho.reduce((a, i) => a + subtotalItem(i), 0) : brutoItem(carrinho[alvo]) - (carrinho[alvo].promoCent ?? 0);
 	const atual = alvo === "total" ? descontoTotalCent : carrinho[alvo].descontoCent;
 
 	const texto = v.trim();
@@ -1127,14 +1177,23 @@ function Prompt({ titulo, atalho, inicial, teclado = "text", onOk }: { titulo: s
 }
 
 function Pagamento({
-	tipo, total, pix, pixAuto = false, clientes, valeSugerido = "", onNovoCliente, onConfirmar,
+	tipo, total: base, promocoes, agora, pix, pixAuto = false, clientes, valeSugerido = "", onNovoCliente, onConfirmar,
 }: {
-	tipo: "GERENCIAL" | "FISCAL"; total: number; pix: { chave: string; nome: string; cidade: string } | null;
+	/** total: valor da venda antes do desconto por forma de pagamento. */
+	tipo: "GERENCIAL" | "FISCAL"; total: number; promocoes: Promocao[]; agora: Date; pix: { chave: string; nome: string; cidade: string } | null;
 	/** Pix com confirmação automática (Asaas da loja, liberado pela administração). */
 	pixAuto?: boolean;
 	clientes: Cliente[]; valeSugerido?: string; onNovoCliente: (c: Cliente) => void;
-	onConfirmar: (p: VendaLocal["pagamentos"], cliente: Cliente | null) => void;
+	onConfirmar: (p: VendaLocal["pagamentos"], cliente: Cliente | null, promo: PromoPagamento | null) => void;
 }) {
+	/** Promoção por forma de pagamento: só vale com a venda paga inteira nas formas dela. */
+	const promoDe = (formas: Forma[]): PromoPagamento | null => {
+		const p = promocaoPagamento(promocoes, [...new Set(formas)], agora);
+		const d = descontoPagamento(p, base);
+		return p && d > 0 ? { descontoCent: d, promocaoId: p.id, nome: p.nome } : null;
+	};
+	const totalPara = (formas: Forma[]) => base - (promoDe(formas)?.descontoCent ?? 0);
+	const promoPagto = promocoes.filter((p) => p.tipo === "PAGAMENTO" && vigente(p, agora));
 	/** Cliente do fiado; escolhendo: lista aberta; novo: cadastro rápido. */
 	const [cliente, setCliente] = useState<Cliente | null>(null);
 	const [escolhendo, setEscolhendo] = useState<false | "lista" | { novo: string }>(false);
@@ -1172,8 +1231,15 @@ function Pagamento({
 		}
 	}
 	const pago = pags.reduce((a, p) => a + p.valorCent, 0);
+	const promoAtual = promoDe([...pags.map((p) => p.forma), forma]);
+	const total = base - (promoAtual?.descontoCent ?? 0);
 	const falta = Math.max(total - pago, 0);
 	const [valor, setValor] = useState((total / 100).toFixed(2).replace(".", ","));
+	/** O operador digitou o valor: trocar a forma não mexe mais no campo. */
+	const [editado, setEditado] = useState(false);
+	useEffect(() => {
+		if (!editado) setValor((falta / 100).toFixed(2).replace(".", ","));
+	}, [falta]); // eslint-disable-line react-hooks/exhaustive-deps
 	const ref = useRef<HTMLInputElement>(null);
 
 	function adicionar(pixRecebido = false, cli: Cliente | null = cliente, pixCobrancaId?: string) {
@@ -1201,9 +1267,10 @@ function Pagamento({
 		setCobranca(null);
 		const novos = [...pags, { forma, valorCent: v, ...(forma === "VALE" && vale ? { valeId: vale.id } : {}), ...(pixCobrancaId ? { pixCobrancaId } : {}) }];
 		const novoPago = pago + v;
-		if (novoPago >= total) {
+		const totalFim = totalPara(novos.map((p) => p.forma));
+		if (novoPago >= totalFim) {
 			// troco sai do último pagamento em dinheiro
-			let troco = novoPago - total;
+			let troco = novoPago - totalFim;
 			const final = novos.map((p) => ({ ...p, trocoCent: 0 }));
 			for (let i = final.length - 1; i >= 0 && troco > 0; i--) {
 				if (final[i].forma === "DINHEIRO") {
@@ -1211,10 +1278,11 @@ function Pagamento({
 					troco = 0;
 				}
 			}
-			onConfirmar(final, final.some((p) => p.forma === "FIADO") ? cli : null);
+			onConfirmar(final, final.some((p) => p.forma === "FIADO") ? cli : null, promoDe(novos.map((p) => p.forma)));
 		} else {
 			setPags(novos);
-			setValor(((total - novoPago) / 100).toFixed(2).replace(".", ","));
+			setEditado(false);
+			setValor(((totalFim - novoPago) / 100).toFixed(2).replace(".", ","));
 			ref.current?.select();
 		}
 	}
@@ -1278,6 +1346,17 @@ function Pagamento({
 				</div>
 				{pags.length > 0 && <div className="text-right text-sm text-slate-400 tabular-nums">de {brl(total)}</div>}
 			</div>
+			{promoAtual ? (
+				<p className="mt-2 rounded-xl bg-orange-50 px-3 py-2 text-sm text-orange-900 ring-1 ring-orange-200">
+					<b>{promoAtual.nome}:</b> desconto de {brl(promoAtual.descontoCent)} (de {brl(base)} por {brl(total)}). Vale com a venda paga toda nesta forma.
+				</p>
+			) : (
+				promoPagto.length > 0 && (
+					<p className="mt-2 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-600">
+						Promoção: {promoPagto.map((p) => descreverPromocao(p, brl)).join(" · ")} (pagando a venda toda assim).
+					</p>
+				)
+			)}
 			<div className="mt-4 grid grid-cols-3 gap-2 sm:grid-cols-6">
 				{FORMAS.map((f) => (
 					<button
@@ -1306,7 +1385,7 @@ function Pagamento({
 				enterKeyHint="done"
 				onFocus={(e) => e.target.select()}
 				value={valor}
-				onChange={(e) => setValor(e.target.value)}
+				onChange={(e) => (setValor(e.target.value), setEditado(true))}
 				onKeyDown={(e) => {
 					const f = FORMAS.find((x) => x.tecla === e.key.toUpperCase());
 					if (f && !e.ctrlKey) {

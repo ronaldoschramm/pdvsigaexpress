@@ -3,6 +3,8 @@ import LeitorCamera, { cameraDisponivel } from "../components/LeitorCamera";
 import ImportarProdutos from "../components/ImportarProdutos";
 import { agruparGrades, EditarGrade, faixaPreco, NovaGrade } from "../components/Grade";
 import { api, brl, parseCent, parseQtd, type Product } from "../lib/api";
+import { momentoBrasilia, type Promocao } from "../lib/promocoes";
+import Promocoes from "./Promocoes";
 
 interface Perfil {
 	id: string;
@@ -12,7 +14,47 @@ interface Perfil {
 
 const input = "rounded border border-slate-300 px-3 py-2 focus:border-slate-900 focus:outline-none";
 
+/** Produtos e, na outra aba, as promoções. */
 export default function Produtos() {
+	const [aba, setAba] = useState<"produtos" | "promocoes">("produtos");
+	return (
+		<div className="flex h-full flex-col">
+			<div className="flex shrink-0 gap-1 px-2 pt-2 sm:px-3 sm:pt-3">
+				{(["produtos", "promocoes"] as const).map((a) => (
+					<button
+						key={a}
+						onClick={() => setAba(a)}
+						className={`rounded-lg px-4 py-1.5 text-sm font-medium ${aba === a ? "bg-white text-slate-900 shadow" : "text-slate-500 hover:bg-white/60"}`}
+					>
+						{a === "produtos" ? "Produtos" : "Promoções"}
+					</button>
+				))}
+			</div>
+			<div className="min-h-0 flex-1">{aba === "produtos" ? <ListaProdutos /> : <Promocoes />}</div>
+		</div>
+	);
+}
+
+/** "Em promoção até 31/12" para cada produto com promoção ligada e não encerrada. */
+function usePromoProdutos() {
+	const [m, setM] = useState(new Map<string, string>());
+	useEffect(() => {
+		const hoje = momentoBrasilia(new Date()).dia;
+		api<{ promocoes: Promocao[] }>("/promocoes")
+			.then((r) => {
+				const mapa = new Map<string, string>();
+				for (const p of r.promocoes)
+					if (p.ativo && (!p.fim || p.fim >= hoje))
+						for (const id of p.produtos) mapa.set(id, p.fim ? `Em promoção até ${p.fim.split("-").reverse().slice(0, 2).join("/")}` : "Em promoção");
+				setM(mapa);
+			})
+			.catch(() => undefined);
+	}, []);
+	return m;
+}
+
+function ListaProdutos() {
+	const promo = usePromoProdutos();
 	const [lista, setLista] = useState<Product[]>([]);
 	const [perfis, setPerfis] = useState<Perfil[]>([]);
 	const [editando, setEditando] = useState<Product | null>(null);
@@ -119,6 +161,7 @@ export default function Produtos() {
 									<td className="px-3 py-2">
 										{p.favorito ? "★ " : ""}
 										{p.descricao}
+										{promo.has(p.id) && <span className="ml-2 rounded-full bg-orange-100 px-2 py-0.5 text-xs font-medium text-orange-700">{promo.get(p.id)}</span>}
 									</td>
 									<td className="font-mono text-xs">{p.codigo ?? p.ean}</td>
 									<td className="hidden font-mono text-xs sm:table-cell">{p.ncm}</td>

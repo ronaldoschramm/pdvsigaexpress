@@ -3,12 +3,13 @@ import { api, brl, parseCent, parseQtd, type Me, type Product } from "../lib/api
 import { cabecalhoLoja } from "../lib/cupomLoja";
 import { filtrarClientes, telFmt, type Cliente } from "../lib/clientes";
 import { papelAtual } from "../lib/impressao";
+import { aplicarPromocoes, usePromocoes } from "../lib/promocoes";
 
 /**
  * Orçamento / pré-venda (todos os planos): o vendedor monta com os preços do dia, manda pelo WhatsApp ou imprime,
  * e o caixa finaliza digitando O + número. Não reserva estoque.
  */
-interface Item { product_id: string; descricao: string; unidade: string; qtd_milesimos: number; preco_cent: number }
+interface Item { product_id: string; descricao: string; unidade: string; qtd_milesimos: number; preco_cent: number; desconto_promo_cent?: number }
 interface Orcamento {
 	id: string; numero: number; status: "ABERTO" | "VENDIDO" | "CANCELADO"; vencido: boolean; customer_id: string | null;
 	cliente_nome: string | null; cliente_telefone: string | null; cliente_doc: string | null; validade: string; observacao: string | null;
@@ -21,7 +22,9 @@ const btn = "rounded-xl px-4 py-2.5 font-semibold disabled:opacity-50";
 const dataBr = (d: string) => d.slice(0, 10).split("-").reverse().join("/");
 const fracionado = (un: string) => !["UN", "CX", "PC"].includes(un);
 const qtdFmt = (m: number, un: string) => (m / 1000).toLocaleString("pt-BR", { minimumFractionDigits: fracionado(un) ? 3 : 0, maximumFractionDigits: 3 });
-const valorItem = (i: Item) => Math.round((i.preco_cent * i.qtd_milesimos) / 1000);
+/** Valor do item já com a promoção do dia do orçamento. */
+const valorItem = (i: Item) => Math.round((i.preco_cent * i.qtd_milesimos) / 1000) - (i.desconto_promo_cent ?? 0);
+const promoTxt = (i: Item) => (i.desconto_promo_cent ? ` (promoção −${brl(i.desconto_promo_cent)})` : "");
 const so = (s: string | null | undefined) => (s ?? "").replace(/\D/g, "");
 
 export default function Orcamentos({ me }: { me: Me }) {
@@ -202,7 +205,18 @@ function Editor({ me, inicial, validadePadrao, onFechar }: { me: Me; inicial: Or
 		buscaRef.current?.focus();
 	}
 
-	const bruto = itens.reduce((a, i) => a + valorItem(i), 0);
+	// Promoções de hoje: prévia enquanto monta (ao salvar, o servidor confirma); orçamento salvo mostra as dele
+	const { promocoes, agora } = usePromocoes(me.tenant.id);
+	const itensVer = useMemo(
+		() =>
+			orc && !alterado
+				? itens
+				: ((r) => itens.map((i, k) => ({ ...i, desconto_promo_cent: r[k].descontoCent })))(
+						aplicarPromocoes(itens.map((i) => ({ productId: i.product_id, qtdMilesimos: i.qtd_milesimos, precoCent: i.preco_cent })), promocoes, agora),
+					),
+		[itens, orc, alterado, promocoes, agora],
+	);
+	const bruto = itensVer.reduce((a, i) => a + valorItem(i), 0);
 	const descCent = desconto.trim() ? parseCent(desconto) : 0;
 	const total = bruto - (Number.isFinite(descCent) ? descCent : 0);
 
@@ -303,9 +317,12 @@ function Editor({ me, inicial, validadePadrao, onFechar }: { me: Me; inicial: Or
 									</tr>
 								</thead>
 								<tbody className="divide-y divide-slate-100">
-									{itens.map((i, n) => (
+									{itensVer.map((i, n) => (
 										<tr key={i.product_id}>
-											<td className="py-2 font-medium">{i.descricao}</td>
+											<td className="py-2 font-medium">
+												{i.descricao}
+												{(i.desconto_promo_cent ?? 0) > 0 && <span className="ml-2 rounded-full bg-orange-100 px-2 py-0.5 text-xs font-medium text-orange-700">promoção − {brl(i.desconto_promo_cent!)}</span>}
+											</td>
 											<td className="py-2 text-right">
 												{editavel ? (
 													<CampoQtd
@@ -446,7 +463,7 @@ function CampoQtd({ valor, unidade, onChange }: { valor: number; unidade: string
 
 function textoOrcamento(me: Me, o: Orcamento, itens: Item[]) {
 	const loja = me.tenant.nome_fantasia || me.tenant.razao_social;
-	const linhas = itens.map((i) => `• ${qtdFmt(i.qtd_milesimos, i.unidade)} ${i.unidade} ${i.descricao}: ${brl(valorItem(i))}`);
+	const linhas = itens.map((i) => `• ${qtdFmt(i.qtd_milesimos, i.unidade)} ${i.unidade} ${i.descricao}: ${brl(valorItem(i))}${promoTxt(i)}`);
 	return [
 		`*${loja}*`,
 		`Orçamento nº ${o.numero}${o.cliente_nome ? ` para ${o.cliente_nome}` : ""}`,
@@ -477,8 +494,8 @@ function imprimir(me: Me, o: Orcamento, itens: Item[]) {
 	const linhas = itens
 		.map((i) =>
 			bobina
-				? `<tr><td>${esc(i.descricao)}<br>${qtdFmt(i.qtd_milesimos, i.unidade)} ${esc(i.unidade)} x ${brl(i.preco_cent)}</td><td class="r">${brl(valorItem(i))}</td></tr>`
-				: `<tr><td>${esc(i.descricao)}</td><td class="r">${qtdFmt(i.qtd_milesimos, i.unidade)} ${esc(i.unidade)}</td><td class="r">${brl(i.preco_cent)}</td><td class="r">${brl(valorItem(i))}</td></tr>`,
+				? `<tr><td>${esc(i.descricao)}${promoTxt(i)}<br>${qtdFmt(i.qtd_milesimos, i.unidade)} ${esc(i.unidade)} x ${brl(i.preco_cent)}</td><td class="r">${brl(valorItem(i))}</td></tr>`
+				: `<tr><td>${esc(i.descricao)}${promoTxt(i)}</td><td class="r">${qtdFmt(i.qtd_milesimos, i.unidade)} ${esc(i.unidade)}</td><td class="r">${brl(i.preco_cent)}</td><td class="r">${brl(valorItem(i))}</td></tr>`,
 		)
 		.join("");
 	const w = window.open("", "_blank");

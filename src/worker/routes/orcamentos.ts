@@ -6,6 +6,8 @@ import { uuid } from "../lib/crypto";
 import { hojeBrasilia } from "../lib/cobranca";
 import type { TenantDb } from "../lib/tenant-db";
 import { requireModulo } from "../lib/modulos";
+import { aplicarPromocoes } from "../lib/promocoes";
+import { carregarPromocoes } from "./promocoes";
 
 /**
  * Orçamento / pré-venda (adicional Orçamentos). O vendedor monta com os preços do dia, manda ao cliente
@@ -33,7 +35,7 @@ interface Orc {
 	validade: string; observacao: string | null; desconto_cent: number; total_cent: number; user_id: string; sale_id: string | null; vendido_em: string | null;
 	cancelado_em: string | null; criado_em: string; atualizado_em: string; vendedor?: string | null;
 }
-interface Item { seq: number; product_id: string; descricao: string; unidade: string; qtd_milesimos: number; preco_cent: number }
+interface Item { seq: number; product_id: string; descricao: string; unidade: string; qtd_milesimos: number; preco_cent: number; desconto_promo_cent: number; promocao_id: string | null }
 
 const valorItem = (i: { preco_cent: number; qtd_milesimos: number }) => Math.round((i.preco_cent * i.qtd_milesimos) / 1000);
 
@@ -50,10 +52,18 @@ async function montar(tdb: TenantDb, d: z.infer<typeof corpo>, limitePct: number
 	if (falta) throw new HTTPException(422, { message: "Um dos produtos não existe mais ou foi desativado. Tire-o do orçamento." });
 	const itens: Item[] = d.itens.map((i, n) => {
 		const p = prods.get(i.productId)!;
-		return { seq: n + 1, product_id: p.id, descricao: p.descricao, unidade: p.unidade, qtd_milesimos: i.qtdMilesimos, preco_cent: p.preco_cent };
+		return { seq: n + 1, product_id: p.id, descricao: p.descricao, unidade: p.unidade, qtd_milesimos: i.qtdMilesimos, preco_cent: p.preco_cent, desconto_promo_cent: 0, promocao_id: null };
 	});
+	// Promoções de hoje entram no orçamento e valem até a validade dele (fora do limite de desconto de quem faz)
+	const promos = (await carregarPromocoes(tdb)).filter((p) => p.ativo);
+	if (promos.length)
+		aplicarPromocoes(itens.map((i) => ({ productId: i.product_id, qtdMilesimos: i.qtd_milesimos, precoCent: i.preco_cent })), promos, new Date()).forEach((r, k) => {
+			itens[k].desconto_promo_cent = r.descontoCent;
+			itens[k].promocao_id = r.promocaoId;
+		});
+	const promo = itens.reduce((a, i) => a + i.desconto_promo_cent, 0);
 	const bruto = itens.reduce((a, i) => a + valorItem(i), 0);
-	if (d.descontoCent >= bruto) throw new HTTPException(422, { message: "Desconto maior ou igual ao valor do orçamento" });
+	if (d.descontoCent >= bruto - promo) throw new HTTPException(422, { message: "Desconto maior ou igual ao valor do orçamento" });
 	if (bruto && (d.descontoCent / bruto) * 100 > limitePct + 1e-9)
 		throw new HTTPException(422, { message: `Desconto de ${((d.descontoCent / bruto) * 100).toFixed(1)}% acima do seu limite (${limitePct}%)` });
 	let cliente = { id: null as string | null, nome: d.clienteNome || null, telefone: soDigitos(d.clienteTelefone), doc: soDigitos(d.clienteDoc) };
@@ -65,14 +75,14 @@ async function montar(tdb: TenantDb, d: z.infer<typeof corpo>, limitePct: number
 		cliente = { id: c.id, nome: c.nome, telefone: cliente.telefone ?? c.telefone, doc: cliente.doc ?? c.documento };
 	}
 	if (cliente.doc && ![11, 14].includes(cliente.doc.length)) throw new HTTPException(422, { message: "CPF ou CNPJ do cliente incompleto" });
-	return { itens, total: bruto - d.descontoCent, cliente };
+	return { itens, total: bruto - promo - d.descontoCent, cliente };
 }
 
 const inserirItens = (tdb: TenantDb, id: string, itens: Item[]) =>
 	itens.map((i) =>
 		tdb.prepare(
-			"INSERT INTO orcamento_itens (tenant_id, orcamento_id, seq, product_id, descricao, unidade, qtd_milesimos, preco_cent) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-			id, i.seq, i.product_id, i.descricao, i.unidade, i.qtd_milesimos, i.preco_cent,
+			"INSERT INTO orcamento_itens (tenant_id, orcamento_id, seq, product_id, descricao, unidade, qtd_milesimos, preco_cent, desconto_promo_cent, promocao_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+			id, i.seq, i.product_id, i.descricao, i.unidade, i.qtd_milesimos, i.preco_cent, i.desconto_promo_cent, i.promocao_id,
 		),
 	);
 
@@ -81,7 +91,7 @@ const SELECT_ORC = `SELECT o.*, u.nome AS vendedor FROM orcamentos o LEFT JOIN u
 async function carregar(tdb: TenantDb, id: string) {
 	const o = await tdb.first<Orc>(`${SELECT_ORC} WHERE o.tenant_id = ?1 AND o.id = ?2`, id);
 	if (!o) throw new HTTPException(404, { message: "Orçamento não encontrado" });
-	const itens = await tdb.all<Item>("SELECT seq, product_id, descricao, unidade, qtd_milesimos, preco_cent FROM orcamento_itens WHERE tenant_id = ?1 AND orcamento_id = ?2 ORDER BY seq", id);
+	const itens = await tdb.all<Item>("SELECT seq, product_id, descricao, unidade, qtd_milesimos, preco_cent, desconto_promo_cent, promocao_id FROM orcamento_itens WHERE tenant_id = ?1 AND orcamento_id = ?2 ORDER BY seq", id);
 	return { ...o, vencido: o.status === "ABERTO" && o.validade < hojeBrasilia(), itens };
 }
 
@@ -175,6 +185,7 @@ export const orcamentosRoutes = new Hono<AppEnv>()
 				JSON.stringify(orc.itens.map((i) => i.product_id)),
 			)).map((p) => [p.id, p.preco_cent]),
 		);
-		const itens = orc.itens.filter((i) => precos.has(i.product_id)).map((i) => ({ ...i, preco_cent: precos.get(i.product_id)! }));
+		// Vencido: preço de hoje; as promoções que valerem agora o caixa aplica sozinho
+		const itens = orc.itens.filter((i) => precos.has(i.product_id)).map((i) => ({ ...i, preco_cent: precos.get(i.product_id)!, desconto_promo_cent: 0, promocao_id: null }));
 		return c.json({ ...orc, itens, desconto_cent: 0, total_cent: itens.reduce((a, i) => a + valorItem(i), 0), removidos: orc.itens.length - itens.length });
 	});
