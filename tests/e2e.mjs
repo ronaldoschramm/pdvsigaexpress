@@ -935,6 +935,8 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 			r = await ADM("/admin/planos");
 			const orig = r.json;
 			ok(r.status === 200 && orig.planos.length === 4 && orig.notaExtraCent === 69 && orig.planos[3].precoCent === 7900 && orig.planos[0].codigo === "GRATIS", "admin vê a tabela de planos (padrão)");
+			const compras0 = orig.adicionais?.find((a) => a.codigo === "COMPRAS");
+			ok(orig.adicionais?.length === 5 && compras0?.precoCent === 3900 && compras0.notasMes === 120 && orig.adicionais.find((a) => a.codigo === "ORCAMENTOS")?.notasMes === undefined, "admin vê os adicionais (preço, teste e franquia do Compras)");
 			ok((await F("/admin/planos")).status === 403, "gerente comum não vê nem altera os planos");
 			const cfg = (mod = {}) => ({
 				planos: Object.fromEntries(orig.planos.map((p) => [p.codigo, { nome: p.nome, precoCent: p.precoCent, usuarios: p.usuarios, nfceMes: p.nfceMes, descricao: p.descricao, ...(mod[p.codigo] ?? {}) }])),
@@ -944,6 +946,13 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 			});
 			try {
 				ok((await ADM("/admin/planos", { method: "PUT", body: cfg({ PRATA: { usuarios: 0 } }) })).status === 400, "plano com 0 usuários recusado");
+				ok((await ADM("/admin/planos", { method: "PUT", body: { ...cfg(), adicionais: { FINANCEIRO: { precoCent: 50, testeDias: 7 } } } })).status === 400, "adicional abaixo de R$ 1,00 recusado");
+				r = await ADM("/admin/planos", { method: "PUT", body: { ...cfg(), adicionais: { FINANCEIRO: { precoCent: 1200, testeDias: 10 }, COMPRAS: { precoCent: 2400, testeDias: 7, notasMes: 60 } } } });
+				const modsF = (await F("/tenant/modulos")).json.modulos;
+				const finF = modsF.find((x) => x.modulo === "FINANCEIRO"), comF = modsF.find((x) => x.modulo === "COMPRAS");
+				ok(r.status === 200 && finF.precoCent === 1200 && finF.testeDias === 10 && comF.precoCent === 2400 && comF.notasMes === 60 && modsF.find((x) => x.modulo === "COMANDAS").precoCent === 1900, "adicionais editados valem para a loja (os não editados ficam no padrão)");
+				r = await ADM("/admin/planos", { method: "PUT", body: cfg({ BASICO: { nfceMes: 10 } }) });
+				ok((await ADM("/admin/planos")).json.adicionais.find((a) => a.codigo === "FINANCEIRO").precoCent === 1200, "salvar só os planos mantém os adicionais editados");
 				r = await ADM("/admin/planos", { method: "PUT", body: cfg({ PRATA: { nome: "Prata Plus", precoCent: 8900, nfceMes: 150 }, BASICO: { nfceMes: 5 }, extra: 59 }) });
 				ok(r.status === 200 && r.json.desatualizadas >= 1, `planos salvos; aponta assinaturas com preço antigo (${r.json.desatualizadas})`);
 				pl = (await F("/tenant/plano")).json;
@@ -955,7 +964,8 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 				ok(m.pays.filter((p) => p.subscription === sub.id && p.status === "PENDING").every((p) => p.value !== 89), "mensalidade já gerada fica com o valor antigo");
 				ok((await ADM("/admin/planos")).json.desatualizadas === r.json.desatualizadas, "assinatura atualizada sai da lista de pendentes");
 			} finally {
-				ok((await ADM("/admin/planos", { method: "PUT", body: cfg() })).status === 200, "planos voltam ao padrão");
+				const padraoAd = Object.fromEntries(orig.adicionais.map((a) => [a.codigo, { precoCent: a.precoCent, testeDias: a.testeDias, ...(a.notasMes !== undefined ? { notasMes: a.notasMes } : {}) }]));
+				ok((await ADM("/admin/planos", { method: "PUT", body: { ...cfg(), adicionais: padraoAd } })).status === 200, "planos e adicionais voltam ao padrão");
 			}
 
 			// Notas avulsas: franquia acabou → NFC-e bloqueada; pacote por Pix libera na hora; cortesia do administrador

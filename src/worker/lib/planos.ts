@@ -26,7 +26,16 @@ export interface TabelaPlanos {
 	/** Dias de validade das notas avulsas (compradas ou cortesia), contados da liberação. */
 	validadeCreditosDias: number;
 	/** Adicionais opcionais (cobrados à parte do plano, em assinatura própria no Asaas). */
-	modulos: Record<CodigoModulo, { precoCent: number; testeDias: number; notasMes?: number }>;
+	modulos: Record<CodigoModulo, ConfigModulo>;
+	/** O que a administração editou nos adicionais (Administração › Planos). Ausente: valem os padrões do código. */
+	adicionais?: Partial<Record<CodigoModulo, Partial<ConfigModulo>>>;
+}
+
+export interface ConfigModulo {
+	precoCent: number;
+	testeDias: number;
+	/** Só no Compras: notas de fornecedor por mês incluídas. */
+	notasMes?: number;
 }
 
 export type CodigoModulo = "FINANCEIRO" | "NOTAS" | "OS" | "COMPRAS" | "COMANDAS" | "ORCAMENTOS";
@@ -88,8 +97,18 @@ export function mesclarTabela(salva: Partial<TabelaPlanos> | null | undefined): 
 		notaExtraCent: salva?.notaExtraCent ?? PLANOS_PADRAO.notaExtraCent,
 		pacotesNfce: salva?.pacotesNfce?.length ? [...salva.pacotesNfce].sort((a, b) => a - b) : PLANOS_PADRAO.pacotesNfce,
 		validadeCreditosDias: salva?.validadeCreditosDias ?? PLANOS_PADRAO.validadeCreditosDias,
-		// preço e teste dos adicionais vêm só do código (a Administração › Planos não os edita; o que ficou salvo é cópia antiga)
-		modulos: { ...PLANOS_PADRAO.modulos },
+		// adicionais: padrão do código + o que a administração editou (o campo "modulos" salvo antes desta edição existir é cópia antiga e é ignorado)
+		modulos: Object.fromEntries(
+			CODIGOS_MODULO.map((m) => {
+				const e = salva?.adicionais?.[m] ?? {};
+				const v: ConfigModulo = { ...PLANOS_PADRAO.modulos[m] };
+				if (Number.isInteger(e.precoCent) && e.precoCent! >= 0) v.precoCent = e.precoCent!;
+				if (Number.isInteger(e.testeDias) && e.testeDias! >= 0) v.testeDias = e.testeDias!;
+				if (v.notasMes !== undefined && Number.isInteger(e.notasMes) && e.notasMes! >= 0) v.notasMes = e.notasMes!;
+				return [m, v];
+			}),
+		) as Record<CodigoModulo, ConfigModulo>,
+		...(salva?.adicionais ? { adicionais: salva.adicionais } : {}),
 	};
 }
 

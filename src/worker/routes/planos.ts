@@ -4,7 +4,7 @@ import { z } from "zod";
 import { INTERVALO_HORAS, INTERVALOS } from "../lib/sefaz-dist";
 import type { AppEnv } from "../types";
 import { requireGerente } from "../middleware/auth";
-import { carregarPlanos, CODIGOS_PLANO, PLANO_GRATIS, codigoPlano, contaDoMes, franquiaNfce, limiteUsuarios, resumoPlano, definirTabela, mesBrasilia, mesclarTabela, planoDe, SQL_NFCE_MES, tabelaPlanos, type CodigoPlano, type TabelaPlanos } from "../lib/planos";
+import { carregarPlanos, CODIGOS_MODULO, CODIGOS_PLANO, MODULOS_DISPONIVEIS, NOME_MODULO, type CodigoModulo, PLANO_GRATIS, codigoPlano, contaDoMes, franquiaNfce, limiteUsuarios, resumoPlano, definirTabela, mesBrasilia, mesclarTabela, planoDe, SQL_NFCE_MES, tabelaPlanos, type CodigoPlano, type TabelaPlanos } from "../lib/planos";
 import { hojeBrasilia, primeiroVencimento, proximoDia, situacao, somaDias, SQL_ATRASO, TESTE_DIAS, CARENCIA_DIAS } from "../lib/cobranca";
 import { asaas, asaasConfigurado, gravarPagamento, sincronizarAssinatura, type AsaasPagamento } from "../lib/asaas";
 import { cotaNfce, lerRefPacote } from "../lib/cota-nfce";
@@ -515,6 +515,7 @@ export const adminRoutes = new Hono<AppEnv>()
 			notaExtraCent: t.notaExtraCent,
 			pacotesNfce: t.pacotesNfce,
 			validadeCreditosDias: t.validadeCreditosDias,
+			adicionais: MODULOS_DISPONIVEIS.map((codigo) => ({ codigo, nome: NOME_MODULO[codigo], ...t.modulos[codigo] })),
 			atualizadoEm: cfg?.atualizado_em ?? null,
 			atualizadoPor: cfg?.atualizado_por ?? null,
 			...(await assinaturasDesatualizadas(c.env.DB, t)),
@@ -539,10 +540,21 @@ export const adminRoutes = new Hono<AppEnv>()
 					.max(8, "No máximo 8 pacotes")
 					.transform((a) => [...new Set(a)].sort((x, y) => x - y)),
 				validadeCreditosDias: z.number().int().min(1, "Validade mínima de 1 dia").max(3650),
+				adicionais: z
+					.partialRecord(
+						z.enum(CODIGOS_MODULO as [CodigoModulo, ...CodigoModulo[]]),
+						z.object({
+							precoCent: z.number().int().min(100, "Preço do adicional: mínimo R$ 1,00").max(10_000_00),
+							testeDias: z.number().int().min(0).max(90, "Teste do adicional: no máximo 90 dias"),
+							notasMes: z.number().int().min(0).max(100_000).optional(),
+						}),
+					)
+					.optional(),
 			})
 			.parse(await c.req.json());
 		const antes = await carregarPlanos(c.env.DB, true);
-		const nova = mesclarTabela(d as Partial<TabelaPlanos>);
+		// adicionais não enviados continuam como estavam
+		const nova = mesclarTabela({ ...(d as Partial<TabelaPlanos>), adicionais: { ...(antes.adicionais ?? {}), ...(d.adicionais ?? {}) } });
 		const { userId, nome } = c.get("auth");
 		await c.env.DB.batch([
 			c.env.DB.prepare(
