@@ -177,6 +177,8 @@ export const recebimentoSchema = z.object({
 				productId: z.string().min(1),
 				qtdMilesimos: z.number().int().positive().max(1_000_000_000),
 				custoCent: z.number().int().min(0).max(100_000_000).optional().nullable(),
+				/** Validade desta remessa (opcional; AAAA-MM-DD) */
+				validade: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Data de validade inválida").optional().nullable(),
 			}),
 		)
 		.min(1, "Inclua pelo menos um produto")

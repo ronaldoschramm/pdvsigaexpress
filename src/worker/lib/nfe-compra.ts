@@ -16,6 +16,9 @@ export interface ItemCompra {
 	/** Valor unitário na unidade do fornecedor, em centavos. */
 	custoUnitCent: number;
 	totalCent: number;
+	/** Validade do produto (grupo rastro, dVal; a mais próxima se houver vários lotes) e o lote. */
+	validade: string | null;
+	lote: string | null;
 }
 
 export interface NfeCompra {
@@ -75,6 +78,9 @@ export function lerNfeCompra(xml: string): NfeCompra {
 		const prod = bloco(m[2], "prod") ?? "";
 		const ean = tag(prod, "cEAN") ?? tag(prod, "cEANTrib");
 		const qtd = num(tag(prod, "qCom"));
+		// rastro (alimentos, bebidas, remédios): pode haver um por lote
+		const rastros = [...prod.matchAll(/<(?:\w+:)?rastro>([\s\S]*?)<\/(?:\w+:)?rastro>/g)].map((r) => ({ val: tag(r[1], "dVal") ?? "", lote: tag(r[1], "nLote") }));
+		const vals = rastros.map((r) => r.val.slice(0, 10)).filter((v) => /^\d{4}-\d{2}-\d{2}$/.test(v)).sort();
 		itens.push({
 			n: Number(m[1]),
 			codigo: tag(prod, "cProd") ?? "",
@@ -86,6 +92,8 @@ export function lerNfeCompra(xml: string): NfeCompra {
 			qtdMilesimos: Number.isFinite(qtd) ? Math.round(qtd * 1000) : 0,
 			custoUnitCent: centavos(tag(prod, "vUnCom")) || 0,
 			totalCent: centavos(tag(prod, "vProd")) || 0,
+			validade: vals[0] ?? null,
+			lote: rastros.map((r) => r.lote).filter(Boolean).join(", ").slice(0, 60) || null,
 		});
 	}
 	if (!itens.length) throw new NfeInvalida("A NF-e não tem itens.");

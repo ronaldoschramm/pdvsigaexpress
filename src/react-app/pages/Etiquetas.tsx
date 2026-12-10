@@ -55,6 +55,14 @@ export default function Etiquetas({ me }: { me: Me }) {
 		setBusca("");
 		setAviso("");
 	}
+	/** Validade: o que vence nos próximos 7 dias (para a etiqueta de oferta e girar antes de vencer). */
+	const vencendo = () =>
+		api<{ remessas: { product_id: string; dias: number }[] }>("/validade")
+			.then((r) => {
+				const ids = new Set(r.remessas.filter((x) => x.dias >= 0 && x.dias <= 7).map((x) => x.product_id));
+				incluir(produtos.filter((p) => ids.has(p.id)));
+			})
+			.catch((e) => setAviso((e as Error).message));
 	const emPromocao = () => incluir(produtos.filter((p) => promoDoProduto(p, promos)));
 	const alterados = () => incluir(produtos.filter((p) => p.preco_alterado_em && p.preco_alterado_em >= new Date(`${desde}T03:00:00Z`).toISOString()));
 	const qtdEstoque = (p: Product) => Math.max(1, Math.ceil((estoque.get(p.id) ?? 1000) / 1000));
@@ -101,6 +109,7 @@ export default function Etiquetas({ me }: { me: Me }) {
 						)}
 					</div>
 					<div className="flex flex-wrap items-center gap-2 text-sm">
+						<button onClick={vencendo} title="Produtos com validade nos próximos 7 dias (Estoque › Validade)" className="rounded-lg px-3 py-1.5 ring-1 ring-red-200 text-red-800 hover:bg-red-50">+ Vencendo em 7 dias</button>
 						<button onClick={emPromocao} className="rounded-lg px-3 py-1.5 ring-1 ring-orange-300 text-orange-800 hover:bg-orange-50">+ Produtos em promoção</button>
 						<span className="flex items-center gap-1.5 rounded-lg px-2 py-1 ring-1 ring-slate-200">
 							<button onClick={alterados} className="font-medium text-emerald-700 hover:underline">+ Preço novo ou alterado desde</button>

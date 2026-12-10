@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { requireGerente } from "../middleware/auth";
 import type { AppEnv } from "../types";
+import { resumoValidade } from "./validade";
 
 /**
  * Relatórios do gerente. As datas são dias do calendário de Brasília (UTC−3):
@@ -134,7 +135,7 @@ export const relatoriosRoutes = new Hono<AppEnv>()
 				   FROM sales WHERE tenant_id = ?1 AND criado_em >= ?2 AND criado_em < ?3`,
 				de, ate,
 			);
-		const [hoje, ontem, mes, porHora, porForma, produtos, caixas, ultimas, estoque, notas, fiado] = await Promise.all([
+		const [hoje, ontem, mes, porHora, porForma, produtos, caixas, ultimas, estoque, notas, fiado, validade] = await Promise.all([
 			soma(ini, fim),
 			soma(ontemIni, ontemAgora),
 			soma(mesIni, fim),
@@ -180,8 +181,9 @@ export const relatoriosRoutes = new Hono<AppEnv>()
 				new Date(agora.getTime() - 7 * 864e5).toISOString(),
 			),
 			tdb.first<{ clientes: number; total: number }>("SELECT COUNT(*) AS clientes, COALESCE(SUM(saldo_cent), 0) AS total FROM customers WHERE tenant_id = ?1 AND saldo_cent > 0"),
+			resumoValidade(tdb),
 		]);
-		return c.json({ agora: agora.toISOString(), hoje, ontem, mes, porHora, porForma, produtos, caixas, ultimas, alertas: { estoqueBaixo: estoque?.baixo ?? 0, ...notas, fiado } });
+		return c.json({ agora: agora.toISOString(), hoje, ontem, mes, porHora, porForma, produtos, caixas, ultimas, alertas: { estoqueBaixo: estoque?.baixo ?? 0, ...notas, fiado, validade } });
 	})
 
 	/** Planilha de vendas do período (abre no Excel: separador ; e acentos em UTF-8 com BOM). */

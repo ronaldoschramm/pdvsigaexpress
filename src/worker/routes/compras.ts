@@ -5,6 +5,7 @@ import type { AppEnv, AuthCtx } from "../types";
 import { requireGerente } from "../middleware/auth";
 import { buscaAutomatica, modulosDaLoja, requireModulo } from "../lib/modulos";
 import { uuid } from "../lib/crypto";
+import { stmtValidade } from "./validade";
 import type { TenantDb } from "../lib/tenant-db";
 import { hojeBrasilia, somaDias } from "../lib/cobranca";
 import {
@@ -537,6 +538,7 @@ export const comprasRoutes = new Hono<AppEnv>()
 		const r = await entradaCompra(tdb, auth, {
 			origem: "MANUAL", pedidoId: d.pedidoId, fornecedorId: d.fornecedorId, numeroNota: d.numeroNota, freteCent: podeCusto ? d.freteCent : 0, obs: d.obs, itens,
 		});
+		for (const i of d.itens) if (i.validade) r.stmts.push(stmtValidade(tdb, { productId: i.productId, validade: i.validade, qtdMilesimos: i.qtdMilesimos, origem: "COMPRA", ref: r.recebimentoId, userId: auth.userId }));
 		// contas a pagar (Financeiro, só gerente)
 		let contasPagar = 0;
 		if (d.parcelas.length && ehGerente(c) && (await modulosDaLoja(c.env.DB, tdb.tenantId)).includes("FINANCEIRO")) {

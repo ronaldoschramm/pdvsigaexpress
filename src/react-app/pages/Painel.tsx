@@ -9,7 +9,7 @@ interface Dados {
 	produtos: { descricao: string; unidade: string; qtd_milesimos: number; total: number }[];
 	caixas: { operador: string | null; aberto_em: string; vendas: number; total: number }[];
 	ultimas: { criado_em: string; total_cent: number; status: string; operador: string | null; cliente: string | null; formas: string | null }[];
-	alertas: { estoqueBaixo: number; rejeitadas: number; pendentes: number; fiado: { clientes: number; total: number } | null };
+	alertas: { estoqueBaixo: number; validade?: { vencidos: number; vencendo: number }; rejeitadas: number; pendentes: number; fiado: { clientes: number; total: number } | null };
 }
 
 type Destino = "estoque" | "clientes" | "relatorios" | "pdv" | "os" | "compras";
@@ -72,9 +72,11 @@ export default function Painel({ me, onIr }: { me: Me; onIr: (t: Destino) => voi
 	const horas = d.porHora.length ? Array.from({ length: Math.max(...d.porHora.map((h) => h.hora)) - Math.min(...d.porHora.map((h) => h.hora)) + 1 }, (_, i) => Math.min(...d.porHora.map((h) => h.hora)) + i) : [];
 	const totalFormas = d.porForma.reduce((a, f) => a + f.total, 0) || 1;
 	const a = d.alertas;
-	const alertas: { texto: string; ir: Destino; cor: string }[] = [
+	const alertas: { texto: string; ir: Destino | "validade"; cor: string }[] = [
 		...(a.rejeitadas ? [{ texto: `${a.rejeitadas} NFC-e rejeitada(s) nos últimos 7 dias`, ir: "pdv" as const, cor: "bg-red-50 text-red-800" }] : []),
 		...(a.pendentes ? [{ texto: `${a.pendentes} venda(s) aguardando a SEFAZ`, ir: "pdv" as const, cor: "bg-amber-50 text-amber-900" }] : []),
+		...(a.validade?.vencidos ? [{ texto: `${a.validade.vencidos} produto(s) vencido(s) ainda em estoque`, ir: "validade" as const, cor: "bg-red-50 text-red-800" }] : []),
+		...(a.validade?.vencendo ? [{ texto: `${a.validade.vencendo} produto(s) vencendo nos próximos 7 dias`, ir: "validade" as const, cor: "bg-amber-50 text-amber-900" }] : []),
 		...(a.estoqueBaixo ? [{ texto: `${a.estoqueBaixo} produto(s) com estoque baixo`, ir: "estoque" as const, cor: "bg-amber-50 text-amber-900" }] : []),
 		...(os?.atrasadas ? [{ texto: `${os.atrasadas} OS atrasada(s) (prazo vencido)`, ir: "os" as const, cor: "bg-red-50 text-red-800" }] : []),
 		...(os?.prontas ? [{ texto: `${os.prontas} OS pronta(s) aguardando retirada`, ir: "os" as const, cor: "bg-emerald-50 text-emerald-900" }] : []),
@@ -123,7 +125,10 @@ export default function Painel({ me, onIr }: { me: Me; onIr: (t: Destino) => voi
 				{alertas.length > 0 && (
 					<section className="space-y-1.5">
 						{alertas.map((x) => (
-							<button key={x.texto} onClick={() => onIr(x.ir)} className={`flex w-full items-center justify-between rounded-xl px-4 py-3 text-left text-sm font-medium ${x.cor}`}>
+							<button key={x.texto} onClick={() => {
+								if (x.ir === "validade") sessionStorage.setItem("estoque:aba", "validade");
+								onIr(x.ir === "validade" ? "estoque" : x.ir);
+							}} className={`flex w-full items-center justify-between rounded-xl px-4 py-3 text-left text-sm font-medium ${x.cor}`}>
 								{x.texto}
 								<span aria-hidden>›</span>
 							</button>

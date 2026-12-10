@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, brl, parseCent, parseQtd } from "../lib/api";
 import { MatrizGrade } from "../components/Grade";
+import Validade from "./Validade";
 
 export interface ProdutoEstoque {
 	id: string; codigo: string | null; ean: string | null; descricao: string; unidade: string; preco_cent: number;
@@ -10,7 +11,7 @@ export interface ProdutoEstoque {
 interface Movimento { tipo: string; qtd_milesimos: number; ref: string | null; motivo: string | null; criado_em: string; usuario: string | null }
 interface ItemPrevia {
 	n: number; codigo: string; ean: string | null; descricao: string; ncm: string; cest: string | null; unidade: string; unidadePdv: string;
-	qtdMilesimos: number; custoUnitCent: number; totalCent: number; sugestao: { id: string; descricao: string; unidade: string } | null;
+	qtdMilesimos: number; custoUnitCent: number; totalCent: number; validade: string | null; lote: string | null; sugestao: { id: string; descricao: string; unidade: string } | null;
 }
 interface Previa {
 	nfe: { chave: string; numero: string; serie: string; emissao: string | null; fornecedor: { cnpj: string; nome: string }; totalCent: number };
@@ -24,7 +25,7 @@ export const fmtQtd = (m: number, un: string) =>
 	(m / 1000).toLocaleString("pt-BR", { minimumFractionDigits: fracionado(un) ? 3 : 0, maximumFractionDigits: 3 });
 const reais = (c: number | null) => (c === null ? "" : (c / 100).toFixed(2).replace(".", ","));
 const campo = "w-full rounded-lg bg-white px-3 py-2 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500";
-const TIPO: Record<string, string> = { VENDA: "Venda", CANCELAMENTO: "Venda cancelada", ENTRADA: "Entrada", COMPRA: "Compra (NF-e)", AJUSTE: "Ajuste" };
+const TIPO: Record<string, string> = { VENDA: "Venda", CANCELAMENTO: "Venda cancelada", ENTRADA: "Entrada", COMPRA: "Compra (NF-e)", AJUSTE: "Ajuste", PERDA: "Perda por vencimento", DEVOLUCAO: "Devolução do cliente" };
 
 export default function Estoque() {
 	const [produtos, setProdutos] = useState<ProdutoEstoque[] | null>(null);
@@ -35,6 +36,12 @@ export default function Estoque() {
 	const [msg, setMsg] = useState<{ ok: boolean; texto: string } | null>(null);
 	/** Modelos com grade abertos na tabela tamanho × cor. */
 	const [abertas, setAbertas] = useState<Set<string>>(new Set());
+	/** O Painel abre direto na aba Validade (aviso de vencidos). */
+	const [aba, setAba] = useState<"estoque" | "validade">(() => {
+		const a = sessionStorage.getItem("estoque:aba");
+		sessionStorage.removeItem("estoque:aba");
+		return a === "validade" ? "validade" : "estoque";
+	});
 
 	const carregar = () => api<{ produtos: ProdutoEstoque[] }>("/estoque").then((r) => setProdutos(r.produtos)).catch((e) => setMsg({ ok: false, texto: (e as Error).message }));
 	useEffect(() => {
@@ -86,6 +93,24 @@ export default function Estoque() {
 						Importar XML da nota de compra
 					</button>
 				</div>
+
+				<div className="flex gap-1 border-b border-slate-200">
+					{(
+						[
+							["estoque", "Saldo e reposição"],
+							["validade", "Validade"],
+						] as const
+					).map(([k, t]) => (
+						<button key={k} onClick={() => setAba(k)} className={`-mb-px border-b-2 px-4 py-2 text-sm font-semibold ${aba === k ? "border-emerald-600 text-emerald-700" : "border-transparent text-slate-500 hover:text-slate-800"}`}>
+							{t}
+						</button>
+					))}
+				</div>
+
+				{aba === "validade" ? (
+					<Validade produtos={produtos} />
+				) : (
+				<>
 
 				<div className="grid grid-cols-3 gap-2">
 					<Cartao titulo="Produtos controlados" valor={String(resumo.controlados)} />
@@ -171,6 +196,8 @@ export default function Estoque() {
 						</tbody>
 					</table>
 				</div>
+				</>
+				)}
 			</div>
 
 			{editando && (
@@ -287,6 +314,7 @@ function Ajuste({ p, onFechar, onSalvo }: { p: ProdutoEstoque; onFechar: () => v
 	const [custo, setCusto] = useState(reais(p.custo_cent));
 	const [motivo, setMotivo] = useState("");
 	const [entrada, setEntrada] = useState("");
+	const [validade, setValidade] = useState("");
 	const [movs, setMovs] = useState<Movimento[] | null>(null);
 	const [erro, setErro] = useState("");
 	const [ocupado, setOcupado] = useState(false);
@@ -324,7 +352,10 @@ function Ajuste({ p, onFechar, onSalvo }: { p: ProdutoEstoque; onFechar: () => v
 	function darEntrada() {
 		const q = parseQtd(entrada);
 		if (!Number.isFinite(q) || q <= 0) return setErro("Informe a quantidade que chegou");
-		void enviar(() => api(`/estoque/${p.id}/entrada`, { method: "POST", body: { qtdMilesimos: q, motivo: motivo.trim() || undefined } }), `${p.descricao}: entrada de ${fmtQtd(q, p.unidade)} ${p.unidade}`);
+		void enviar(
+			() => api(`/estoque/${p.id}/entrada`, { method: "POST", body: { qtdMilesimos: q, motivo: motivo.trim() || undefined, validade: validade || null } }),
+			`${p.descricao}: entrada de ${fmtQtd(q, p.unidade)} ${p.unidade}${validade ? `, validade ${validade.split("-").reverse().join("/")}` : ""}`,
+		);
 	}
 
 	return (
@@ -358,6 +389,10 @@ function Ajuste({ p, onFechar, onSalvo }: { p: ProdutoEstoque; onFechar: () => v
 							<label className="flex-1 text-sm">
 								<span className="text-emerald-900">Chegou mercadoria sem nota? Somar ao estoque</span>
 								<input inputMode="decimal" value={entrada} onChange={(e) => setEntrada(e.target.value)} placeholder={`quantidade em ${p.unidade}`} className={campo} />
+							</label>
+							<label className="w-40 text-sm">
+								<span className="text-emerald-900">Validade (opcional)</span>
+								<input type="date" value={validade} onChange={(e) => setValidade(e.target.value)} className={campo} />
 							</label>
 							<button disabled={ocupado} onClick={darEntrada} className="rounded-lg bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-500 disabled:opacity-50">
 								Dar entrada
@@ -402,7 +437,7 @@ function Ajuste({ p, onFechar, onSalvo }: { p: ProdutoEstoque; onFechar: () => v
 	);
 }
 
-type Escolha = { produto: string; fator: string; descricao: string; preco: string; unidade: string; ncm: string };
+type Escolha = { produto: string; fator: string; descricao: string; preco: string; unidade: string; ncm: string; validade: string };
 
 /** `xmlInicial`: XML já em mãos (nota buscada na SEFAZ em Compras); abre direto na conferência dos itens. */
 export function ImportarNfe({ produtos, xmlInicial, onFechar, onImportado }: { produtos: ProdutoEstoque[]; xmlInicial?: string; onFechar: () => void; onImportado: (msg: string) => void }) {
@@ -428,7 +463,7 @@ export function ImportarNfe({ produtos, xmlInicial, onFechar, onImportado }: { p
 				Object.fromEntries(
 					p.itens.map((i) => [
 						i.n,
-						{ produto: i.sugestao?.id ?? "novo", fator: String(i.fatorSugerido ?? 1), descricao: i.descricao.slice(0, 120), preco: "", unidade: i.unidadePdv, ncm: i.ncm },
+						{ produto: i.sugestao?.id ?? "novo", fator: String(i.fatorSugerido ?? 1), descricao: i.descricao.slice(0, 120), preco: "", unidade: i.unidadePdv, ncm: i.ncm, validade: i.validade ?? "" },
 					]),
 				),
 			);
@@ -464,8 +499,8 @@ export function ImportarNfe({ produtos, xmlInicial, onFechar, onImportado }: { p
 				const preco = parseCent(e.preco);
 				if (!Number.isFinite(preco) || preco <= 0) return setErro(`Item ${i.n} (${i.descricao}): informe o preço de venda do produto novo`);
 				if (!/^\d{8}$/.test(e.ncm)) return setErro(`Item ${i.n}: NCM deve ter 8 dígitos`);
-				itens.push({ n: i.n, fator, novo: { descricao: e.descricao.trim(), precoCent: preco, unidade: e.unidade, ncm: e.ncm, cest: i.cest, ean: fator === 1 ? i.ean : null } });
-			} else itens.push({ n: i.n, fator, productId: e.produto });
+				itens.push({ n: i.n, fator, validade: e.validade || null, novo: { descricao: e.descricao.trim(), precoCent: preco, unidade: e.unidade, ncm: e.ncm, cest: i.cest, ean: fator === 1 ? i.ean : null } });
+			} else itens.push({ n: i.n, fator, validade: e.validade || null, productId: e.produto });
 		}
 		setOcupado(true);
 		try {
@@ -539,7 +574,7 @@ export function ImportarNfe({ produtos, xmlInicial, onFechar, onImportado }: { p
 					)}
 
 					<div className="overflow-x-auto rounded-xl ring-1 ring-slate-200">
-						<table className="w-full min-w-[56rem] text-sm">
+						<table className="w-full min-w-[64rem] text-sm">
 							<thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
 								<tr>
 									<th className="px-3 py-2">Item da nota</th>
@@ -547,6 +582,7 @@ export function ImportarNfe({ produtos, xmlInicial, onFechar, onImportado }: { p
 									<th className="px-3 py-2" title="Quantas unidades do PDV vêm em 1 unidade da nota (caixa com 12 = 12)">
 										Unid. por embalagem
 									</th>
+									<th className="px-3 py-2" title="Opcional. Vem preenchida quando o fornecedor informa na nota">Validade</th>
 									<th className="px-3 py-2 text-right">Entra no estoque</th>
 								</tr>
 							</thead>
@@ -595,6 +631,10 @@ export function ImportarNfe({ produtos, xmlInicial, onFechar, onImportado }: { p
 														// vendido por unidade: caixa com 12 vira 12 UN no cadastro novo
 														muda(i.n, Number(f) > 1 && e.unidade === "CX" ? { fator: f, unidade: "UN" } : { fator: f });
 													}} className={`${campo} w-20`} />
+											</td>
+											<td className="px-3 py-2">
+												{e.produto !== "ignorar" && <input type="date" value={e.validade} onChange={(ev) => muda(i.n, { validade: ev.target.value })} className={`${campo} w-36`} />}
+												{i.lote && <div className="mt-0.5 text-xs text-slate-500">lote {i.lote}</div>}
 											</td>
 											<td className="px-3 py-2 text-right tabular-nums">
 												{e.produto === "ignorar" ? (

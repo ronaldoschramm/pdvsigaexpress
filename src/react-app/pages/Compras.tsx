@@ -784,7 +784,7 @@ function Receber({ pedidoId, cfg, gerente, fornecedores, produtos, onFechar }: {
 	const [pedidos, setPedidos] = useState<PedidoResumo[]>([]);
 	const [pid, setPid] = useState(pedidoId ?? "");
 	const [fornecedorId, setFornecedorId] = useState("");
-	const [itens, setItens] = useState<{ productId: string; descricao: string; unidade: string; pedido: number; qtdMilesimos: number; custoCent: number | null }[]>([]);
+	const [itens, setItens] = useState<{ productId: string; descricao: string; unidade: string; pedido: number; qtdMilesimos: number; custoCent: number | null; validade?: string }[]>([]);
 	const [numeroNota, setNumeroNota] = useState("");
 	const [frete, setFrete] = useState(0);
 	const [parcelas, setParcelas] = useState<{ vencimento: string; valorCent: number }[]>([]);
@@ -813,7 +813,7 @@ function Receber({ pedidoId, cfg, gerente, fornecedores, produtos, onFechar }: {
 			const r = await api<{ divergencias: Divergencia[]; precos: { descricao: string; precoAtual: number; sugerido: number }[]; contasPagar: number }>("/compras/recebimentos", {
 				body: {
 					pedidoId: pid || null, fornecedorId: pid ? null : fornecedorId || null, numeroNota, freteCent: frete,
-					itens: itens.filter((i) => i.qtdMilesimos > 0).map((i) => ({ productId: i.productId, qtdMilesimos: i.qtdMilesimos, ...(cfg.veCusto && i.custoCent != null ? { custoCent: i.custoCent } : {}) })),
+					itens: itens.filter((i) => i.qtdMilesimos > 0).map((i) => ({ productId: i.productId, qtdMilesimos: i.qtdMilesimos, validade: i.validade || null, ...(cfg.veCusto && i.custoCent != null ? { custoCent: i.custoCent } : {}) })),
 					parcelas: temFinanceiro ? parcelas : [],
 				},
 			});
@@ -855,7 +855,7 @@ function Receber({ pedidoId, cfg, gerente, fornecedores, produtos, onFechar }: {
 				<label className="text-sm">Nº da nota (se tiver)<input value={numeroNota} onChange={(e) => setNumeroNota(e.target.value)} className={inp} /></label>
 			</div>
 			<table className="w-full text-sm">
-				<thead className="text-left text-xs text-slate-500"><tr><th className="py-1">Produto</th>{pid && <th className="text-right">Pedido</th>}<th>Chegou</th>{cfg.veCusto && <th>Custo un. (nota)</th>}<th /></tr></thead>
+				<thead className="text-left text-xs text-slate-500"><tr><th className="py-1">Produto</th>{pid && <th className="text-right">Pedido</th>}<th>Chegou</th>{cfg.veCusto && <th>Custo un. (nota)</th>}<th title="Opcional: aparece em Estoque › Validade">Validade</th><th /></tr></thead>
 				<tbody>
 					{itens.map((i, k) => (
 						<tr key={i.productId + k} className="border-t border-slate-100">
@@ -863,6 +863,7 @@ function Receber({ pedidoId, cfg, gerente, fornecedores, produtos, onFechar }: {
 							{pid && <td className="text-right text-slate-500">{i.pedido ? `${qtd(i.pedido, i.unidade)} ${i.unidade}` : "fora do pedido"}</td>}
 							<td className="pl-3"><CampoQtd valor={i.qtdMilesimos} unidade={i.unidade} onChange={(m) => muda(k, { qtdMilesimos: m })} /> <button onClick={() => muda(k, { qtdMilesimos: 0 })} className="text-xs text-slate-400" title="Não veio">não veio</button></td>
 							{cfg.veCusto && <td><CampoValor valor={i.custoCent ?? 0} onChange={(c) => muda(k, { custoCent: c })} className="w-24 rounded border border-slate-200 px-2 py-1" /></td>}
+							<td><input type="date" value={i.validade ?? ""} onChange={(e) => muda(k, { validade: e.target.value })} className="w-36 rounded border border-slate-200 px-2 py-1" /></td>
 							<td className="text-right"><button onClick={() => setItens((l) => l.filter((_, n) => n !== k))} className="text-red-600">✕</button></td>
 						</tr>
 					))}

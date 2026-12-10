@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
+import { remessasAtivas } from "./validade";
 import type { AppEnv } from "../types";
 import { requireGerente } from "../middleware/auth";
 import { modulosDaLoja } from "../lib/modulos";
@@ -95,6 +96,18 @@ export const PLANILHAS: Planilha[] = [
 			return [
 				["Data/hora", "Tipo", "Código", "Produto", "Quantidade", "Motivo", "Referência", "Usuário"],
 				...rows.map((r) => [brt(r.criado_em), r.tipo, r.codigo, r.descricao, qtd(r.qtd_milesimos), r.motivo, texto(r.ref), r.usuario]),
+			];
+		},
+	},
+	{
+		id: "validades",
+		nome: "Validades",
+		descricao: "Validade de cada remessa ainda em estoque, da que vence primeiro, com o que resta e o custo.",
+		gerar: async (tdb) => {
+			const rs = await remessasAtivas(tdb);
+			return [
+				["Validade", "Dias para vencer", "Código", "Código de barras", "Produto", "Lote", "Entrou", "Resta", "Unidade", "Custo do que resta"],
+				...rs.map((r) => [dataBr(r.validade), String(r.dias), r.codigo, texto(r.ean), r.descricao, r.lote, qtd(r.qtd_milesimos), qtd(r.restante), r.unidade, reais(Math.round((r.restante * (r.custo_cent ?? 0)) / 1000))]),
 			];
 		},
 	},

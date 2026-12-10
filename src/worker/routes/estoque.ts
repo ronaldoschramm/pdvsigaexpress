@@ -8,6 +8,7 @@ import { uuid } from "../lib/crypto";
 import { lerNfeCompra, NfeInvalida, unidadePdv, type NfeCompra } from "../lib/nfe-compra";
 import { entradaCompra, type ItemEntrada } from "./compras";
 import { confirmarAoImportar } from "./compras-sefaz";
+import { stmtValidade, validadeOpcional } from "./validade";
 
 const XML_MAX = 2 * 1024 * 1024;
 const milesimos = z.number().int().min(0).max(1_000_000_000);
@@ -46,6 +47,8 @@ const importarSchema = z.object({
 				/** Quantas unidades do PDV vêm em 1 unidade do fornecedor (ex.: caixa com 12 = 12). */
 				fator: z.number().int().min(1).max(10_000).default(1),
 				ignorar: z.boolean().default(false),
+				/** Validade desta remessa (vem do XML quando o fornecedor informa; dá para digitar). */
+				validade: validadeOpcional,
 			}),
 		)
 		.min(1),
@@ -110,7 +113,9 @@ export const estoqueRoutes = new Hono<AppEnv>()
 
 	/** Entrada manual (mercadoria que chegou sem XML). */
 	.post("/:id/entrada", async (c) => {
-		const d = z.object({ qtdMilesimos: milesimos.refine((n) => n > 0, "Quantidade deve ser maior que zero"), motivo: z.string().trim().max(120).optional() }).parse(await c.req.json());
+		const d = z
+			.object({ qtdMilesimos: milesimos.refine((n) => n > 0, "Quantidade deve ser maior que zero"), motivo: z.string().trim().max(120).optional(), validade: validadeOpcional, lote: z.string().trim().max(60).optional().nullable() })
+			.parse(await c.req.json());
 		const tdb = c.get("tdb");
 		const id = c.req.param("id");
 		const p = await tdb.first("SELECT 1 FROM products WHERE tenant_id = ?1 AND id = ?2 AND ativo = 1", id);
@@ -121,6 +126,7 @@ export const estoqueRoutes = new Hono<AppEnv>()
 				uuid(), id, d.qtdMilesimos, d.motivo || "Entrada manual", c.get("auth").userId,
 			),
 			tdb.prepare("UPDATE products SET estoque_milesimos = COALESCE(estoque_milesimos, 0) + ?3 WHERE tenant_id = ?1 AND id = ?2", id, d.qtdMilesimos),
+			...(d.validade ? [stmtValidade(tdb, { productId: id, validade: d.validade, qtdMilesimos: d.qtdMilesimos, origem: "ENTRADA", lote: d.lote, userId: c.get("auth").userId })] : []),
 		]);
 		return c.json({ ok: true });
 	})
@@ -239,6 +245,8 @@ export const estoqueRoutes = new Hono<AppEnv>()
 			}
 			const qtd = x.qtdMilesimos * item.fator;
 			const custo = Math.round(x.custoUnitCent / item.fator);
+			const validade = item.validade === undefined ? x.validade : item.validade;
+			if (validade) stmts.push(stmtValidade(tdb, { productId, validade, qtdMilesimos: qtd, origem: "NFE", ref: nfe.chave, lote: x.lote, userId }));
 			if (temCompras) {
 				// estoque, custo médio, fornecedor, pedido e preço ficam com o adicional Compras
 				entradas.push({ productId, descricao: item.novo?.descricao ?? x.descricao, qtdMilesimos: qtd, custoCent: custo, fator: item.fator, codigoFornecedor: x.codigo || null });
