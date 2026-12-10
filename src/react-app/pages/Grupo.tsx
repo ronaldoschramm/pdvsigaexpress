@@ -6,7 +6,15 @@ import { api, brl, type Me } from "../lib/api";
  * o grupo liga as lojas para o gerente da matriz trocar de loja sem novo login e ver o painel somado.
  */
 
-interface Loja { id: string; nome: string; razao_social: string; cnpj: string; uf: string; plano: string; cobranca: string; ativo: number; matriz: number }
+interface Loja {
+	id: string; nome: string; razao_social: string; cnpj: string; uf: string; plano: string; cobranca: string; ativo: number; matriz: number;
+	cadastro_modo: "PROPRIO" | "RECEBE" | "MISTO"; produtos_da_matriz: number; produtos_proprios: number;
+}
+const MODO_CAD = {
+	PROPRIO: { rot: "Próprio", dica: "A loja cuida dos próprios produtos (padrão)." },
+	RECEBE: { rot: "Recebe da matriz", dica: "A matriz cadastra e a loja recebe; a loja não cria nem altera produtos." },
+	MISTO: { rot: "Misto", dica: "Recebe da matriz, mas pode mudar o preço e ter produtos só dela." },
+} as const;
 interface Situacao {
 	grupo: { nome: string; matrizId: string; matrizNome: string } | null;
 	podeCriar?: boolean;
@@ -214,12 +222,21 @@ function LojasDono({ s, atual, onEntrar, onMsg, onPronto }: { s: Situacao; atual
 	const lojas = s.lojas ?? [];
 	const so = lojas.length <= 1;
 
+	/** Resultado do envio do cadastro (vira a mensagem da tela). */
+	let resumo = "";
+	const mostrarEnvio = (nome: string, modo: Loja["cadastro_modo"]) => (r: { envio: { criados: number; atualizados: number; conflitos: string[] } | null }) => {
+		if (!r.envio) return;
+		resumo = `${nome} (${MODO_CAD[modo].rot.toLowerCase()}): ${r.envio.criados} produto(s) criado(s) e ${r.envio.atualizados} atualizado(s) com o cadastro da matriz.`;
+		if (r.envio.conflitos.length)
+			resumo += `\nNão deu para ligar ${r.envio.conflitos.length} produto(s) porque o código de barras ou o código interno já é de outro produto da loja: ${r.envio.conflitos.slice(0, 5).join(", ")}${r.envio.conflitos.length > 5 ? "…" : ""}.`;
+	};
 	const fazer = async (fn: () => Promise<unknown>, ok: string) => {
 		setOcupado(true);
 		onMsg(null);
+		resumo = "";
 		try {
 			await fn();
-			onPronto(ok);
+			onPronto(resumo || ok);
 			return true;
 		} catch (e) {
 			onMsg({ ok: false, texto: (e as Error).message });
@@ -238,6 +255,7 @@ function LojasDono({ s, atual, onEntrar, onMsg, onPronto }: { s: Situacao; atual
 							<th className="px-3 py-2">Loja</th>
 							<th className="hidden px-3 py-2 sm:table-cell">CNPJ</th>
 							<th className="px-3 py-2">Plano</th>
+							<th className="px-3 py-2">Cadastro de produtos</th>
 							<th className="px-3 py-2 text-right" />
 						</tr>
 					</thead>
@@ -254,6 +272,45 @@ function LojasDono({ s, atual, onEntrar, onMsg, onPronto }: { s: Situacao; atual
 								</td>
 								<td className="hidden px-3 py-2 font-mono text-xs sm:table-cell">{cnpjFmt(l.cnpj)}</td>
 								<td className="px-3 py-2">{PLANO[l.plano] ?? l.plano}</td>
+								<td className="px-3 py-2">
+									{l.matriz ? (
+										<span className="text-xs text-slate-500">envia para as filiais</span>
+									) : (
+										<div className="space-y-1">
+											<select
+												value={l.cadastro_modo}
+												disabled={ocupado}
+												title={MODO_CAD[l.cadastro_modo].dica}
+												className="rounded-lg bg-white px-2 py-1 text-sm ring-1 ring-slate-200"
+												onChange={(e) => {
+													const modo = e.target.value as Loja["cadastro_modo"];
+													fazer(
+														() => api<{ envio: { criados: number; atualizados: number; conflitos: string[] } | null }>(`/grupo/lojas/${l.id}/cadastro`, { method: "PUT", body: { modo } }).then(mostrarEnvio(l.nome, modo)),
+														`${l.nome}: cadastro ${MODO_CAD[modo].rot.toLowerCase()}.`,
+													);
+												}}
+											>
+												{(Object.keys(MODO_CAD) as Loja["cadastro_modo"][]).map((m) => (
+													<option key={m} value={m}>
+														{MODO_CAD[m].rot}
+													</option>
+												))}
+											</select>
+											<div className="text-[11px] text-slate-500">
+												{l.produtos_da_matriz} da matriz · {l.produtos_proprios} próprio(s)
+												{l.cadastro_modo !== "PROPRIO" && (
+													<button
+														className="ml-2 font-semibold text-emerald-700 underline"
+														disabled={ocupado}
+														onClick={() => fazer(() => api<{ envio: { criados: number; atualizados: number; conflitos: string[] } }>(`/grupo/lojas/${l.id}/enviar`, { method: "POST" }).then(mostrarEnvio(l.nome, l.cadastro_modo)), "")}
+													>
+														enviar agora
+													</button>
+												)}
+											</div>
+										</div>
+									)}
+								</td>
 								<td className="px-3 py-2 text-right">
 									<div className="flex flex-wrap justify-end gap-1.5">
 										{l.id !== atual && !!l.ativo && (

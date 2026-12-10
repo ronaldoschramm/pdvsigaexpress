@@ -3,6 +3,8 @@ import { Hono } from "hono";
 import type { TenantDb } from "../lib/tenant-db";
 import { limiteUsuarios, planoDe, tabelaPlanos } from "../lib/planos";
 import { SQL_USUARIOS_ADICIONAIS } from "../lib/modulos";
+import { modoCadastro, sincronizarFilial } from "../lib/grupo-cadastro";
+import type { Context } from "hono";
 
 const brlCent = (c: number) => `R$ ${(c / 100).toFixed(2).replace(".", ",")}`;
 import { HTTPException } from "hono/http-exception";
@@ -27,7 +29,7 @@ const productSchema = z.object({
 export const IMPORT_LOTE = 20;
 
 const PRODUCT_COLS =
-	"id, codigo, ean, descricao, preco_cent, unidade, ncm, cest, fiscal_profile_id, favorito, ativo, updated_at, grade_id, grade_nome, grade_tam, grade_cor, grade_ordem, preco_alterado_em, servico";
+	"id, codigo, ean, descricao, preco_cent, unidade, ncm, cest, fiscal_profile_id, favorito, ativo, updated_at, grade_id, grade_nome, grade_tam, grade_cor, grade_ordem, preco_alterado_em, servico, origem_id, preco_local";
 
 /** Tamanhos e cores da grade: texto curto, sem repetir (ignora maiúsculas). */
 const listaGrade = (max: number, rotulo: string) =>
@@ -130,10 +132,26 @@ async function gravarVariantes(
 	return criadas;
 }
 
+/** Filial que recebe o cadastro da matriz (Fase 2 das filiais): não cria produtos. */
+async function semCriarNaFilial(c: Context<AppEnv>) {
+	if ((await modoCadastro(c.env.DB, c.get("auth").tenantId)) === "RECEBE") {
+		throw new HTTPException(409, { message: "Esta loja recebe o cadastro de produtos da matriz: cadastre o produto na matriz e ele chega aqui sozinho. O estoque continua sendo desta loja." });
+	}
+}
+/** Produto que veio da matriz: em RECEBE não muda; em MISTO só o preço (devolve o modo para o chamador decidir). */
+async function vindoDaMatriz(c: Context<AppEnv>, where: string, ...params: unknown[]) {
+	const modo = await modoCadastro(c.env.DB, c.get("auth").tenantId);
+	if (modo === "PROPRIO") return null;
+	const r = await c.get("tdb").first<{ n: number }>(`SELECT COUNT(*) AS n FROM products WHERE tenant_id = ?1 AND origem_id IS NOT NULL AND ${where}`, ...params);
+	return r?.n ? modo : null;
+}
+
 export const productRoutes = new Hono<AppEnv>()
 	/** Catálogo da loja. ?since=ISO devolve só o que mudou (sync incremental do PWA). */
 	.get("/", async (c) => {
 		const since = c.req.query("since") ?? "";
+		// filial que recebe o cadastro da matriz: puxa o que mudou lá antes de responder
+		if ((await modoCadastro(c.env.DB, c.get("auth").tenantId)) !== "PROPRIO") await sincronizarFilial(c.env.DB, c.get("auth").tenantId).catch((e) => console.error("cadastro do grupo", e));
 		const rows = await c
 			.get("tdb")
 			.all(`SELECT ${PRODUCT_COLS} FROM products WHERE tenant_id = ?1 AND updated_at > ?2 ORDER BY updated_at`, since);
@@ -147,6 +165,7 @@ export const productRoutes = new Hono<AppEnv>()
 				custoCent: z.number().int().min(0).optional().nullable(),
 			})
 			.parse(await c.req.json());
+		await semCriarNaFilial(c);
 		const id = uuid();
 		const tdb = c.get("tdb");
 		const temEstoque = p.estoqueInicialMilesimos !== undefined && p.estoqueInicialMilesimos !== null;
@@ -188,6 +207,7 @@ export const productRoutes = new Hono<AppEnv>()
 					.max(IMPORT_LOTE),
 			})
 			.parse(await c.req.json());
+		await semCriarNaFilial(c);
 		const tdb = c.get("tdb");
 		const eans = itens.map((i) => i.ean).filter((v): v is string => !!v);
 		const codigos = itens.map((i) => i.codigo).filter((v): v is string => !!v);
@@ -264,6 +284,7 @@ export const productRoutes = new Hono<AppEnv>()
 			.extend({ tamanhos: listaGrade(30, "Tamanho"), cores: listaGrade(30, "Cor"), variantes: z.array(varianteNova).max(200).default([]) })
 			.parse(await c.req.json());
 		if (!b.tamanhos.length && !b.cores.length) throw new HTTPException(400, { message: "Informe os tamanhos, as cores ou os dois" });
+		await semCriarNaFilial(c);
 		const gradeId = uuid();
 		const criadas = await gravarVariantes(c.get("tdb"), c.get("auth").userId, gradeId, b, b.tamanhos, b.cores, b.variantes);
 		return c.json({ gradeId, criadas }, 201);
@@ -275,6 +296,8 @@ export const productRoutes = new Hono<AppEnv>()
 			.parse(await c.req.json());
 		const tdb = c.get("tdb");
 		const gradeId = c.req.param("gradeId");
+		await semCriarNaFilial(c);
+		if (await vindoDaMatriz(c, "grade_id = ?2", gradeId)) throw new HTTPException(409, { message: "Esta grade vem da matriz: os tamanhos e cores novos são criados lá." });
 		const modelo = await tdb.all<{ grade_nome: string; grade_tam: string | null; grade_cor: string | null; preco_cent: number; ncm: string; cest: string | null; fiscal_profile_id: string | null; favorito: number; codigo: string | null }>(
 			"SELECT grade_nome, grade_tam, grade_cor, preco_cent, ncm, cest, fiscal_profile_id, favorito, codigo FROM products WHERE tenant_id = ?1 AND grade_id = ?2 ORDER BY grade_ordem",
 			gradeId,
@@ -306,6 +329,12 @@ export const productRoutes = new Hono<AppEnv>()
 			.parse(await c.req.json());
 		const tdb = c.get("tdb");
 		const gradeId = c.req.param("gradeId");
+		const modoG = await vindoDaMatriz(c, "grade_id = ?2", gradeId);
+		if (modoG) {
+			throw new HTTPException(409, {
+				message: modoG === "MISTO" ? "Esta grade vem da matriz. Para ter preço próprio nesta loja, edite cada tamanho/cor na lista de produtos." : "Esta grade vem da matriz e só muda lá.",
+			});
+		}
 		const stmts: D1PreparedStatement[] = [
 			tdb.prepare(
 				`UPDATE products SET grade_nome = ?3, descricao = substr(trim(?3 || COALESCE(' ' || grade_tam, '') || COALESCE(' ' || grade_cor, '')), 1, 120),
@@ -329,6 +358,16 @@ export const productRoutes = new Hono<AppEnv>()
 	})
 	.put("/:id", requireGerente, async (c) => {
 		const p = productSchema.parse(await c.req.json());
+		const modo = await vindoDaMatriz(c, "id = ?2", c.req.param("id"));
+		if (modo === "RECEBE") throw new HTTPException(409, { message: "Este produto vem da matriz e só muda lá. O estoque desta loja você ajusta em Estoque." });
+		if (modo === "MISTO") {
+			// misto: só o preço é desta loja; o resto continua vindo da matriz
+			await c.get("tdb").run(
+				"UPDATE products SET preco_cent = ?3, preco_local = 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE tenant_id = ?1 AND id = ?2",
+				c.req.param("id"), p.precoCent,
+			);
+			return c.json({ ok: true, aviso: "Produto da matriz: só o preço foi alterado nesta loja. Descrição, códigos e dados fiscais continuam vindo da matriz." });
+		}
 		const r = await c
 			.get("tdb")
 			.run(
@@ -342,7 +381,19 @@ export const productRoutes = new Hono<AppEnv>()
 		return c.json({ ok: true });
 	})
 	/** Exclusão lógica: vendas antigas continuam apontando para o produto. */
+	/** Misto: volta a usar o preço da matriz neste produto. */
+	.post("/:id/preco-matriz", requireGerente, async (c) => {
+		const r = await c.get("tdb").run(
+			`UPDATE products SET preco_local = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+			        preco_cent = COALESCE((SELECT m.preco_cent FROM products m WHERE m.id = products.origem_id), preco_cent)
+			  WHERE tenant_id = ?1 AND id = ?2 AND origem_id IS NOT NULL`,
+			c.req.param("id"),
+		);
+		if (!r.meta.changes) throw new HTTPException(404, { message: "Produto da matriz não encontrado" });
+		return c.json({ ok: true });
+	})
 	.delete("/:id", requireGerente, async (c) => {
+		if (await vindoDaMatriz(c, "id = ?2", c.req.param("id"))) throw new HTTPException(409, { message: "Este produto vem da matriz: para tirar das lojas, exclua na matriz." });
 		await c
 			.get("tdb")
 			.run(

@@ -320,7 +320,7 @@ function AppLogado() {
 				) : tela === "pdv" || (me.user.papel !== "GERENTE" && !(["orcamentos", "comandas", "os", "compras"] as Tela[]).includes(tela)) ? (
 					<Pdv key={me.user.id} me={me} />
 				) : tela === "produtos" ? (
-					<Produtos />
+					<Produtos modoCadastro={me.cadastroModo ?? "PROPRIO"} />
 				) : tela === "estoque" ? (
 					<Estoque />
 				) : tela === "orcamentos" && me.modulos?.includes("ORCAMENTOS") ? (

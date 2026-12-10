@@ -585,8 +585,11 @@ export const comprasRoutes = new Hono<AppEnv>()
 		await tdb.batch(
 			d.itens.map((i) =>
 				tdb.prepare(
-					`UPDATE products SET preco_cent = COALESCE(?3, preco_sugerido_cent), preco_sugerido_cent = NULL, preco_sugerido_em = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-					  WHERE tenant_id = ?1 AND id = ?2 AND (preco_sugerido_cent IS NOT NULL OR ?3 IS NOT NULL)`,
+					`UPDATE products SET preco_cent = COALESCE(?3, preco_sugerido_cent), preco_sugerido_cent = NULL, preco_sugerido_em = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+					        preco_local = CASE WHEN origem_id IS NOT NULL THEN 1 ELSE preco_local END
+					  WHERE tenant_id = ?1 AND id = ?2 AND (preco_sugerido_cent IS NOT NULL OR ?3 IS NOT NULL)
+					    -- filial que recebe o cadastro da matriz não muda o preço do produto que veio de lá
+					    AND NOT (origem_id IS NOT NULL AND (SELECT cadastro_modo FROM tenants WHERE id = ?1) = 'RECEBE')`,
 					i.productId, i.precoCent ?? null,
 				),
 			),

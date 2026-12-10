@@ -5,6 +5,7 @@ import { sha256, uuid } from "../lib/crypto";
 import { requireGerente } from "../middleware/auth";
 import type { AppEnv } from "../types";
 import { openSession, stmtsNovaLoja } from "./auth";
+import { MODOS_CADASTRO, sincronizarFilial, type ModoCadastro } from "../lib/grupo-cadastro";
 
 /**
  * Filiais, Fase 1: grupo de lojas (grátis).
@@ -66,12 +67,17 @@ async function lojasDoGrupo(db: D1Database, grupoId: string) {
 	const { results } = await db
 		.prepare(
 			`SELECT t.id, COALESCE(t.nome_fantasia, t.razao_social) AS nome, t.razao_social, t.cnpj, t.uf, t.plano, t.cobranca, t.ativo,
-			        (t.id = g.matriz_tenant_id) AS matriz
+			        (t.id = g.matriz_tenant_id) AS matriz, t.cadastro_modo, t.cadastro_sync_em,
+			        (SELECT COUNT(*) FROM products p WHERE p.tenant_id = t.id AND p.origem_id IS NOT NULL AND p.ativo = 1) AS produtos_da_matriz,
+			        (SELECT COUNT(*) FROM products p WHERE p.tenant_id = t.id AND p.origem_id IS NULL AND p.ativo = 1 AND p.servico = 0) AS produtos_proprios
 			   FROM tenants t JOIN grupos g ON g.id = t.grupo_id
 			  WHERE t.grupo_id = ?1 ORDER BY matriz DESC, nome`,
 		)
 		.bind(grupoId)
-		.all<{ id: string; nome: string; razao_social: string; cnpj: string; uf: string; plano: string; cobranca: string; ativo: number; matriz: number }>();
+		.all<{
+			id: string; nome: string; razao_social: string; cnpj: string; uf: string; plano: string; cobranca: string; ativo: number; matriz: number;
+			cadastro_modo: ModoCadastro; cadastro_sync_em: string | null; produtos_da_matriz: number; produtos_proprios: number;
+		}>();
 	return results;
 }
 
@@ -241,6 +247,34 @@ export const grupoRoutes = new Hono<AppEnv>()
 		]);
 		await openSession(c, tenantId, userId);
 		return c.json({ ok: true });
+	})
+
+	/**
+	 * Fase 2: como a filial cuida do cadastro de produtos. PROPRIO (padrão), RECEBE (só da matriz)
+	 * ou MISTO (da matriz, com preço e produtos próprios). Ao ligar, envia o cadastro inteiro na hora:
+	 * produto que a filial já tinha com o mesmo código de barras (ou código interno) é ligado, sem perder o estoque.
+	 */
+	.put("/lojas/:id/cadastro", async (c) => {
+		const { modo } = z.object({ modo: z.enum(MODOS_CADASTRO as [ModoCadastro, ...ModoCadastro[]]) }).parse(await c.req.json());
+		const db = c.env.DB;
+		const id = c.req.param("id");
+		const { o, g } = await exigirDono(c);
+		if (id === g.matriz_tenant_id) throw new HTTPException(409, { message: "A matriz é quem envia o cadastro" });
+		const r = await db.prepare("UPDATE tenants SET cadastro_modo = ?3, cadastro_sync_em = NULL WHERE id = ?1 AND grupo_id = ?2").bind(id, g.id, modo).run();
+		if (!r.meta.changes) throw new HTTPException(404, { message: "Loja não encontrada no grupo" });
+		await audit(db, id, o.userId, "GRUPO_CADASTRO_MODO", { modo }).run();
+		const envio = modo === "PROPRIO" ? null : await sincronizarFilial(db, id, true);
+		return c.json({ ok: true, envio });
+	})
+
+	/** Envia agora o cadastro inteiro da matriz para a filial (confere e corrige tudo). */
+	.post("/lojas/:id/enviar", async (c) => {
+		const db = c.env.DB;
+		const id = c.req.param("id");
+		const { g } = await exigirDono(c);
+		const ok = await db.prepare("SELECT 1 AS x FROM tenants WHERE id = ?1 AND grupo_id = ?2 AND cadastro_modo <> 'PROPRIO'").bind(id, g.id).first();
+		if (!ok) throw new HTTPException(409, { message: "Esta loja tem cadastro próprio: escolha \"Recebe da matriz\" ou \"Misto\" antes" });
+		return c.json({ envio: await sincronizarFilial(db, id, true) });
 	})
 
 	/** O dono tira uma filial do grupo. A filial precisa ter um gerente próprio com e-mail (senão ninguém entra nela). */

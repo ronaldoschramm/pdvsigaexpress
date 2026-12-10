@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono";
 import { ehAdmin, situacaoDaLoja } from "./planos";
 import { modulosDaLoja } from "../lib/modulos";
 import { grupoDoMe } from "./grupo";
+import { modoCadastro } from "../lib/grupo-cadastro";
 import { franquiaNfce } from "../lib/planos";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
@@ -232,7 +233,7 @@ export const authRoutes = new Hono<AppEnv>()
 			);
 		const t = tenant as { plano?: string; nfce_mes_custom?: number | null } | null;
 		const comFranquia = tenant && { ...tenant, nfceMes: franquiaNfce(t?.plano, t?.nfce_mes_custom) };
-		return c.json({ user: { id: a.userId, nome: a.nome, papel: a.papel, limiteDescontoPct: a.limiteDescontoPct, admin: await ehAdmin(c) }, tenant: comFranquia, cobranca: await situacaoDaLoja(c), modulos: await modulosDaLoja(c.env.DB, a.tenantId), grupo: await grupoDoMe(c) });
+		return c.json({ user: { id: a.userId, nome: a.nome, papel: a.papel, limiteDescontoPct: a.limiteDescontoPct, admin: await ehAdmin(c) }, tenant: comFranquia, cobranca: await situacaoDaLoja(c), modulos: await modulosDaLoja(c.env.DB, a.tenantId), grupo: await grupoDoMe(c), cadastroModo: await modoCadastro(c.env.DB, a.tenantId) });
 	})
 
 	/** Troca de operador no caixa: sessão continua na mesma loja, só muda o usuário. */

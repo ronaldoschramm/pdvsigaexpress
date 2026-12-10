@@ -34,6 +34,7 @@ import { fiscalProfileRoutes, productRoutes, tenantRoutes, userRoutes } from "./
 import { salesRoutes } from "./routes/sales";
 import { fiscalRoutes } from "./routes/fiscal";
 import { caixaRoutes } from "./routes/caixa";
+import { sincronizarTodas } from "./lib/grupo-cadastro";
 import { grupoRoutes } from "./routes/grupo";
 import { relatoriosRoutes } from "./routes/relatorios";
 import { ibscbsRoutes } from "./routes/ibscbs";
@@ -200,6 +201,8 @@ export default {
 		}
 
 		// 1x por dia (06:00 em Brasília): atualiza a validade dos certificados A1 das lojas que usam o token da plataforma.
+		// Filiais que recebem o cadastro de produtos da matriz
+		ctx.waitUntil(sincronizarTodas(env.DB).catch((e) => console.error("cron cadastro do grupo", e)));
 		const agora = new Date(_ctrl.scheduledTime);
 		if (agora.getUTCHours() === 9 && agora.getUTCMinutes() < 5) {
 			ctx.waitUntil(atualizarCertificados(env));

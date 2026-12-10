@@ -42,6 +42,7 @@ export interface Me {
 	modulos?: string[];
 	/** Grupo de lojas (filiais). `lojas` só vem para o gerente da matriz (quem troca de loja). */
 	grupo?: { nome: string; dono: boolean; lojas?: { id: string; nome: string; matriz: boolean }[] } | null;
+	cadastroModo?: ModoCadastro;
 }
 
 /** Mesma forma de src/worker/lib/cobranca.ts (situacao). */
@@ -62,7 +63,12 @@ export interface Product {
 	servico?: number;
 	/** Grade: combinações do mesmo modelo têm o mesmo grade_id (null = produto simples). */
 	grade_id?: string | null; grade_nome?: string | null; grade_tam?: string | null; grade_cor?: string | null; grade_ordem?: number | null;
+	/** Filiais: produto que veio do cadastro da matriz (e, no modo misto, se esta loja mudou o preço). */
+	origem_id?: string | null; preco_local?: number;
 }
+
+/** Como a loja cuida do cadastro de produtos no grupo (Filiais, Fase 2). */
+export type ModoCadastro = "PROPRIO" | "RECEBE" | "MISTO";
 
 /** Tamanhos e cores de uma grade, na ordem cadastrada. */
 export function eixosGrade(vars: Product[]) {
