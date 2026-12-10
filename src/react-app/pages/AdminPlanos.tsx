@@ -109,7 +109,7 @@ export default function AdminPlanos() {
 					</p>
 				</div>
 
-				<div className="grid gap-3 md:grid-cols-3">
+				<div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
 					{d.planos.map((p) => (
 						<fieldset key={p.codigo} className="space-y-2 rounded-2xl bg-white p-4 ring-1 ring-slate-200">
 							<legend className="px-1 text-xs font-semibold uppercase tracking-[0.15em] text-slate-500">{p.codigo}</legend>
@@ -119,7 +119,7 @@ export default function AdminPlanos() {
 							</label>
 							<label className="block text-sm">
 								Preço por mês (R$)
-								<input name={`${p.codigo}.preco`} required inputMode="decimal" defaultValue={reais(p.precoCent)} className={`${input} tabular-nums`} />
+								<input name={`${p.codigo}.preco`} required inputMode="decimal" defaultValue={reais(p.precoCent)} readOnly={p.codigo === "GRATIS"} title={p.codigo === "GRATIS" ? "O Plano Grátis não tem mensalidade" : undefined} className={`${input} tabular-nums ${p.codigo === "GRATIS" ? "bg-slate-100 text-slate-500" : ""}`} />
 							</label>
 							<div className="grid grid-cols-2 gap-2">
 								<label className="block text-sm">
@@ -128,7 +128,7 @@ export default function AdminPlanos() {
 								</label>
 								<label className="block text-sm">
 									NFC-e por mês
-									<input name={`${p.codigo}.nfce`} type="number" required min={0} max={100000} defaultValue={p.nfceMes} className={`${input} tabular-nums`} />
+									<input name={`${p.codigo}.nfce`} type="number" required min={0} max={100000} defaultValue={p.nfceMes} readOnly={p.codigo === "GRATIS"} title={p.codigo === "GRATIS" ? "O Plano Grátis não emite NFC-e" : undefined} className={`${input} tabular-nums ${p.codigo === "GRATIS" ? "bg-slate-100 text-slate-500" : ""}`} />
 								</label>
 							</div>
 							<p className="text-xs text-slate-500">NFC-e 0 = o plano não emite nota fiscal (só venda gerencial).</p>

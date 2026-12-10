@@ -36,7 +36,9 @@ export function AvisoCobranca({ c }: { c: SituacaoCobranca }) {
 						? ["bg-red-50 text-red-900 ring-red-200", `PDV bloqueado: mensalidade vencida em ${dataBr(c.atrasoDesde)}. Assim que o pagamento for confirmado, tudo volta a funcionar.`]
 						: c.estado === "EM_DIA"
 							? ["bg-emerald-50 text-emerald-900 ring-emerald-200", c.diasTeste ? `Assinatura feita. Você ainda está no teste grátis (até ${dataBr(c.testeAte)}); a 1ª mensalidade vence depois dele.` : "Assinatura em dia."]
-							: ["bg-slate-50 text-slate-700 ring-slate-200", "Plano definido pela administração da plataforma."];
+							: c.estado === "GRATIS"
+								? ["bg-emerald-50 text-emerald-900 ring-emerald-200", "Plano Grátis: sem mensalidade, com cupom gerencial ilimitado. Precisa emitir NFC-e? Escolha um plano pago abaixo."]
+								: ["bg-slate-50 text-slate-700 ring-slate-200", "Plano definido pela administração da plataforma."];
 	return <p className={`rounded-xl px-3 py-2.5 text-sm ring-1 ${cor}`}>{texto}</p>;
 }
 /** Mesma regra do servidor (src/worker/lib/cobranca.ts): primeira data com o dia `dia` a partir de `de`. */
@@ -84,7 +86,8 @@ export default function PlanoLoja({ onMudou }: { onMudou?: () => void }) {
 	const atual = d.planos.find((p) => p.codigo === d.plano)!;
 	const cob = d.cobranca;
 	const assinante = cob.estado === "EM_DIA" || cob.estado === "ATRASADA" || cob.estado === "BLOQUEADA";
-	const podeEscolher = cob.estado !== "ISENTA" && cob.configurada;
+	const gratis = cob.estado === "GRATIS";
+	const podeEscolher = (p: Plano) => cob.estado !== "ISENTA" && (cob.configurada || p.precoCent === 0) && !((assinante || gratis) && p.codigo === d.plano);
 	const baseVenc = cob.testeAte && cob.diasTeste ? addDia(cob.testeAte, 1) : new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
 	const primeiroVenc = cob.diaVencimento ? proximoDia(cob.diaVencimento, baseVenc) : baseVenc;
 
@@ -165,7 +168,7 @@ export default function PlanoLoja({ onMudou }: { onMudou?: () => void }) {
 			</div>
 			{d.nfceMes > 0 && <NotasAvulsas />}
 
-			<div className="grid gap-2 sm:grid-cols-3">
+			<div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
 				{d.planos.map((p) => (
 					<div key={p.codigo} className={`rounded-xl p-3 ring-1 ${p.codigo === d.plano ? "bg-emerald-50 ring-2 ring-emerald-500" : "ring-slate-200"}`}>
 						<div className="flex items-baseline justify-between">
@@ -177,13 +180,13 @@ export default function PlanoLoja({ onMudou }: { onMudou?: () => void }) {
 							<span className="text-xs font-normal text-slate-500">/mês</span>
 						</div>
 						<ul className="mt-2 space-y-0.5 text-sm text-slate-600">
-							<li>{p.usuarios} usuários</li>
+							<li>{p.usuarios} {p.usuarios === 1 ? "usuário" : "usuários"}</li>
 							<li>{p.nfceMes ? `${p.nfceMes} NFC-e por mês` : "Sem NFC-e"}</li>
 							<li>Cupom gerencial ilimitado</li>
 						</ul>
-						{podeEscolher && !(assinante && p.codigo === d.plano) && (
+						{podeEscolher(p) && (
 							<button onClick={() => setEscolhido(p)} className="mt-3 w-full rounded-lg bg-slate-900 py-2 text-sm font-semibold text-white hover:bg-slate-800">
-								{assinante ? "Mudar para este" : "Assinar"}
+								{assinante || p.precoCent === 0 ? "Mudar para este" : "Assinar"}
 							</button>
 						)}
 					</div>
@@ -192,7 +195,13 @@ export default function PlanoLoja({ onMudou }: { onMudou?: () => void }) {
 			{escolhido && (
 				<div className="space-y-2 rounded-xl bg-emerald-50 p-4 ring-1 ring-emerald-300">
 					<p className="text-sm text-emerald-950">
-						{assinante ? (
+						{escolhido.precoCent === 0 ? (
+							<>
+								Mudar para o <strong>{escolhido.nome}</strong>: sem mensalidade e com cupom gerencial ilimitado, mas <strong>sem emissão de NFC-e</strong>.
+								{assinante ? " A assinatura atual é cancelada e as próximas mensalidades deixam de ser cobradas." : ""}
+								{cob.estado === "TESTE" ? " O teste grátis termina agora." : ""} Quando precisar de nota fiscal, é só escolher um plano pago.
+							</>
+						) : assinante ? (
 							<>
 								Mudar para o plano <strong>{escolhido.nome}</strong> por <strong>{brl(escolhido.precoCent)}/mês</strong>. A mensalidade em aberto passa para o novo valor.
 							</>
@@ -206,10 +215,10 @@ export default function PlanoLoja({ onMudou }: { onMudou?: () => void }) {
 					<div className="flex gap-2">
 						<button
 							disabled={ocupado}
-							onClick={() => acao(() => api("/tenant/plano/assinar", { method: "POST", body: { plano: escolhido.codigo } }), `Plano ${escolhido.nome} ${assinante ? "alterado" : "assinado"}.`)}
+							onClick={() => acao(() => api("/tenant/plano/assinar", { method: "POST", body: { plano: escolhido.codigo } }), escolhido.precoCent === 0 ? `Pronto: a loja está no ${escolhido.nome}.` : `Plano ${escolhido.nome} ${assinante ? "alterado" : "assinado"}.`)}
 							className="rounded-xl bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
 						>
-							{ocupado ? "Aguarde…" : assinante ? "Confirmar mudança" : "Confirmar assinatura"}
+							{ocupado ? "Aguarde…" : assinante || escolhido.precoCent === 0 ? "Confirmar mudança" : "Confirmar assinatura"}
 						</button>
 						<button onClick={() => setEscolhido(null)} className="rounded-xl px-4 py-2 font-medium text-slate-600 hover:bg-white">
 							Voltar
@@ -219,7 +228,7 @@ export default function PlanoLoja({ onMudou }: { onMudou?: () => void }) {
 			)}
 			<p className="text-sm text-slate-600">
 				Acabou a franquia do mês: notas avulsas por {brl(d.notaExtraCent)} cada, compradas por Pix (liberação na hora).
-				{cob.estado !== "ISENTA" && !cob.configurada && " A assinatura online ainda não está disponível: fale com o suporte do PDV SigaExpress."}
+				{cob.estado !== "ISENTA" && cob.estado !== "GRATIS" && !cob.configurada && " A assinatura online ainda não está disponível: fale com o suporte do PDV SigaExpress."}
 			</p>
 
 			{cob.pagamentos.length > 0 && (

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { INTERVALO_HORAS, INTERVALOS } from "../lib/sefaz-dist";
 import type { AppEnv } from "../types";
 import { requireGerente } from "../middleware/auth";
-import { carregarPlanos, CODIGOS_PLANO, codigoPlano, contaDoMes, franquiaNfce, limiteUsuarios, resumoPlano, definirTabela, mesBrasilia, mesclarTabela, planoDe, SQL_NFCE_MES, tabelaPlanos, type CodigoPlano, type TabelaPlanos } from "../lib/planos";
+import { carregarPlanos, CODIGOS_PLANO, PLANO_GRATIS, codigoPlano, contaDoMes, franquiaNfce, limiteUsuarios, resumoPlano, definirTabela, mesBrasilia, mesclarTabela, planoDe, SQL_NFCE_MES, tabelaPlanos, type CodigoPlano, type TabelaPlanos } from "../lib/planos";
 import { hojeBrasilia, primeiroVencimento, proximoDia, situacao, somaDias, SQL_ATRASO, TESTE_DIAS, CARENCIA_DIAS } from "../lib/cobranca";
 import { asaas, asaasConfigurado, gravarPagamento, sincronizarAssinatura, type AsaasPagamento } from "../lib/asaas";
 import { cotaNfce, lerRefPacote } from "../lib/cota-nfce";
@@ -97,6 +97,14 @@ export async function garantirClienteAsaas(
 	return novo.id;
 }
 
+/** Recusa a troca se a loja tem mais usuários ativos do que o plano novo permite. */
+async function conferirUsuarios(db: D1Database, tenantId: string, plano: CodigoPlano, custom: number | null | undefined) {
+	const ativos = await db.prepare("SELECT COUNT(*) AS n FROM users WHERE tenant_id = ?1 AND ativo = 1").bind(tenantId).first<{ n: number }>();
+	if ((ativos?.n ?? 0) > limiteUsuarios(plano, custom)) {
+		throw new HTTPException(409, { message: `O plano ${planoDe(plano).nome} permite ${limiteUsuarios(plano, custom)} usuários e a loja tem ${ativos?.n} ativos. Desative usuários em Operadores antes de trocar.` });
+	}
+}
+
 export async function assinarLoja(env: Env, tenantId: string, plano: CodigoPlano, quem: { userId: string; nome: string; emailUserId?: string; admin?: boolean }) {
 	const db = env.DB;
 	const t = await db
@@ -105,11 +113,9 @@ export async function assinarLoja(env: Env, tenantId: string, plano: CodigoPlano
 		.first<LojaCobranca>();
 	if (!t) throw new HTTPException(404, { message: "Loja não encontrada" });
 	if (t.cobranca === "ISENTA") throw new HTTPException(409, { message: quem.admin ? "Loja isenta: dê um período de teste antes de assinar." : "O plano desta loja é definido pela administração da plataforma." });
-	if (t.cobranca === "ASSINANTE" && codigoPlano(t.plano) === plano) throw new HTTPException(409, { message: "A loja já está neste plano." });
-	const ativos = await db.prepare("SELECT COUNT(*) AS n FROM users WHERE tenant_id = ?1 AND ativo = 1").bind(tenantId).first<{ n: number }>();
-	if ((ativos?.n ?? 0) > limiteUsuarios(plano, t.usuarios_custom)) {
-		throw new HTTPException(409, { message: `O plano ${planoDe(plano).nome} permite ${limiteUsuarios(plano, t.usuarios_custom)} usuários e a loja tem ${ativos?.n} ativos. Desative usuários em Operadores antes de trocar.` });
-	}
+	if ((t.cobranca === "ASSINANTE" || t.cobranca === "GRATIS") && codigoPlano(t.plano) === plano) throw new HTTPException(409, { message: "A loja já está neste plano." });
+	if (plano === PLANO_GRATIS) return mudarParaGratis(env, tenantId, t, quem);
+	await conferirUsuarios(db, tenantId, plano, t.usuarios_custom);
 	const valorCent = planoDe(plano).precoCent;
 	const valor = valorCent / 100;
 
@@ -132,6 +138,27 @@ export async function assinarLoja(env: Env, tenantId: string, plano: CodigoPlano
 		),
 	]);
 	await sincronizarAssinatura(env, tenantId, assinatura).catch((e) => console.error("sincronizar após assinar", e));
+}
+
+/**
+ * Plano Grátis: sem mensalidade e sem NFC-e. Assinante em dia tem a assinatura cancelada no Asaas
+ * (o Asaas remove junto as mensalidades ainda não pagas). Com mensalidade vencida, precisa pagar antes.
+ */
+async function mudarParaGratis(env: Env, tenantId: string, t: LojaCobranca, quem: { userId: string; nome: string; admin?: boolean }) {
+	const db = env.DB;
+	const atraso = t.cobranca === "ASSINANTE" ? await db.prepare(SQL_ATRASO).bind(tenantId, hojeBrasilia()).first<{ desde: string | null }>() : null;
+	if (atraso?.desde) throw new HTTPException(409, { message: "Há mensalidade vencida. Pague a mensalidade em aberto antes de mudar para o Plano Grátis." });
+	await conferirUsuarios(db, tenantId, PLANO_GRATIS, t.usuarios_custom);
+	if (t.cobranca === "ASSINANTE") {
+		if (t.asaas_subscription_id) await asaas(env, "DELETE", `/subscriptions/${encodeURIComponent(t.asaas_subscription_id)}`);
+	}
+	await db.batch([
+		db.prepare("UPDATE tenants SET plano = 'GRATIS', cobranca = 'GRATIS', asaas_subscription_id = NULL, assinatura_valor_cent = NULL WHERE id = ?1").bind(tenantId),
+		db.prepare("UPDATE billing_payments SET status = 'DELETED' WHERE tenant_id = ?1 AND status = 'PENDING' AND ?2 = 1").bind(tenantId, t.asaas_subscription_id ? 1 : 0),
+		db.prepare("INSERT INTO audit_log (tenant_id, id, user_id, acao, alvo, dados_json) VALUES (?1, ?2, ?3, 'PLANO_ALTERADO', ?1, ?4)").bind(
+			tenantId, crypto.randomUUID(), quem.userId, JSON.stringify({ plano: "GRATIS", de: t.plano, por: quem.nome, admin: !!quem.admin, assinaturaCancelada: t.asaas_subscription_id }),
+		),
+	]);
 }
 
 /** Plano da loja e uso do mês (tela engrenagem › Plano e adicionais). */
@@ -232,7 +259,7 @@ export const adminRoutes = new Hono<AppEnv>()
 		const id = c.req.param("id");
 		const t = await c.env.DB.prepare("SELECT cobranca FROM tenants WHERE id = ?1").bind(id).first<{ cobranca: string }>();
 		if (!t) throw new HTTPException(404, { message: "Loja não encontrada" });
-		if (t.cobranca === "ASSINANTE" || assinar) {
+		if (t.cobranca === "ASSINANTE" || t.cobranca === "GRATIS" || assinar || (plano === PLANO_GRATIS && t.cobranca !== "ISENTA")) {
 			await assinarLoja(c.env, id, plano, { userId: c.get("auth").userId, nome: c.get("auth").nome, admin: true });
 			return c.json({ ok: true, assinou: true });
 		}
@@ -502,7 +529,7 @@ export const adminRoutes = new Hono<AppEnv>()
 		});
 		const d = z
 			.object({
-				planos: z.object({ BASICO: plano, ESSENCIAL: plano, PRATA: plano }),
+				planos: z.object({ GRATIS: plano.optional(), BASICO: plano, ESSENCIAL: plano, PRATA: plano }),
 				notaExtraCent: z.number().int().min(1, "Preço da nota avulsa deve ser maior que zero").max(10_000),
 				pacotesNfce: z
 					.array(z.number().int().min(1).max(10_000))
@@ -513,7 +540,7 @@ export const adminRoutes = new Hono<AppEnv>()
 			})
 			.parse(await c.req.json());
 		const antes = await carregarPlanos(c.env.DB, true);
-		const nova = mesclarTabela(d);
+		const nova = mesclarTabela(d as Partial<TabelaPlanos>);
 		const { userId, nome } = c.get("auth");
 		await c.env.DB.batch([
 			c.env.DB.prepare(

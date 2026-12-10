@@ -20,6 +20,11 @@ ok(contaDoMes("PRATA", 160).extrasCent === 10 * 59 && planoDe("PRATA").nfceMes =
 definirTabela(mesclarTabela({ planos: { BASICO: { nfceMes: 5 } } as never }));
 ok(emiteNfce("BASICO", "PRODUCAO"), "Básico com franquia > 0 passa a emitir NFC-e");
 definirTabela(PLANOS_PADRAO);
+// Plano Grátis: igual ao MEI, sem mensalidade e sem NFC-e
+ok(planoDe("GRATIS").precoCent === 0 && planoDe("GRATIS").nfceMes === 0 && !emiteNfce("GRATIS", "PRODUCAO") && emiteNfce("GRATIS", "SANDBOX"), "Grátis: R$ 0, sem NFC-e (Treino liberado)");
+ok(!emiteNfce("GRATIS", "PRODUCAO", 30), "Grátis ignora franquia especial");
+const tg = mesclarTabela({ planos: { BASICO: { usuarios: 1 }, GRATIS: { precoCent: 500, nfceMes: 10 } } as never });
+ok(tg.planos.GRATIS.usuarios === 1 && tg.planos.GRATIS.precoCent === 0 && tg.planos.GRATIS.nfceMes === 0, "Grátis acompanha os usuários do MEI; preço e NFC-e ficam em 0");
 // Descrição: resumo automático; textos antigos com números são descartados
 const td = mesclarTabela({ planos: { ESSENCIAL: { nfceMes: 40, descricao: "20 NFC-e por mês e cupom gerencial ilimitado." }, PRATA: { descricao: "Ideal para mercadinhos." } } as never });
 ok(td.planos.ESSENCIAL.descricao === "" && td.planos.PRATA.descricao === "Ideal para mercadinhos." && td.planos.BASICO.descricao === "", "descrição antiga com números vira vazia; texto extra fica");

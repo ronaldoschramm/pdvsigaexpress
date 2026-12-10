@@ -8,6 +8,8 @@ ok(hojeBrasilia(new Date("2026-12-04T02:30:00Z")) === "2026-12-03", "23h30 em Br
 
 let s = situacao("ISENTA", null, "2026-01-01", H);
 ok(s.estado === "ISENTA" && !s.bloqueado, "isenta nunca bloqueia, nem com atraso");
+s = situacao("GRATIS", "2020-01-01", "2026-01-01", H);
+ok(s.estado === "GRATIS" && !s.bloqueado, "Plano Grátis nunca bloqueia por cobrança");
 s = situacao("TESTE", "2026-12-16", null, H);
 ok(s.estado === "TESTE" && !s.bloqueado && s.diasTeste === 14, "teste: 14 dias contando hoje");
 s = situacao("TESTE", "2026-12-03", null, H);

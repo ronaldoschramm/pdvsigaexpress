@@ -173,7 +173,7 @@ ok((await A("/auth/me")).json.user.limiteDescontoPct === 5, "me informa o limite
 {
 	const rp = await fetch(BASE + "/publico/planos", { headers: { Origin: "https://sigacerto.com.br" } });
 	const jp = await rp.json();
-	ok(rp.status === 200 && jp.planos.length === 3 && jp.testeDias === 14 && jp.pacotesNfce.length > 0 && rp.headers.get("access-control-allow-origin") === "https://sigacerto.com.br", "planos públicos para o site, com CORS do sigacerto.com.br");
+	ok(rp.status === 200 && jp.planos.length === 4 && jp.testeDias === 14 && jp.pacotesNfce.length > 0 && rp.headers.get("access-control-allow-origin") === "https://sigacerto.com.br", "planos públicos para o site, com CORS do sigacerto.com.br");
 	ok(!(await fetch(BASE + "/publico/planos", { headers: { Origin: "https://outro.site" } })).headers.get("access-control-allow-origin"), "outro site não recebe CORS");
 }
 
@@ -427,7 +427,7 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 	ok(r.status === 201 && (await Q("/auth/me")).json.tenant.plano === "BASICO", "loja nova começa no plano Básico");
 	ok((await Q("/auth/me")).json.user.admin === false, "gerente comum não é administrador");
 	r = await Q("/tenant/plano");
-	ok(r.status === 200 && r.json.plano === "BASICO" && r.json.planos.length === 3 && r.json.conta.totalCent === 900 && r.json.notaExtraCent === 69, "tela do plano: Básico R$ 9,00");
+	ok(r.status === 200 && r.json.plano === "BASICO" && r.json.planos.length === 4 && r.json.conta.totalCent === 900 && r.json.notaExtraCent === 69, "tela do plano: Básico R$ 9,00");
 	ok((await Q("/admin/lojas")).status === 403, "gerente comum não vê a administração");
 	ok((await Q(`/admin/lojas/${(await Q("/auth/me")).json.tenant.id}/plano`, { method: "PUT", body: { plano: "PRATA" } })).status === 403, "gerente comum não muda o próprio plano");
 
@@ -829,6 +829,32 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 			me = (await F("/auth/me")).json;
 			ok(me.cobranca.estado === "ATRASADA" && !me.cobranca.bloqueado && me.cobranca.bloqueiaEm === dia(4), "2 dias de atraso: aviso, bloqueio só depois da carência");
 
+			// Plano Grátis: sem mensalidade e sem NFC-e
+			r = await F("/tenant/plano/assinar", { body: { plano: "GRATIS" } });
+			ok(r.status === 409 && /mensalidade vencida/.test(r.json.erro), "com mensalidade vencida não muda para o Grátis");
+			const K = client(true);
+			await K("/auth/signup", { body: { cnpj: `66554421${sfx}`, razaoSocial: "Loja Gratis Ltda", uf: "SP", nome: "Kika", email: `kika${sfx}@k.test`, senha: "senha1234", pin: "1234" } });
+			const kid = (await K("/auth/me")).json.tenant.id;
+			await ADM(`/admin/lojas/${kid}/cobranca`, { method: "PUT", body: { cobranca: "TESTE", testeAte: dia(-1) } });
+			ok((await K("/products")).status === 402, "Grátis: loja com teste vencido está bloqueada");
+			pl = (await K("/tenant/plano")).json;
+			const gr = pl.planos.find((p) => p.codigo === "GRATIS");
+			ok(gr && gr.precoCent === 0 && gr.nfceMes === 0 && gr.usuarios === pl.planos.find((p) => p.codigo === "BASICO").usuarios && pl.planos[0].codigo === "GRATIS", "Grátis no catálogo: R$ 0, sem NFC-e, usuários iguais ao MEI, primeiro da lista");
+			r = await K("/tenant/plano/assinar", { body: { plano: "GRATIS" } });
+			me = (await K("/auth/me")).json;
+			ok(r.status === 200 && me.cobranca.estado === "GRATIS" && !me.cobranca.bloqueado && me.tenant.nfceMes === 0 && (await K("/products")).status === 200, "escolheu o Grátis: desbloqueia, sem NFC-e");
+			ok(!m.customers.some((c) => c.cpfCnpj === `66554421${sfx}`), "Grátis não cria nada no Asaas");
+			ok((await K("/tenant/plano/assinar", { body: { plano: "GRATIS" } })).status === 409, "Grátis de novo: já está no plano");
+			ok((await ADM(`/admin/lojas/${kid}/nfce-franquia`, { method: "PUT", body: { nfceMes: 30 } })).status === 200 && (await K("/auth/me")).json.tenant.nfceMes === 0, "franquia especial não dá NFC-e no Grátis");
+			await ADM(`/admin/lojas/${kid}/nfce-franquia`, { method: "PUT", body: { nfceMes: null } });
+			r = await K("/tenant/plano/assinar", { body: { plano: "ESSENCIAL" } });
+			const subK = m.subs.find((s) => s.customer === m.customers.find((c) => c.cpfCnpj === `66554421${sfx}`)?.id);
+			ok(r.status === 200 && subK?.value === 29 && subK.nextDueDate === hoje && (await K("/auth/me")).json.cobranca.estado === "EM_DIA", "do Grátis para o Essencial: assinatura no Asaas vencendo hoje");
+			r = await K("/tenant/plano/assinar", { body: { plano: "GRATIS" } });
+			pl = (await K("/tenant/plano")).json;
+			ok(r.status === 200 && subK.deleted && pl.plano === "GRATIS" && pl.cobranca.estado === "GRATIS" && !pl.cobranca.pagamentos.some((p) => p.status === "PENDING"), "assinante em dia volta ao Grátis: assinatura cancelada, sem mensalidade em aberto");
+			ok((await mudarPlano(K, "BASICO")).status === 200 && (await K("/tenant/plano")).json.cobranca.estado === "EM_DIA", "administrador tira a loja do Grátis: assina o plano no Asaas");
+
 			// Teste vencido e isenção pelo administrador
 			const G = client(true);
 			await G("/auth/signup", { body: { cnpj: `66554432${sfx}`, razaoSocial: "Loja Teste Ltda", uf: "SP", nome: "Gil", email: `gil${sfx}@g.test`, senha: "senha1234", pin: "1234" } });
@@ -900,7 +926,7 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 			// Administração › Planos: preço, franquia e usuários editáveis; assinaturas só mudam quando o admin manda
 			r = await ADM("/admin/planos");
 			const orig = r.json;
-			ok(r.status === 200 && orig.planos.length === 3 && orig.notaExtraCent === 69 && orig.planos[2].precoCent === 7900, "admin vê a tabela de planos (padrão)");
+			ok(r.status === 200 && orig.planos.length === 4 && orig.notaExtraCent === 69 && orig.planos[3].precoCent === 7900 && orig.planos[0].codigo === "GRATIS", "admin vê a tabela de planos (padrão)");
 			ok((await F("/admin/planos")).status === 403, "gerente comum não vê nem altera os planos");
 			const cfg = (mod = {}) => ({
 				planos: Object.fromEntries(orig.planos.map((p) => [p.codigo, { nome: p.nome, precoCent: p.precoCent, usuarios: p.usuarios, nfceMes: p.nfceMes, descricao: p.descricao, ...(mod[p.codigo] ?? {}) }])),

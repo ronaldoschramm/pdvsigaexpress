@@ -13,6 +13,7 @@ interface Loja {
 
 const SIT: Record<string, [string, string]> = {
 	ISENTA: ["Cortesia (não paga)", "bg-violet-100 text-violet-800"],
+	GRATIS: ["Plano Grátis", "bg-slate-100 text-slate-700"],
 	TESTE: ["Teste", "bg-sky-100 text-sky-800"],
 	TESTE_ACABOU: ["Teste acabou", "bg-red-100 text-red-800"],
 	EM_DIA: ["Assinante em dia", "bg-emerald-100 text-emerald-800"],

@@ -7,8 +7,8 @@ export const TESTE_DIAS = 14;
 /** Dias depois do vencimento em que a loja ainda usa normalmente. */
 export const CARENCIA_DIAS = 5;
 
-export type Cobranca = "TESTE" | "ASSINANTE" | "ISENTA";
-export type Estado = "ISENTA" | "TESTE" | "TESTE_ACABOU" | "EM_DIA" | "ATRASADA" | "BLOQUEADA";
+export type Cobranca = "TESTE" | "ASSINANTE" | "ISENTA" | "GRATIS";
+export type Estado = "GRATIS" | "ISENTA" | "TESTE" | "TESTE_ACABOU" | "EM_DIA" | "ATRASADA" | "BLOQUEADA";
 
 /** Data de hoje em Brasília (AAAA-MM-DD). */
 export const hojeBrasilia = (agora = new Date()) => new Date(agora.getTime() - 3 * 3600e3).toISOString().slice(0, 10);
@@ -39,6 +39,8 @@ export interface Situacao {
 export function situacao(cobranca: string | null, testeAte: string | null, atrasoDesde: string | null, hoje = hojeBrasilia()): Situacao {
 	const base = { testeAte, diasTeste: null as number | null, atrasoDesde: null as string | null, bloqueiaEm: null as string | null };
 	if (cobranca === "ISENTA") return { ...base, estado: "ISENTA", bloqueado: false, testeAte: null };
+	// Plano Grátis: sem mensalidade, nunca bloqueia por cobrança
+	if (cobranca === "GRATIS") return { ...base, estado: "GRATIS", bloqueado: false, testeAte: null };
 	const diasTeste = testeAte ? diasEntre(hoje, testeAte) + 1 : null; // inclui o dia de hoje
 	if (cobranca !== "ASSINANTE") {
 		if (testeAte && hoje <= testeAte) return { ...base, estado: "TESTE", bloqueado: false, diasTeste };

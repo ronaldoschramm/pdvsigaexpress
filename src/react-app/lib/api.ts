@@ -44,7 +44,7 @@ export interface Me {
 
 /** Mesma forma de src/worker/lib/cobranca.ts (situacao). */
 export interface SituacaoCobranca {
-	estado: "ISENTA" | "TESTE" | "TESTE_ACABOU" | "EM_DIA" | "ATRASADA" | "BLOQUEADA";
+	estado: "GRATIS" | "ISENTA" | "TESTE" | "TESTE_ACABOU" | "EM_DIA" | "ATRASADA" | "BLOQUEADA";
 	bloqueado: boolean; testeAte: string | null; diasTeste: number | null; atrasoDesde: string | null; bloqueiaEm: string | null;
 }
 

@@ -12,8 +12,10 @@ export interface Plano {
 	descricao: string;
 }
 
-export type CodigoPlano = "BASICO" | "ESSENCIAL" | "PRATA";
-export const CODIGOS_PLANO: CodigoPlano[] = ["BASICO", "ESSENCIAL", "PRATA"];
+export type CodigoPlano = "GRATIS" | "BASICO" | "ESSENCIAL" | "PRATA";
+export const CODIGOS_PLANO: CodigoPlano[] = ["GRATIS", "BASICO", "ESSENCIAL", "PRATA"];
+/** Plano Grátis: igual ao MEI (BASICO), sem mensalidade e sem NFC-e (só cupom gerencial). Preço e NFC-e são sempre 0. */
+export const PLANO_GRATIS: CodigoPlano = "GRATIS";
 
 export interface TabelaPlanos {
 	planos: Record<CodigoPlano, Plano>;
@@ -35,6 +37,7 @@ export const MODULOS_DISPONIVEIS: CodigoModulo[] = ["FINANCEIRO", "NOTAS", "COMP
 
 export const PLANOS_PADRAO: TabelaPlanos = {
 	planos: {
+		GRATIS: { nome: "Plano Grátis", precoCent: 0, usuarios: 1, nfceMes: 0, descricao: "" },
 		BASICO: { nome: "Básico", precoCent: 900, usuarios: 2, nfceMes: 0, descricao: "" },
 		ESSENCIAL: { nome: "Essencial", precoCent: 2900, usuarios: 3, nfceMes: 20, descricao: "" },
 		PRATA: { nome: "Prata", precoCent: 7900, usuarios: 6, nfceMes: 100, descricao: "" },
@@ -78,6 +81,8 @@ export function mesclarTabela(salva: Partial<TabelaPlanos> | null | undefined): 
 		planos[c] = { ...PLANOS_PADRAO.planos[c], ...(salva?.planos?.[c] ?? {}) };
 		if (DESCRICAO_ANTIGA.test(planos[c].descricao ?? "")) planos[c] = { ...planos[c], descricao: "" };
 	}
+	// Grátis: os usuários acompanham o MEI até a administração definir outro número; preço e NFC-e ficam em 0
+	planos.GRATIS = { ...planos.GRATIS, usuarios: salva?.planos?.GRATIS?.usuarios ?? planos.BASICO.usuarios, precoCent: 0, nfceMes: 0 };
 	return {
 		planos,
 		notaExtraCent: salva?.notaExtraCent ?? PLANOS_PADRAO.notaExtraCent,
@@ -110,7 +115,7 @@ export const codigoPlano = (p: string | null | undefined): CodigoPlano => (p && 
 export const planoDe = (p: string | null | undefined) => tabela.planos[codigoPlano(p)];
 
 /** NFC-e por mês da loja: a personalizada pela administração (tenants.nfce_mes_custom) ou a do plano. */
-export const franquiaNfce = (plano: string | null | undefined, custom?: number | null) => custom ?? planoDe(plano).nfceMes;
+export const franquiaNfce = (plano: string | null | undefined, custom?: number | null) => (codigoPlano(plano) === PLANO_GRATIS ? 0 : custom ?? planoDe(plano).nfceMes);
 
 /** Usuários ativos permitidos na loja: o personalizado pela administração (tenants.usuarios_custom) ou o do plano. */
 export const limiteUsuarios = (plano: string | null | undefined, custom?: number | null) => custom ?? planoDe(plano).usuarios;
