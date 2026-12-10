@@ -7,6 +7,7 @@ import { requireGerente } from "../middleware/auth";
 import { PRAZO_CANCELAMENTO_MIN } from "../durable/tenant-do";
 import { aplicarPromocoes, descontoPagamento, promocaoPagamento } from "../lib/promocoes";
 import { carregarPromocoes } from "./promocoes";
+import { SERVICO_MAX_BP } from "../lib/comandas";
 
 const saleSchema = z.object({
 	id: z.string().uuid(), // gerado no aparelho
@@ -29,6 +30,12 @@ const saleSchema = z.object({
 	comandaId: z.string().uuid().optional().nullable(),
 	/** Recebida sem internet, pela cópia guardada no caixa: hora (do servidor) dessa cópia. */
 	comandaCopiaEm: z.string().datetime().optional().nullable(),
+	/** Pagamento parcial da comanda (cada um paga o que consumiu): a comanda continua aberta com o resto. */
+	comandaParcial: z.boolean().default(false),
+	/** Itens da comanda pagos por esta venda (seq do item e quanto dele; meio a meio = metade). */
+	comandaItens: z.array(z.object({ seq: z.number().int().positive(), qtdMilesimos: z.number().int().positive() })).max(300).optional(),
+	/** O cliente não quis pagar a taxa de serviço. */
+	servicoTirado: z.boolean().default(false),
 	/** Orçamento / pré-venda finalizado por esta venda (O + número no caixa). */
 	orcamentoId: z.string().uuid().optional().nullable(),
 	itens: z
@@ -77,8 +84,8 @@ export const salesRoutes = new Hono<AppEnv>()
 		const podeNfce = emiteNfce(loja?.plano, loja?.ambiente ?? "SANDBOX", loja?.nfce_mes_custom);
 
 		const ids = [...new Set(body.sales.flatMap((s) => s.itens.map((i) => i.productId)))];
-		const prods = await tdb.all<{ id: string; descricao: string; unidade: string; ncm: string; cfop: string | null; csosn_cst: string | null }>(
-			`SELECT p.id, p.descricao, p.unidade, p.ncm, f.cfop, f.csosn_cst
+		const prods = await tdb.all<{ id: string; descricao: string; unidade: string; ncm: string; cfop: string | null; csosn_cst: string | null; servico: number }>(
+			`SELECT p.id, p.descricao, p.unidade, p.ncm, f.cfop, f.csosn_cst, p.servico
 			   FROM products p
 			   LEFT JOIN fiscal_profiles f ON f.tenant_id = p.tenant_id AND f.id = COALESCE(
 			        p.fiscal_profile_id,
@@ -129,8 +136,15 @@ export const salesRoutes = new Hono<AppEnv>()
 				result.push({ id: s.id, ok: false, erro: `Produto ${faltando.productId} não pertence a esta loja` });
 				continue;
 			}
-			const bruto = s.itens.reduce((acc, i) => acc + Math.round((i.precoCent * i.qtdMilesimos) / 1000), 0);
+			// Taxa de serviço (item "Taxa de serviço" da loja): até 20% do consumo e fora da conta do desconto do operador
+			const ehServico = (i: Sale["itens"][number]) => byId.get(i.productId)!.servico === 1;
+			const servicoCent = s.itens.filter(ehServico).reduce((acc, i) => acc + itemTotal(i), 0);
+			const bruto = s.itens.filter((i) => !ehServico(i)).reduce((acc, i) => acc + Math.round((i.precoCent * i.qtdMilesimos) / 1000), 0);
 			const total = s.itens.reduce((acc, i) => acc + itemTotal(i), 0) - s.descontoCent - s.descontoPromoCent;
+			if (servicoCent > 0 && servicoCent > Math.ceil((total - servicoCent) * (SERVICO_MAX_BP / 10000)) + 1) {
+				result.push({ id: s.id, ok: false, erro: "Taxa de serviço acima de 20% do consumo" });
+				continue;
+			}
 			if (s.itens.some((i) => itemTotal(i) <= 0) || total <= 0) {
 				result.push({ id: s.id, ok: false, erro: "Desconto maior ou igual ao valor do item/venda" });
 				continue;
@@ -153,9 +167,9 @@ export const salesRoutes = new Hono<AppEnv>()
 				}
 			}
 			const promoAceita = aceitoItem.reduce((a, v) => a + v, 0) + aceitoPag;
-			const descontoPct = bruto ? ((bruto - total - promoAceita) / bruto) * 100 : 0;
+			const descontoPct = bruto ? ((bruto + servicoCent - total - promoAceita) / bruto) * 100 : 0;
 			const aprovadoNoOrcamento = s.orcamentoId ? (orcamentos.get(s.orcamentoId) ?? -1) : -1;
-			if (descontoPct > c.get("auth").limiteDescontoPct + 1e-9 && bruto - total - promoAceita > aprovadoNoOrcamento) {
+			if (descontoPct > c.get("auth").limiteDescontoPct + 1e-9 && bruto + servicoCent - total - promoAceita > aprovadoNoOrcamento) {
 				result.push({ id: s.id, ok: false, erro: `Desconto de ${descontoPct.toFixed(1)}% acima do limite do operador` });
 				continue;
 			}
@@ -184,12 +198,13 @@ export const salesRoutes = new Hono<AppEnv>()
 			stmts.push(
 				tdb.prepare(
 					`INSERT OR IGNORE INTO sales (tenant_id, id, user_id, tipo, status, total_cent, desconto_cent, customer_doc, pediu_nota, criado_em, session_id, customer_id, orcamento_id,
-					                              desconto_promo_cent, promocao_id)
+					                              desconto_promo_cent, promocao_id, comanda_id, servico_cent, servico_tirado)
 					 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
-					         (SELECT id FROM cash_sessions WHERE tenant_id = ?1 AND user_id = ?3 AND fechado_em IS NULL), ?11, ?12, ?13, ?14)`,
+					         (SELECT id FROM cash_sessions WHERE tenant_id = ?1 AND user_id = ?3 AND fechado_em IS NULL), ?11, ?12, ?13, ?14, ?15, ?16, ?17)`,
 					s.id, userId, s.tipo, status, total, s.descontoCent + s.descontoPromoCent, s.customerDoc ?? null, s.pediuNota ? 1 : 0, s.criadoEm, s.customerId ?? null,
 					s.orcamentoId && orcamentos.has(s.orcamentoId) ? s.orcamentoId : null,
 					aceitoPag, aceitoPag && s.promocaoId && idsPromo.has(s.promocaoId) ? s.promocaoId : null,
+					s.comandaId ?? null, servicoCent, s.servicoTirado ? 1 : 0,
 				),
 				...s.itens.map((i, n) => {
 					const p = byId.get(i.productId)!;
@@ -219,7 +234,16 @@ export const salesRoutes = new Hono<AppEnv>()
 			for (const pg of s.pagamentos)
 				if (pg.forma === "PIX" && pg.pixCobrancaId)
 					stmts.push(tdb.prepare("UPDATE pix_cobrancas SET sale_id = ?3 WHERE tenant_id = ?1 AND id = ?2 AND sale_id IS NULL", pg.pixCobrancaId, s.id));
-			if (s.comandaId && s.comandaCopiaEm) {
+			if (s.comandaId && s.comandaParcial) {
+				// Pagamento parcial: marca o que foi pago; a comanda continua aberta com o resto
+				for (const ci of s.comandaItens ?? [])
+					stmts.push(
+						tdb.prepare(
+							"INSERT OR IGNORE INTO comanda_pagos (tenant_id, sale_id, comanda_id, seq, qtd_milesimos) VALUES (?1, ?2, ?3, ?4, ?5)",
+							s.id, s.comandaId, ci.seq, ci.qtdMilesimos,
+						),
+					);
+			} else if (s.comandaId && s.comandaCopiaEm) {
 				// Paga pela cópia offline: se lançaram itens depois dela, a comanda continua aberta só com eles.
 				const novos = "EXISTS (SELECT 1 FROM comanda_itens n WHERE n.tenant_id = ?1 AND n.comanda_id = ?2 AND n.cancelado_em IS NULL AND n.criado_em > ?3)";
 				stmts.push(

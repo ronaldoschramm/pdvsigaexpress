@@ -29,7 +29,7 @@ export default function Etiquetas({ me }: { me: Me }) {
 	const buscaRef = useRef<HTMLInputElement>(null);
 	useEffect(() => localStorage.setItem(CHAVE, JSON.stringify(cfg)), [cfg]);
 	useEffect(() => {
-		api<{ products: Product[] }>("/products").then((r) => setProdutos(r.products.filter((p) => p.ativo)));
+		api<{ products: Product[] }>("/products").then((r) => setProdutos(r.products.filter((p) => p.ativo && !p.servico)));
 		api<{ produtos: { id: string; estoque_milesimos: number | null }[] }>("/estoque").then((r) => setEstoque(new Map(r.produtos.map((x) => [x.id, x.estoque_milesimos])))).catch(() => undefined);
 		api<{ promocoes: Promocao[] }>("/promocoes/caixa").then((r) => setPromos(r.promocoes)).catch(() => undefined);
 	}, []);

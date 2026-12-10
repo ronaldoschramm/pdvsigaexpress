@@ -56,6 +56,8 @@ export interface Product {
 	ncm: string; cest: string | null; fiscal_profile_id: string | null; favorito: number; ativo: number; updated_at: string;
 	/** Quando o produto entrou ou o preço de venda mudou (etiquetas). */
 	preco_alterado_em?: string | null;
+	/** 1 = item "Taxa de serviço" (Mesas e comandas): não aparece na busca do caixa nem da comanda. */
+	servico?: number;
 	/** Grade: combinações do mesmo modelo têm o mesmo grade_id (null = produto simples). */
 	grade_id?: string | null; grade_nome?: string | null; grade_tam?: string | null; grade_cor?: string | null; grade_ordem?: number | null;
 }

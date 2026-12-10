@@ -28,6 +28,8 @@ export interface CupomDados {
 	economiaCent?: number;
 	/** Venda no fiado: cliente e quanto ele passa a dever (com linha para assinatura). */
 	fiado?: { cliente: string; saldoCent: number } | null;
+	/** Conferência da conta da comanda (antes de pagar): não é cupom; mostra quanto fica para cada pessoa. */
+	preConta?: { titulo: string; porPessoa: number[] } | null;
 }
 
 const cnpjFmt = (c: string) => c.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
@@ -77,6 +79,12 @@ export default function Cupom({ dados: d, logo, id = "cupom" }: { dados: CupomDa
 						</div>
 					)}
 				</>
+			) : d.preConta ? (
+				<>
+					<div style={{ ...centro, fontWeight: "bold" }}>CONFERÊNCIA DE CONTA</div>
+					<div style={{ ...centro, fontWeight: "bold" }}>{d.preConta.titulo}</div>
+					<div style={centro}>*** NÃO É DOCUMENTO FISCAL ***</div>
+				</>
 			) : (
 				<>
 					<div style={{ ...centro, fontWeight: "bold" }}>COMPROVANTE GERENCIAL</div>
@@ -122,10 +130,18 @@ export default function Cupom({ dados: d, logo, id = "cupom" }: { dados: CupomDa
 				<span>{f ? "Valor a pagar R$" : "TOTAL"}</span>
 				<span>{brl(d.totalCent)}</span>
 			</div>
+			{d.preConta && d.preConta.porPessoa.length > 1 && (
+				<div style={{ ...entre, fontWeight: "bold" }}>
+					<span>Dividido por {d.preConta.porPessoa.length}</span>
+					<span>{d.preConta.porPessoa.every((v) => v === d.preConta!.porPessoa[0]) ? `${brl(d.preConta.porPessoa[0])} cada` : d.preConta.porPessoa.map(brl).join(" / ")}</span>
+				</div>
+			)}
+			{!d.preConta && (
 			<div style={{ ...entre, marginTop: "1mm" }}>
 				<span>FORMA DE PAGAMENTO</span>
 				<span>VALOR PAGO R$</span>
 			</div>
+			)}
 			{d.pagamentos.map((p, n) => (
 				<div key={n} style={entre}>
 					<span>{FORMA[p.forma] ?? p.forma}</span>

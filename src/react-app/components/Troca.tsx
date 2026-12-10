@@ -38,7 +38,7 @@ const DESTINOS: { id: Destino; titulo: string; texto: string }[] = [
 export const NOME_DESTINO: Record<Destino, string> = { VALE: "Vale-troca", DINHEIRO: "Dinheiro devolvido", ESTORNO: "Estorno no cartão/Pix", FIADO: "Abatido do fiado" };
 
 const inteiro = (un: string) => ["UN", "CX", "PC"].includes(un);
-const fmtQtd = (m: number, un: string) => (inteiro(un) ? String(m / 1000) : (m / 1000).toFixed(3).replace(".", ","));
+const fmtQtd = (m: number, un: string) => (inteiro(un) ? (m / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 3 }) : (m / 1000).toFixed(3).replace(".", ","));
 const dataHora = (iso: string) => new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" });
 /** Mesmo cálculo do servidor: devolvendo tudo o que resta leva o que sobrou do valor. */
 const valorDev = (i: ItemDev, q: number) =>

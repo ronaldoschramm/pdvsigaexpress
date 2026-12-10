@@ -24,6 +24,11 @@ export interface VendaLocal {
 	orcamentoId?: string | null;
 	/** Comanda recebida sem internet pela cópia do caixa: hora dessa cópia. */
 	comandaCopiaEm?: string | null;
+	/** Pagamento parcial da comanda e os itens dela pagos nesta venda. */
+	comandaParcial?: boolean;
+	comandaItens?: { seq: number; qtdMilesimos: number }[];
+	/** O cliente não quis pagar a taxa de serviço. */
+	servicoTirado?: boolean;
 	itens: { productId: string; qtdMilesimos: number; precoCent: number; descontoCent: number; descontoPromoCent?: number; promocaoId?: string | null }[];
 	pagamentos: { forma: "DINHEIRO" | "PIX" | "CREDITO" | "DEBITO" | "FIADO" | "VALE"; valorCent: number; trocoCent: number; valeId?: string; pixCobrancaId?: string }[];
 }

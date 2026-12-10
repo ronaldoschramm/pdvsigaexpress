@@ -19,9 +19,12 @@ import { CobrancaPix, CobrancaPixAuto, EnviarWhatsApp } from "../components/PixW
 import { useClientes, disponivel, type Cliente } from "../lib/clientes";
 import { LancarFiado, NovoClienteRapido, ReceberFiado, ReciboFiado, SeletorCliente, type Recibo } from "../components/Fiado";
 import { AbrirCaixa, ImpressaoFechamento, JanelaCaixa, type CaixaAberto, type Relatorio } from "../components/Caixa";
+import { emAberto, partes, pctServico, servicoDe, type ServicoLoja } from "../lib/comandas";
 
 interface ItemCarrinho {
 	product: Product;
+	/** Item da comanda (adicional Mesas e comandas): para o pagamento parcial saber o que foi pago. */
+	comandaSeq?: number;
 	qtdMilesimos: number;
 	precoCent: number;
 	/** Desconto manual (F4), dentro do limite do operador. */
@@ -47,12 +50,12 @@ const FORMAS: { forma: Forma; rotulo: string; tecla: string }[] = [
 	{ forma: "VALE", rotulo: "Vale-troca", tecla: "V" },
 ];
 
-interface ItemCopia { product_id: string; descricao: string; unidade: string; qtd_milesimos: number; preco_cent: number; cancelado_em?: string | null }
-interface CopiaComandas { agora: string; comandas: { id: string; numero: number; nome: string | null; itens: ItemCopia[] }[] }
+interface ItemCopia { seq?: number; product_id: string; descricao: string; unidade: string; qtd_milesimos: number; preco_cent: number; pago_milesimos?: number; cancelado_em?: string | null }
+interface CopiaComandas { agora: string; servico?: ServicoLoja | null; comandas: { id: string; numero: number; nome: string | null; itens: ItemCopia[] }[] }
 
 const brutoItem = (i: ItemCarrinho) => Math.round((i.precoCent * i.qtdMilesimos) / 1000);
 const subtotalItem = (i: ItemCarrinho) => brutoItem(i) - i.descontoCent - (i.promoCent ?? 0);
-const fmtQtd = (m: number, un: string) => (un === "UN" || un === "CX" || un === "PC" ? String(m / 1000) : (m / 1000).toFixed(3).replace(".", ","));
+const fmtQtd = (m: number, un: string) => (un === "UN" || un === "CX" || un === "PC" ? (m / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 3 }) : (m / 1000).toFixed(3).replace(".", ","));
 
 /** Catálogo guardado no aparelho (IndexedDB) + sincronização incremental (?since=). Funciona sem internet. */
 function useCatalogo(tenantId: string) {
@@ -88,6 +91,14 @@ export default function Pdv({ me }: { me: Me }) {
 	const semNota = semNfce(me.tenant);
 	/** Produção: confere a cota de NFC-e (franquia do mês + avulsas) antes de abrir o pagamento fiscal. Sem internet, deixa seguir (a fila decide). */
 	const abrirFiscal = async () => {
+		// Taxa de serviço sem NCM informado: a SEFAZ recusaria a nota
+		if (servicoCent > 0 && comanda?.servico && produtos.find((p) => p.id === comanda.servico!.productId)?.ncm === "00000000") {
+			setAviso({
+				tipo: "erro",
+				texto: "A taxa de serviço ainda está sem NCM, e a SEFAZ recusaria a NFC-e. O gerente informa o NCM indicado pelo contador em Mesas e comandas › Taxa de serviço. Enquanto isso, receba como venda gerencial (F8) ou tire o serviço.",
+			});
+			return;
+		}
 		if (me.tenant.ambiente === "PRODUCAO") {
 			const c = await api<{ cota: { disponivel: number } }>("/tenant/nfce-creditos").catch(() => null);
 			if (c && c.cota.disponivel <= 0) {
@@ -109,7 +120,11 @@ export default function Pdv({ me }: { me: Me }) {
 	const temComandas = !!me.modulos?.includes("COMANDAS");
 	const temOrcamentos = !!me.modulos?.includes("ORCAMENTOS");
 	/** Comanda/mesa carregada para receber (adicional Mesas e comandas). */
-	const [comanda, setComanda] = useState<{ id: string; numero: number; nome: string | null; copiaEm?: string } | null>(null);
+	const [comanda, setComanda] = useState<{ id: string; numero: number; nome: string | null; copiaEm?: string; servico?: ServicoLoja | null } | null>(null);
+	/** O cliente não quis pagar a taxa de serviço. */
+	const [semServico, setSemServico] = useState(false);
+	/** Pagamento parcial: o carrinho fica só com o que esta pessoa paga; o resto volta depois (Esc desfaz). */
+	const [parcial, setParcial] = useState<{ antes: ItemCarrinho[]; descontoAntes: number; resto: ItemCarrinho[]; itens: { seq: number; qtdMilesimos: number }[] } | null>(null);
 	/** Cópia das comandas abertas guardada no aparelho (a cada 30 s), para receber mesmo sem internet. */
 	const chaveCopia = `comandas:${tenantId}`;
 	const atualizarCopia = useCallback(async () => {
@@ -127,7 +142,7 @@ export default function Pdv({ me }: { me: Me }) {
 	}, [atualizarCopia]);
 	/** Orçamento / pré-venda carregado no caixa (O + número). */
 	const [orcamento, setOrcamento] = useState<{ id: string; numero: number; nome: string | null; customerId: string | null; vencido: boolean } | null>(null);
-	const [modal, setModal] = useState<null | "comanda" | "orcamento" | "troca" | "cpf" | "desconto" | "qtd" | "vendas" | "caixa" | "fiado" | { pagar: "GERENCIAL" | "FISCAL" }>(null);
+	const [modal, setModal] = useState<null | "comanda" | "parte" | "conta" | "orcamento" | "troca" | "cpf" | "desconto" | "qtd" | "vendas" | "caixa" | "fiado" | { pagar: "GERENCIAL" | "FISCAL" }>(null);
 	const { clientes, atualizar: atualizarClientes, guardar: guardarCliente } = useClientes(tenantId);
 	const [recibo, setRecibo] = useState<Recibo | null>(null);
 	/** Última troca registrada (comprovante/vale para imprimir) e o vale para sugerir no pagamento. */
@@ -158,6 +173,9 @@ export default function Pdv({ me }: { me: Me }) {
 	const buscaRef = useRef<HTMLInputElement>(null);
 
 	const total = useMemo(() => carrinho.reduce((a, i) => a + subtotalItem(i), 0) - descontoCent, [carrinho, descontoCent]);
+	/** Taxa de serviço da comanda: sobre o consumo já com descontos e promoções; sai como item "Taxa de serviço". */
+	const servicoCent = comanda?.servico && !semServico ? servicoDe(Math.max(total, 0), comanda.servico.bp) : 0;
+	const totalPagar = total + servicoCent;
 	/** Promoções: refeitas a cada mudança no carrinho e a cada 30 s (promoção por horário). Não se somam: vale a melhor para o cliente. */
 	useEffect(() => {
 		setCarrinho((c) => {
@@ -183,11 +201,11 @@ export default function Pdv({ me }: { me: Me }) {
 		return m;
 	}, [produtos]);
 	const comGrade = (lista: Product[]) => agruparGrades(lista).map((x) => ({ p: x.p, variantes: x.variantes ? grades.get(x.p.grade_id!) ?? x.variantes : null }));
-	const favoritos = useMemo(() => comGrade(produtos.filter((p) => p.favorito)).slice(0, 24), [produtos, grades]); // eslint-disable-line react-hooks/exhaustive-deps
+	const favoritos = useMemo(() => comGrade(produtos.filter((p) => p.favorito && !p.servico)).slice(0, 24), [produtos, grades]); // eslint-disable-line react-hooks/exhaustive-deps
 	const sugestoes = useMemo(() => {
 		const t = busca.replace(/^\d+(?:[.,]\d+)?\*/, "").trim().toLowerCase();
 		if (t.length < 2 || /^\d+$/.test(t)) return [];
-		return comGrade(produtos.filter((p) => p.descricao.toLowerCase().includes(t))).slice(0, 8);
+		return comGrade(produtos.filter((p) => !p.servico && p.descricao.toLowerCase().includes(t))).slice(0, 8);
 	}, [busca, produtos, grades]); // eslint-disable-line react-hooks/exhaustive-deps
 	/** Modelo com grade esperando o operador escolher tamanho/cor (com a quantidade digitada antes do *). */
 	const [escolhaGrade, setEscolhaGrade] = useState<{ variantes: Product[]; qtd: number } | null>(null);
@@ -269,7 +287,7 @@ export default function Pdv({ me }: { me: Me }) {
 			setAviso({ tipo: "erro", texto: "Finalize ou cancele a venda atual antes de abrir uma comanda." });
 			return;
 		}
-		let r: { id: string; numero: number; nome: string | null; itens: ItemCopia[] };
+		let r: { id: string; numero: number; nome: string | null; itens: ItemCopia[]; servico?: ServicoLoja | null };
 		let copiaEm: string | undefined;
 		try {
 			r = await api<typeof r>("/comandas/caixa", { method: "POST", body: { numero } });
@@ -285,22 +303,24 @@ export default function Pdv({ me }: { me: Me }) {
 				setAviso({ tipo: "erro", texto: `Sem internet e a comanda ${numero} não está na cópia guardada neste caixa. Lance os itens à mão e, quando a internet voltar, peça ao gerente para cancelar a comanda.` });
 				return focar();
 			}
-			r = achada;
+			r = { ...achada, servico: copia.servico ?? null };
 			copiaEm = copia.agora;
 		}
 		{
 			const porId = new Map(produtos.map((p) => [p.id, p]));
 			setCarrinho(
 				r.itens
-					.filter((i) => !i.cancelado_em)
+					.filter((i) => !i.cancelado_em && emAberto(i) > 0)
 					.map((i) => ({
 						product: porId.get(i.product_id) ?? ({ id: i.product_id, codigo: null, ean: null, descricao: i.descricao, preco_cent: i.preco_cent, unidade: i.unidade } as Product),
-						qtdMilesimos: i.qtd_milesimos,
+						comandaSeq: i.seq,
+						qtdMilesimos: emAberto(i),
 						precoCent: i.preco_cent,
 						descontoCent: 0,
 					})),
 			);
-			setComanda({ id: r.id, numero: r.numero, nome: r.nome, copiaEm });
+			setComanda({ id: r.id, numero: r.numero, nome: r.nome, copiaEm, servico: r.servico ?? null });
+			setSemServico(false);
 			setSel(-1);
 			setAviso(
 				copiaEm
@@ -356,6 +376,8 @@ export default function Pdv({ me }: { me: Me }) {
 
 	function limpar() {
 		setComanda(null);
+		setSemServico(false);
+		setParcial(null);
 		setOrcamento(null);
 		setCarrinho([]);
 		setCpf("");
@@ -379,11 +401,17 @@ export default function Pdv({ me }: { me: Me }) {
 			pediuNota: false,
 			comandaId: comanda?.id ?? null,
 			comandaCopiaEm: comanda?.copiaEm ?? null,
+			comandaParcial: !!parcial,
+			comandaItens: parcial?.itens,
+			servicoTirado: !!(comanda?.servico && semServico),
 			orcamentoId: orcamento?.id ?? null,
-			itens: carrinho.map((i) => ({
-				productId: i.product.id, qtdMilesimos: i.qtdMilesimos, precoCent: i.precoCent, descontoCent: i.descontoCent,
-				descontoPromoCent: i.promoCent ?? 0, promocaoId: i.promoCent ? (i.promocaoId ?? null) : null,
-			})),
+			itens: [
+				...carrinho.map((i) => ({
+					productId: i.product.id, qtdMilesimos: i.qtdMilesimos, precoCent: i.precoCent, descontoCent: i.descontoCent,
+					descontoPromoCent: i.promoCent ?? 0, promocaoId: i.promoCent ? (i.promocaoId ?? null) : null,
+				})),
+				...(servicoCent > 0 && comanda?.servico ? [{ productId: comanda.servico.productId, qtdMilesimos: 1000, precoCent: servicoCent, descontoCent: 0, descontoPromoCent: 0, promocaoId: null }] : []),
+			],
 			pagamentos,
 		};
 		try {
@@ -394,9 +422,12 @@ export default function Pdv({ me }: { me: Me }) {
 		}
 		const dadosCupom: CupomDados = {
 			...cabecalhoLoja(me.tenant),
-			itens: carrinho.map((i) => ({ descricao: i.product.descricao, qtd: fmtQtd(i.qtdMilesimos, i.product.unidade), un: i.product.unidade, unit: i.precoCent, total: subtotalItem(i) })),
+			itens: [
+				...carrinho.map((i) => ({ descricao: i.product.descricao, qtd: fmtQtd(i.qtdMilesimos, i.product.unidade), un: i.product.unidade, unit: i.precoCent, total: subtotalItem(i) })),
+				...(servicoCent > 0 && comanda?.servico ? [{ descricao: `Taxa de serviço (${pctServico(comanda.servico.bp)}%)`, qtd: "1", un: "UN", unit: servicoCent, total: servicoCent }] : []),
+			],
 			descontoCent: descontoCent + descPag,
-			totalCent: total - descPag,
+			totalCent: totalPagar - descPag,
 			economiaCent: carrinho.reduce((a, i) => a + brutoItem(i), 0) - (total - descPag),
 			pagamentos,
 			cpf: venda.customerDoc,
@@ -407,7 +438,14 @@ export default function Pdv({ me }: { me: Me }) {
 		};
 		// saldo do cliente atualizado no aparelho já (a venda pode ainda estar na fila offline)
 		if (cliente && noFiado) void guardarCliente({ ...cliente, saldo_cent: cliente.saldo_cent + noFiado });
-		limpar();
+		if (parcial && parcial.resto.length) {
+			// Pagou a parte dele: a comanda continua no caixa com o resto
+			setCarrinho(parcial.resto);
+			setDescontoCent(parcial.descontoAntes);
+			setParcial(null);
+			setCpf("");
+			setSel(-1);
+		} else limpar();
 		setModal(null);
 		setRecibo(null);
 		setDanfe(null);
@@ -498,6 +536,13 @@ export default function Pdv({ me }: { me: Me }) {
 				ArrowDown: () => !vazio && setSel((s) => (s >= carrinho.length - 1 ? 0 : s + 1)),
 				Escape: () => {
 					if (busca) return setBusca("");
+					if (parcial) {
+						// desfaz o pagamento parcial: a conta inteira volta
+						setCarrinho(parcial.antes);
+						setDescontoCent(parcial.descontoAntes);
+						setParcial(null);
+						return;
+					}
 					if (comanda) {
 						if (vazio || confirm(`Devolver a comanda ${comanda.numero} sem receber?`)) devolverComanda();
 						return;
@@ -673,14 +718,35 @@ export default function Pdv({ me }: { me: Me }) {
 				)}
 
 				{comanda && (
-					<div className="flex items-center justify-between gap-3 rounded-2xl bg-amber-50 px-4 py-2.5 text-amber-900 ring-1 ring-amber-200">
-						<span className="font-semibold">
-							Comanda {comanda.numero}
-							{comanda.nome && <span className="font-normal"> · {comanda.nome}</span>}
-						</span>
-						<button onClick={() => executar("Escape")} className="rounded-lg px-2.5 py-1 text-sm font-medium hover:bg-amber-100">
-							Devolver comanda (Esc)
-						</button>
+					<div className="rounded-2xl bg-amber-50 px-4 py-2.5 text-amber-900 ring-1 ring-amber-200">
+						<div className="flex flex-wrap items-center justify-between gap-2">
+							<span className="font-semibold">
+								Comanda {comanda.numero}
+								{comanda.nome && <span className="font-normal"> · {comanda.nome}</span>}
+								{parcial && <span className="ml-2 rounded-full bg-amber-200 px-2 py-0.5 text-xs">pagando uma parte</span>}
+							</span>
+							<span className="flex flex-wrap gap-1 text-sm font-medium">
+								{comanda.servico && (
+									<button onClick={() => setSemServico((v) => !v)} title={semServico ? "Cobrar a taxa de serviço" : "O cliente não quer pagar a taxa de serviço"} className="rounded-lg px-2.5 py-1 hover:bg-amber-100">
+										{semServico ? `+ Pôr o serviço (${pctServico(comanda.servico.bp)}%)` : `Tirar o serviço (${pctServico(comanda.servico.bp)}%)`}
+									</button>
+								)}
+								{!parcial && (
+									<>
+										<button onClick={() => setModal("conta")} disabled={!carrinho.length} className="rounded-lg px-2.5 py-1 hover:bg-amber-100 disabled:opacity-40">Imprimir conta</button>
+										<button onClick={() => setModal("parte")} disabled={carrinho.length < 1} title="Cada um paga o que consumiu; o resto continua na comanda" className="rounded-lg px-2.5 py-1 hover:bg-amber-100 disabled:opacity-40">Pagar uma parte</button>
+									</>
+								)}
+								<button onClick={() => executar("Escape")} className="rounded-lg px-2.5 py-1 hover:bg-amber-100">
+									{parcial ? "Voltar à conta toda (Esc)" : "Devolver comanda (Esc)"}
+								</button>
+							</span>
+						</div>
+						{parcial && (
+							<p className="mt-1 text-sm">
+								Esta pessoa paga {brl(totalPagar)}. Depois, a comanda continua no caixa com {parcial.resto.length} item(ns) para os outros.
+							</p>
+						)}
 					</div>
 				)}
 
@@ -764,6 +830,7 @@ export default function Pdv({ me }: { me: Me }) {
 						<Linha rotulo="Subtotal" valor={brl(brutoVenda)} />
 						{promoVenda > 0 && <Linha rotulo="Promoções" valor={`− ${brl(promoVenda)}`} destaque />}
 						{descontoItens + descontoCent > 0 && <Linha rotulo="Descontos" valor={`− ${brl(descontoItens + descontoCent)}`} destaque />}
+						{servicoCent > 0 && comanda?.servico && <Linha rotulo={`Serviço ${pctServico(comanda.servico.bp)}%`} valor={`+ ${brl(servicoCent)}`} />}
 					</div>
 					<div className="flex items-end justify-between gap-3 lg:mt-4 lg:block lg:border-t lg:border-white/10 lg:pt-4 lg:baixa:mt-2 lg:baixa:pt-2 lg:muitobaixa:mt-0 lg:muitobaixa:border-0 lg:muitobaixa:pt-0">
 						<div>
@@ -774,7 +841,7 @@ export default function Pdv({ me }: { me: Me }) {
 								{descontoItens + descontoCent > 0 && ` · desconto ${brl(descontoItens + descontoCent)}`}
 							</div>
 						</div>
-						<div className="text-3xl font-bold tracking-tight tabular-nums sm:text-4xl lg:mt-1 lg:text-5xl lg:baixa:text-4xl">{brl(Math.max(total, 0))}</div>
+						<div className="text-3xl font-bold tracking-tight tabular-nums sm:text-4xl lg:mt-1 lg:text-5xl lg:baixa:text-4xl">{brl(Math.max(totalPagar, 0))}</div>
 					</div>
 					<button
 						onClick={() => executar("F3")}
@@ -881,6 +948,60 @@ export default function Pdv({ me }: { me: Me }) {
 			{modal === "orcamento" && (
 				<Prompt titulo="Número do orçamento" atalho="O+nº" teclado="numeric" inicial="" onOk={(v) => { setModal(null); void carregarOrcamento(Number(v.replace(/\D/g, ""))); }} />
 			)}
+			{modal === "parte" && comanda && (
+				<PagarParte
+					itens={carrinho}
+					onCancelar={() => (setModal(null), focar())}
+					onOk={(qtds) => {
+						const escolhidos: ItemCarrinho[] = [];
+						const resto: ItemCarrinho[] = [];
+						carrinho.forEach((i, k) => {
+							const q = Math.min(qtds[k] ?? 0, i.qtdMilesimos);
+							const dq = Math.round((i.descontoCent * q) / i.qtdMilesimos);
+							if (q > 0) escolhidos.push({ ...i, qtdMilesimos: q, descontoCent: dq });
+							if (i.qtdMilesimos - q > 0) resto.push({ ...i, qtdMilesimos: i.qtdMilesimos - q, descontoCent: i.descontoCent - dq });
+						});
+						setModal(null);
+						if (!escolhidos.length || !resto.length) return focar(); // nada ou tudo: é a conta normal
+						setParcial({
+							antes: carrinho, descontoAntes: descontoCent, resto,
+							itens: escolhidos.filter((i) => i.comandaSeq).map((i) => ({ seq: i.comandaSeq!, qtdMilesimos: i.qtdMilesimos })),
+						});
+						setCarrinho(escolhidos);
+						setDescontoCent(0);
+						setSel(-1);
+						setAviso({ tipo: "info", texto: "Pagamento de uma parte: receba com F8 ou F9. Esc volta à conta toda." });
+						focar();
+					}}
+				/>
+			)}
+			{modal === "conta" && comanda && (
+				<ContaComanda
+					totalCent={totalPagar}
+					onCancelar={() => (setModal(null), focar())}
+					onImprimir={(pessoas) => {
+						setModal(null);
+						setRecibo(null);
+						setImpressao(null);
+						setCupom({
+							...cabecalhoLoja(me.tenant),
+							itens: [
+								...carrinho.map((i) => ({ descricao: i.product.descricao, qtd: fmtQtd(i.qtdMilesimos, i.product.unidade), un: i.product.unidade, unit: i.precoCent, total: subtotalItem(i) })),
+								...(servicoCent > 0 && comanda.servico ? [{ descricao: `Taxa de serviço (${pctServico(comanda.servico.bp)}%)`, qtd: "1", un: "UN", unit: servicoCent, total: servicoCent }] : []),
+							],
+							descontoCent,
+							totalCent: totalPagar,
+							pagamentos: [],
+							cpf: null,
+							fiscal: null,
+							data: new Date().toISOString(),
+							preConta: { titulo: `Comanda ${comanda.numero}${comanda.nome ? ` · ${comanda.nome}` : ""}`, porPessoa: partes(totalPagar, pessoas) },
+						});
+						void imprimirCupom();
+						focar();
+					}}
+				/>
+			)}
 			{modal === "comanda" && (
 				<Prompt titulo="Número da comanda ou mesa" atalho="C+nº" teclado="numeric" inicial="" onOk={(v) => { setModal(null); void carregarComanda(Number(v.replace(/\D/g, ""))); }} />
 			)}
@@ -920,7 +1041,8 @@ export default function Pdv({ me }: { me: Me }) {
 			{modal && typeof modal === "object" && (
 				<Pagamento
 					tipo={modal.pagar}
-					total={total}
+					total={totalPagar}
+					dividir={!!comanda}
 					promocoes={promocoes}
 					agora={agora}
 					pix={pix}
@@ -1177,8 +1299,10 @@ function Prompt({ titulo, atalho, inicial, teclado = "text", onOk }: { titulo: s
 }
 
 function Pagamento({
-	tipo, total: base, promocoes, agora, pix, pixAuto = false, clientes, valeSugerido = "", onNovoCliente, onConfirmar,
+	tipo, total: base, promocoes, agora, pix, pixAuto = false, clientes, valeSugerido = "", dividir = false, onNovoCliente, onConfirmar,
 }: {
+	/** Comanda: mostra o "dividir igual" (cada pessoa paga a sua parte, na forma que quiser). */
+	dividir?: boolean;
 	/** total: valor da venda antes do desconto por forma de pagamento. */
 	tipo: "GERENCIAL" | "FISCAL"; total: number; promocoes: Promocao[]; agora: Date; pix: { chave: string; nome: string; cidade: string } | null;
 	/** Pix com confirmação automática (Asaas da loja, liberado pela administração). */
@@ -1235,11 +1359,14 @@ function Pagamento({
 	const total = base - (promoAtual?.descontoCent ?? 0);
 	const falta = Math.max(total - pago, 0);
 	const [valor, setValor] = useState((total / 100).toFixed(2).replace(".", ","));
+	/** Dividir igual: cada pagamento é uma pessoa; o valor sugerido é a parte dela (a última paga o que falta). */
+	const [pessoas, setPessoas] = useState(1);
+	const sugestao = (faltaAgora: number, pagos: number) => (pessoas - pagos > 1 ? Math.ceil(faltaAgora / (pessoas - pagos)) : faltaAgora);
 	/** O operador digitou o valor: trocar a forma não mexe mais no campo. */
 	const [editado, setEditado] = useState(false);
 	useEffect(() => {
-		if (!editado) setValor((falta / 100).toFixed(2).replace(".", ","));
-	}, [falta]); // eslint-disable-line react-hooks/exhaustive-deps
+		if (!editado) setValor((sugestao(falta, pags.length) / 100).toFixed(2).replace(".", ","));
+	}, [falta, pessoas]); // eslint-disable-line react-hooks/exhaustive-deps
 	const ref = useRef<HTMLInputElement>(null);
 
 	function adicionar(pixRecebido = false, cli: Cliente | null = cliente, pixCobrancaId?: string) {
@@ -1282,7 +1409,7 @@ function Pagamento({
 		} else {
 			setPags(novos);
 			setEditado(false);
-			setValor(((totalFim - novoPago) / 100).toFixed(2).replace(".", ","));
+			setValor((sugestao(totalFim - novoPago, novos.length) / 100).toFixed(2).replace(".", ","));
 			ref.current?.select();
 		}
 	}
@@ -1346,6 +1473,22 @@ function Pagamento({
 				</div>
 				{pags.length > 0 && <div className="text-right text-sm text-slate-400 tabular-nums">de {brl(total)}</div>}
 			</div>
+			{dividir && (
+				<div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900 ring-1 ring-amber-200">
+					<span className="flex items-center gap-1.5">
+						Dividir igual por
+						<button type="button" onClick={() => (setPessoas((n) => Math.max(pags.length + 1, n - 1)), setEditado(false))} className="h-7 w-7 rounded-lg bg-white font-bold ring-1 ring-amber-200">−</button>
+						<b className="w-6 text-center tabular-nums">{pessoas}</b>
+						<button type="button" onClick={() => (setPessoas((n) => Math.min(30, n + 1)), setEditado(false))} className="h-7 w-7 rounded-lg bg-white font-bold ring-1 ring-amber-200">+</button>
+						pessoa{pessoas === 1 ? "" : "s"}
+					</span>
+					{pessoas > 1 && (
+						<span className="font-semibold">
+							{pags.length < pessoas ? `Pessoa ${pags.length + 1} de ${pessoas}: ${brl(sugestao(falta, pags.length))}` : "Todas pagaram a sua parte"}
+						</span>
+					)}
+				</div>
+			)}
 			{promoAtual ? (
 				<p className="mt-2 rounded-xl bg-orange-50 px-3 py-2 text-sm text-orange-900 ring-1 ring-orange-200">
 					<b>{promoAtual.nome}:</b> desconto de {brl(promoAtual.descontoCent)} (de {brl(base)} por {brl(total)}). Vale com a venda paga toda nesta forma.
@@ -1486,6 +1629,79 @@ function Pagamento({
 			<p className="mt-3 hidden text-xs text-slate-500 lg:block">D Dinheiro · P Pix · B Débito · C Crédito · F Fiado · V Vale-troca · Enter confirma · Esc volta</p>
 			</>
 			)}
+		</Modal>
+	);
+}
+
+/** Pagar uma parte da comanda: cada um paga o que consumiu (dá para dividir um item, ex.: a porção meio a meio). */
+function PagarParte({ itens, onOk, onCancelar }: { itens: ItemCarrinho[]; onOk: (qtds: number[]) => void; onCancelar: () => void }) {
+	const [qtds, setQtds] = useState<number[]>(() => itens.map(() => 0));
+	const fracionado = (un: string) => !["UN", "CX", "PC"].includes(un);
+	const muda = (k: number, q: number) => setQtds((x) => x.map((v, n) => (n === k ? Math.max(0, Math.min(q, itens[k].qtdMilesimos)) : v)));
+	const valor = itens.reduce((a, i, k) => a + Math.round((subtotalItem(i) * qtds[k]) / i.qtdMilesimos), 0);
+	return (
+		<Modal titulo="Pagar uma parte da conta" largo>
+			<p className="mb-3 text-sm text-slate-600">Marque o que esta pessoa vai pagar. O resto continua na comanda para os outros. Para dividir um item (a porção meio a meio), use ½ ou ⅓.</p>
+			<div className="max-h-[50vh] divide-y divide-slate-100 overflow-auto rounded-xl ring-1 ring-slate-200">
+				{itens.map((i, k) => {
+					const un = i.product.unidade;
+					const passo = fracionado(un) ? i.qtdMilesimos : 1000;
+					return (
+						<div key={k} className={`flex flex-wrap items-center gap-2 px-3 py-2 text-sm ${qtds[k] ? "bg-emerald-50" : ""}`}>
+							<span className="min-w-0 flex-1">
+								<span className="font-medium">{i.product.descricao}</span>
+								<span className="block text-xs text-slate-500">
+									{fmtQtd(i.qtdMilesimos, un)} {un} · {brl(subtotalItem(i))}
+								</span>
+							</span>
+							<span className="flex items-center gap-1">
+								<button type="button" onClick={() => muda(k, qtds[k] - passo)} className="h-8 w-8 rounded-lg bg-slate-100 font-bold hover:bg-slate-200">−</button>
+								<span className="w-14 text-center font-semibold tabular-nums">{fmtQtd(qtds[k], un)}</span>
+								<button type="button" onClick={() => muda(k, qtds[k] + passo)} className="h-8 w-8 rounded-lg bg-slate-100 font-bold hover:bg-slate-200">+</button>
+								<button type="button" onClick={() => muda(k, i.qtdMilesimos)} className="rounded-lg px-2 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-100">tudo</button>
+								<button type="button" onClick={() => muda(k, Math.round(i.qtdMilesimos / 2))} className="rounded-lg px-2 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-100">½</button>
+								<button type="button" onClick={() => muda(k, Math.round(i.qtdMilesimos / 3))} className="rounded-lg px-2 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-100">⅓</button>
+							</span>
+						</div>
+					);
+				})}
+			</div>
+			<div className="mt-3 flex items-center justify-between gap-3">
+				<span className="text-sm text-slate-600">
+					Esta pessoa: <b className="text-lg text-slate-900 tabular-nums">{brl(valor)}</b> <span className="text-xs">(+ serviço, se houver)</span>
+				</span>
+				<span className="flex gap-2">
+					<button type="button" onClick={onCancelar} className="rounded-xl px-4 py-2.5 font-medium text-slate-600 hover:bg-slate-100">Voltar</button>
+					<button type="button" disabled={!valor} onClick={() => onOk(qtds)} className="rounded-xl bg-emerald-600 px-5 py-2.5 font-semibold text-white hover:bg-emerald-500 disabled:opacity-40">Receber esta parte</button>
+				</span>
+			</div>
+		</Modal>
+	);
+}
+
+/** Conferência da conta (pré-conta) para levar à mesa, com quanto fica para cada pessoa. */
+function ContaComanda({ totalCent, onImprimir, onCancelar }: { totalCent: number; onImprimir: (pessoas: number) => void; onCancelar: () => void }) {
+	const [pessoas, setPessoas] = useState(1);
+	const ps = partes(totalCent, pessoas);
+	return (
+		<Modal titulo="Imprimir a conta">
+			<div className="flex items-center justify-between gap-3">
+				<span className="text-sm text-slate-600">Dividir por quantas pessoas?</span>
+				<span className="flex items-center gap-1">
+					<button type="button" onClick={() => setPessoas((n) => Math.max(1, n - 1))} className="h-10 w-10 rounded-xl bg-slate-100 text-lg font-bold hover:bg-slate-200">−</button>
+					<span className="w-10 text-center text-xl font-bold tabular-nums">{pessoas}</span>
+					<button type="button" onClick={() => setPessoas((n) => Math.min(30, n + 1))} className="h-10 w-10 rounded-xl bg-slate-100 text-lg font-bold hover:bg-slate-200">+</button>
+				</span>
+			</div>
+			<p className="mt-3 rounded-xl bg-slate-50 px-3 py-2 text-sm">
+				Total <b>{brl(totalCent)}</b>
+				{pessoas > 1 && <> · <b>{ps.every((v) => v === ps[0]) ? `${brl(ps[0])} cada` : ps.map(brl).join(" / ")}</b></>}
+			</p>
+			<p className="mt-2 text-xs text-slate-500">A conta sai na impressora como conferência (não é documento fiscal). O pagamento é feito depois, com F8 ou F9.</p>
+			<div className="mt-4 flex justify-end gap-2">
+				<button type="button" onClick={onCancelar} className="rounded-xl px-4 py-2.5 font-medium text-slate-600 hover:bg-slate-100">Voltar</button>
+				<button type="button" autoFocus onClick={() => onImprimir(pessoas)} className="rounded-xl bg-slate-900 px-5 py-2.5 font-semibold text-white hover:bg-slate-800">Imprimir</button>
+			</div>
 		</Modal>
 	);
 }

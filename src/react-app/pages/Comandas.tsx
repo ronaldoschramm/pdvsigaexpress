@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, brl, parseQtd, type Me, type Product } from "../lib/api";
+import { emAberto, pctServico, servicoDe, type ServicoLoja } from "../lib/comandas";
 
 /** Adicional Mesas e comandas: abrir comanda/mesa, lançar itens e acompanhar as abertas. Fecha no caixa (C + número). */
 
 interface Resumo { id: string; numero: number; nome: string | null; status: "ABERTA" | "NO_CAIXA"; aberta_em: string; itens: number; total_cent: number }
-interface Item { seq: number; product_id: string; descricao: string; unidade: string; qtd_milesimos: number; preco_cent: number; obs: string | null; user_id: string | null; user_nome: string | null; criado_em: string; cancelado_em: string | null; cancelado_por: string | null }
-interface Detalhe { id: string; numero: number; nome: string | null; status: string; aberta_em: string; itens: Item[]; totalCent: number }
+interface Item { seq: number; product_id: string; descricao: string; unidade: string; qtd_milesimos: number; preco_cent: number; obs: string | null; user_id: string | null; user_nome: string | null; criado_em: string; cancelado_em: string | null; cancelado_por: string | null; pago_milesimos?: number }
+interface Detalhe { id: string; numero: number; nome: string | null; status: string; aberta_em: string; itens: Item[]; totalCent: number; pagoCent?: number; servico?: ServicoLoja | null }
 interface Novo { product: Product; qtd: number; obs: string }
 
 const hora = (iso: string) => new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
-const fmtQtd = (m: number, un: string) => (un === "UN" || un === "CX" || un === "PC" ? String(m / 1000) : (m / 1000).toFixed(3).replace(".", ","));
+const fmtQtd = (m: number, un: string) => (un === "UN" || un === "CX" || un === "PC" ? (m / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 3 }) : (m / 1000).toFixed(3).replace(".", ","));
 
 export default function Comandas({ me }: { me: Me }) {
 	const gerente = me.user.papel === "GERENTE";
@@ -18,6 +19,7 @@ export default function Comandas({ me }: { me: Me }) {
 	const [erro, setErro] = useState("");
 	const [numero, setNumero] = useState("");
 	const [nome, setNome] = useState("");
+	const [config, setConfig] = useState(false);
 
 	const carregarLista = useCallback(() => {
 		api<{ comandas: Resumo[] }>("/comandas")
@@ -81,7 +83,13 @@ export default function Comandas({ me }: { me: Me }) {
 					<h1 className="text-2xl font-bold">Mesas e comandas</h1>
 					<p className="text-sm text-slate-500">Lance os pedidos aqui. Para receber, no caixa digite C e o número (ex.: C12) e tecle Enter.</p>
 				</div>
+				{gerente && (
+					<button onClick={() => setConfig((v) => !v)} className="rounded-xl px-3 py-2 text-sm font-medium text-slate-600 ring-1 ring-slate-300 hover:bg-slate-50">
+						{config ? "Fechar" : "Taxa de serviço"}
+					</button>
+				)}
 			</div>
+			{gerente && config && <TaxaServico />}
 
 			<form
 				onSubmit={(e) => {
@@ -165,8 +173,8 @@ function DetalheComanda({ me, gerente, inicial, onVoltar }: { me: Me; gerente: b
 
 	const sugestoes = useMemo(() => {
 		const t = busca.trim().toLowerCase();
-		if (!t) return produtos.filter((p) => p.favorito).slice(0, 12);
-		return produtos.filter((p) => p.descricao.toLowerCase().includes(t) || p.codigo === t || p.ean === t).slice(0, 12);
+		if (!t) return produtos.filter((p) => p.favorito && !p.servico).slice(0, 12);
+		return produtos.filter((p) => !p.servico).filter((p) => p.descricao.toLowerCase().includes(t) || p.codigo === t || p.ean === t).slice(0, 12);
 	}, [busca, produtos]);
 
 	const noCaixa = d.status === "NO_CAIXA";
@@ -312,7 +320,8 @@ function DetalheComanda({ me, gerente, inicial, onVoltar }: { me: Me; gerente: b
 					{d.itens.length === 0 && <p className="text-sm text-slate-400">Nada lançado ainda.</p>}
 					<ul className="divide-y divide-slate-100">
 						{d.itens.map((i) => {
-							const podeTirar = !noCaixa && !encerrada && !i.cancelado_em && (gerente || i.user_id === me.user.id);
+							const pago = i.pago_milesimos ?? 0;
+							const podeTirar = !noCaixa && !encerrada && !i.cancelado_em && !pago && (gerente || i.user_id === me.user.id);
 							return (
 								<li key={i.seq} className={`flex items-start gap-2 py-2 ${i.cancelado_em ? "text-slate-400 line-through" : ""}`}>
 									<div className="min-w-0 flex-1">
@@ -323,6 +332,11 @@ function DetalheComanda({ me, gerente, inicial, onVoltar }: { me: Me; gerente: b
 										<div className="text-xs text-slate-400">
 											{hora(i.criado_em)} · {i.user_nome ?? ""}
 											{i.cancelado_em && ` · tirado por ${i.cancelado_por ?? ""}`}
+											{!i.cancelado_em && pago > 0 && (
+												<span className="ml-1 rounded-full bg-emerald-100 px-1.5 font-medium text-emerald-800">
+													{emAberto(i) === 0 ? "pago" : `pago ${fmtQtd(pago, i.unidade)} de ${fmtQtd(i.qtd_milesimos, i.unidade)}`}
+												</span>
+											)}
 										</div>
 									</div>
 									<span className="tabular-nums">{brl(Math.round((i.preco_cent * i.qtd_milesimos) / 1000))}</span>
@@ -341,9 +355,29 @@ function DetalheComanda({ me, gerente, inicial, onVoltar }: { me: Me; gerente: b
 							);
 						})}
 					</ul>
-					<div className="mt-2 flex justify-between border-t border-slate-200 pt-2 text-lg font-bold">
-						<span>Total</span>
-						<span className="tabular-nums">{brl(d.totalCent)}</span>
+					<div className="mt-2 space-y-0.5 border-t border-slate-200 pt-2 text-sm">
+						{(d.pagoCent ?? 0) > 0 && (
+							<div className="flex justify-between text-emerald-700">
+								<span>Já pago (parte da conta)</span>
+								<span className="tabular-nums">{brl(d.pagoCent!)}</span>
+							</div>
+						)}
+						{d.servico && (
+							<>
+								<div className="flex justify-between text-slate-600">
+									<span>Consumo{(d.pagoCent ?? 0) > 0 ? " em aberto" : ""}</span>
+									<span className="tabular-nums">{brl(d.totalCent)}</span>
+								</div>
+								<div className="flex justify-between text-slate-600">
+									<span>Serviço {pctServico(d.servico.bp)}% (opcional para o cliente)</span>
+									<span className="tabular-nums">{brl(servicoDe(d.totalCent, d.servico.bp))}</span>
+								</div>
+							</>
+						)}
+					</div>
+					<div className="mt-1 flex justify-between text-lg font-bold">
+						<span>{(d.pagoCent ?? 0) > 0 ? "Falta pagar" : "Total"}</span>
+						<span className="tabular-nums">{brl(d.totalCent + (d.servico ? servicoDe(d.totalCent, d.servico.bp) : 0))}</span>
 					</div>
 					{!encerrada && <p className="mt-1 text-xs text-slate-500">Para receber: no caixa, digite C{d.numero} e tecle Enter.</p>}
 				</section>
@@ -404,5 +438,109 @@ function DetalheComanda({ me, gerente, inicial, onVoltar }: { me: Me; gerente: b
 				</section>
 			)}
 		</div>
+	);
+}
+
+/** Gerente: liga a taxa de serviço (o item "Taxa de serviço" sai na venda) e vê o total e o repasse por garçom. */
+function TaxaServico() {
+	const [cfg, setCfg] = useState<{ servicoBp: number | null; servicoProductId: string | null; ncm: string | null } | null>(null);
+	const [pct, setPct] = useState("10");
+	const [ncm, setNcm] = useState("");
+	const [msg, setMsg] = useState<{ ok: boolean; texto: string } | null>(null);
+	const hoje = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+	const [de, setDe] = useState(hoje.slice(0, 8) + "01");
+	const [ate, setAte] = useState(hoje);
+	const [rel, setRel] = useState<{ servicoCent: number; contas: number; semTaxa: number; porPessoa: { nome: string; servicoCent: number; vendidoCent: number }[] } | null>(null);
+	useEffect(() => {
+		api<{ servicoBp: number | null; servicoProductId: string | null; ncm: string | null }>("/comandas/config").then((r) => {
+			setCfg(r);
+			if (r.servicoBp) setPct(pctServico(r.servicoBp));
+			if (r.ncm && r.ncm !== "00000000") setNcm(r.ncm);
+		});
+	}, []);
+	const relatorio = useCallback(() => {
+		api<NonNullable<typeof rel>>(`/comandas/servico?de=${de}&ate=${ate}`).then(setRel).catch((e) => setMsg({ ok: false, texto: (e as Error).message }));
+	}, [de, ate]);
+	useEffect(relatorio, [relatorio]);
+	async function salvar(ligar: boolean) {
+		const n = Number(pct.replace(",", "."));
+		if (ligar && !(n >= 1 && n <= 20)) return setMsg({ ok: false, texto: "A taxa deve ficar entre 1% e 20%" });
+		const ncmLimpo = ncm.replace(/\D/g, "");
+		if (ncmLimpo && ncmLimpo.length !== 8) return setMsg({ ok: false, texto: "O NCM tem 8 dígitos" });
+		try {
+			await api("/comandas/config", { method: "PUT", body: { servicoBp: ligar ? Math.round(n * 100) : null, ncm: ncmLimpo || null } });
+			setCfg(await api("/comandas/config"));
+			setMsg({ ok: true, texto: ligar ? `Taxa de serviço de ${pctServico(Math.round(n * 100))}% ligada. Ela entra sozinha na conta das comandas.` : "Taxa de serviço desligada." });
+		} catch (e) {
+			setMsg({ ok: false, texto: (e as Error).message });
+		}
+	}
+	if (!cfg) return <p className="text-sm text-slate-400">Carregando…</p>;
+	return (
+		<section className="space-y-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+			<h2 className="font-semibold">Taxa de serviço</h2>
+			<div className="flex flex-wrap items-end gap-2">
+				<label className="block">
+					<span className="text-xs text-slate-500">Percentual</span>
+					<span className="mt-1 flex items-center gap-1">
+						<input inputMode="decimal" value={pct} onChange={(e) => setPct(e.target.value)} className="w-20 rounded-lg border border-slate-300 px-2 py-2 text-right" />%
+					</span>
+				</label>
+				<label className="block">
+					<span className="text-xs text-slate-500">NCM na NFC-e (o contador indica)</span>
+					<input inputMode="numeric" value={ncm} onChange={(e) => setNcm(e.target.value)} placeholder="8 dígitos" className="mt-1 block w-32 rounded-lg border border-slate-300 px-2 py-2" />
+				</label>
+				<button onClick={() => void salvar(true)} className="rounded-xl bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-500">{cfg.servicoBp ? "Salvar" : "Ligar a taxa"}</button>
+				{cfg.servicoBp && <button onClick={() => void salvar(false)} className="rounded-xl px-4 py-2 font-medium text-slate-600 ring-1 ring-slate-300 hover:bg-slate-50">Desligar</button>}
+				<span className={`ml-auto rounded-full px-3 py-1 text-sm font-medium ${cfg.servicoBp ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-600"}`}>
+					{cfg.servicoBp ? `Ligada: ${pctServico(cfg.servicoBp)}%` : "Desligada"}
+				</span>
+			</div>
+			{msg && <p className={`rounded-lg p-2 text-sm ${msg.ok ? "bg-emerald-50 text-emerald-800" : "bg-red-50 text-red-800"}`}>{msg.texto}</p>}
+			<p className="text-xs text-slate-500">
+				A taxa é calculada sobre o consumo (já com descontos) e sai na venda e na NFC-e como o item "Taxa de serviço". O cliente pode recusar: no caixa, "Tirar o serviço".
+			</p>
+			{cfg.servicoBp && (
+				<p className="rounded-lg bg-amber-50 p-2 text-xs text-amber-900">
+					{!cfg.ncm || cfg.ncm === "00000000"
+						? "Sem o NCM, a taxa funciona na venda gerencial (F8), mas a NFC-e com a taxa fica bloqueada no caixa (a SEFAZ recusaria). "
+						: ""}
+					A taxa de serviço não é mercadoria: peça ao seu contador o NCM e o perfil fiscal (CFOP e tributação) do item "Taxa de serviço" (o perfil fica em Produtos) e teste antes em homologação.
+				</p>
+			)}
+			<div className="border-t border-slate-100 pt-3">
+				<div className="flex flex-wrap items-end gap-2 text-sm">
+					<span className="font-semibold">Relatório</span>
+					<input type="date" value={de} onChange={(e) => setDe(e.target.value)} className="rounded-lg border border-slate-300 px-2 py-1" />
+					a
+					<input type="date" value={ate} onChange={(e) => setAte(e.target.value)} className="rounded-lg border border-slate-300 px-2 py-1" />
+				</div>
+				{rel && (
+					<div className="mt-2 text-sm">
+						<p>
+							Taxa recebida: <b>{brl(rel.servicoCent)}</b> em {rel.contas} conta(s)
+							{rel.semTaxa > 0 && <span className="text-slate-500"> · {rel.semTaxa} sem a taxa (o cliente recusou)</span>}
+						</p>
+						{rel.porPessoa.length > 0 && (
+							<table className="mt-2 w-full">
+								<thead className="text-left text-xs text-slate-500">
+									<tr><th className="py-1">Quem lançou</th><th className="text-right">Vendido</th><th className="text-right">Parte da taxa</th></tr>
+								</thead>
+								<tbody>
+									{rel.porPessoa.map((p) => (
+										<tr key={p.nome} className="border-t border-slate-100">
+											<td className="py-1">{p.nome}</td>
+											<td className="text-right tabular-nums">{brl(p.vendidoCent)}</td>
+											<td className="text-right font-semibold tabular-nums">{brl(p.servicoCent)}</td>
+										</tr>
+									))}
+								</tbody>
+							</table>
+						)}
+						<p className="mt-1 text-xs text-slate-500">A taxa de cada conta é repartida pelo valor que cada pessoa lançou na comanda.</p>
+					</div>
+				)}
+			</div>
+		</section>
 	);
 }

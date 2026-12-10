@@ -24,7 +24,7 @@ const productSchema = z.object({
 export const IMPORT_LOTE = 20;
 
 const PRODUCT_COLS =
-	"id, codigo, ean, descricao, preco_cent, unidade, ncm, cest, fiscal_profile_id, favorito, ativo, updated_at, grade_id, grade_nome, grade_tam, grade_cor, grade_ordem, preco_alterado_em";
+	"id, codigo, ean, descricao, preco_cent, unidade, ncm, cest, fiscal_profile_id, favorito, ativo, updated_at, grade_id, grade_nome, grade_tam, grade_cor, grade_ordem, preco_alterado_em, servico";
 
 /** Tamanhos e cores da grade: texto curto, sem repetir (ignora maiúsculas). */
 const listaGrade = (max: number, rotulo: string) =>

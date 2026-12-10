@@ -38,7 +38,7 @@ const FILTROS = [
 ] as const;
 
 const hora = (iso: string) => new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
-const fmtQtd = (m: number, un: string) => (["UN", "CX", "PC"].includes(un) ? String(m / 1000) : (m / 1000).toFixed(3).replace(".", ","));
+const fmtQtd = (m: number, un: string) => (["UN", "CX", "PC"].includes(un) ? (m / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 3 }) : (m / 1000).toFixed(3).replace(".", ","));
 
 export default function UltimasVendas({
 	me, onFechar, onAviso, onImprimir,
