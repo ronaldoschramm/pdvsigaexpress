@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import CampoNcm from "./CampoNcm";
 import { api, brl, eixosGrade, parseCent, parseQtd, type Product } from "../lib/api";
 
 /**
@@ -147,7 +148,7 @@ export function NovaGrade({ perfis, onSalvo, onCancelar }: { perfis: Perfil[]; o
 			<div className="grid grid-cols-2 gap-2">
 				<input name="preco" inputMode="decimal" placeholder="Preço (R$)" required className={input} />
 				<input name="codigo" placeholder="Código interno (opcional)" title="Cada tamanho/cor ganha o código com -1, -2…" className={input} />
-				<input name="ncm" inputMode="numeric" placeholder="NCM (8 dígitos)" required className={input} />
+				<CampoNcm campoDescricao="nome" className={`${input} w-full`} />
 				<input name="cest" placeholder="CEST (se tiver ST)" className={input} />
 			</div>
 			<label className="block text-sm font-medium text-slate-600">Tamanhos (separe por vírgula)</label>
@@ -242,7 +243,7 @@ export function EditarGrade({ variantes, perfis, onSalvo, onFechar }: { variante
 		<form key={m.grade_id} onSubmit={salvar} className="space-y-2">
 			<input name="nome" defaultValue={m.grade_nome ?? ""} placeholder="Nome do modelo" required className={`${input} w-full`} />
 			<div className="grid grid-cols-2 gap-2">
-				<input name="ncm" inputMode="numeric" defaultValue={m.ncm} placeholder="NCM (8 dígitos)" required className={input} />
+				<CampoNcm campoDescricao="nome" defaultValue={m.ncm} className={`${input} w-full`} />
 				<input name="cest" defaultValue={m.cest ?? ""} placeholder="CEST (se tiver ST)" className={input} />
 				<input name="precoTodos" inputMode="decimal" placeholder="Novo preço para todos (opcional)" className={`${input} col-span-2`} />
 			</div>

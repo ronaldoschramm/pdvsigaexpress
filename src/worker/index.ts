@@ -37,6 +37,7 @@ import { caixaRoutes } from "./routes/caixa";
 import { sincronizarTodas } from "./lib/grupo-cadastro";
 import { cardapioPublicoRoutes, cardapioRoutes, servirCardapio } from "./routes/cardapio";
 import { suporteRoutes } from "./routes/suporte";
+import { adminNcmRoutes, ncmRoutes } from "./routes/ncm";
 import { transferenciasRoutes } from "./routes/transferencias";
 import { grupoRoutes } from "./routes/grupo";
 import { relatoriosRoutes } from "./routes/relatorios";
@@ -129,6 +130,7 @@ app.route("/financeiro", financeiroRoutes);
 app.route("/tenant/nfce-creditos", creditosRoutes);
 // adicionais pela administração (montado aqui: planos.ts e modulos.ts se importam)
 adminRoutes.route("/lojas/:id/modulos", adminModulos);
+adminRoutes.route("/ncm", adminNcmRoutes);
 app.route("/admin", adminRoutes);
 app.route("/tenant/fiscal", fiscalRoutes);
 app.route("/tenant", tenantRoutes);
@@ -144,6 +146,7 @@ app.route("/grupo", grupoRoutes);
 app.route("/transferencias", transferenciasRoutes);
 app.route("/cardapio", cardapioRoutes);
 app.route("/suporte", suporteRoutes);
+app.route("/ncm", ncmRoutes);
 
 const agoraCron = (c: ScheduledController) => new Date(c.scheduledTime);
 

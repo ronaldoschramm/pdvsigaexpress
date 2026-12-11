@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import CampoNcm from "../components/CampoNcm";
 import LeitorCamera, { cameraDisponivel } from "../components/LeitorCamera";
 import ImportarProdutos from "../components/ImportarProdutos";
 import { agruparGrades, EditarGrade, faixaPreco, NovaGrade } from "../components/Grade";
@@ -276,7 +277,7 @@ function ListaProdutos({ modoCadastro }: { modoCadastro: ModoCadastro }) {
 							<option key={u}>{u}</option>
 						))}
 					</select>
-					<input name="ncm" readOnly={trava} inputMode="numeric" defaultValue={editando?.ncm} placeholder="NCM (8 dígitos)" required className={input} />
+					<CampoNcm key={editando?.id ?? "novo"} readOnly={trava} defaultValue={editando?.ncm} className={`${input} w-full`} />
 					<input name="cest" readOnly={trava} defaultValue={editando?.cest ?? ""} placeholder="CEST (se tiver ST)" className={input} />
 				</div>
 				{!editando && (
