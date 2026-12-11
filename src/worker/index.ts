@@ -38,6 +38,7 @@ import { caixaRoutes } from "./routes/caixa";
 import { sincronizarTodas } from "./lib/grupo-cadastro";
 import { cardapioPublicoRoutes, cardapioRoutes, servirCardapio } from "./routes/cardapio";
 import { suporteRoutes } from "./routes/suporte";
+import { nivelSuporte } from "./lib/suporte";
 import { adminNcmRoutes, ncmRoutes } from "./routes/ncm";
 import { adminCestRoutes, cestRoutes } from "./routes/cest";
 import { transferenciasRoutes } from "./routes/transferencias";
@@ -86,7 +87,7 @@ app.get("/publico/planos", (c) => {
 	const t = tabelaPlanos();
 	c.header("Cache-Control", "public, max-age=300");
 	return c.json({
-		planos: CODIGOS_PLANO.map((codigo) => ({ codigo, ...t.planos[codigo], resumo: resumoPlano(t.planos[codigo].nfceMes, codigo), inclui: modulosDoPlano(codigo) })),
+		planos: CODIGOS_PLANO.map((codigo) => ({ codigo, ...t.planos[codigo], resumo: resumoPlano(t.planos[codigo].nfceMes, codigo), inclui: modulosDoPlano(codigo), suporte: nivelSuporte(t.planos[codigo].precoCent) })),
 		notaAvulsaCent: t.notaExtraCent,
 		pacotesNfce: t.pacotesNfce,
 		validadeAvulsasDias: t.validadeCreditosDias,
