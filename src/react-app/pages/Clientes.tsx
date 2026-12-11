@@ -3,6 +3,7 @@ import { api, brl, parseCent, type Me } from "../lib/api";
 import { docFmt, filtrarClientes, telFmt, type Cliente } from "../lib/clientes";
 import { ReceberFiado, ReciboFiado, type Recibo } from "../components/Fiado";
 import { imprimirCupom } from "../lib/impressao";
+import { CobrarWhatsApp, EditorMensagemCobranca } from "../components/CobrancaFiado";
 
 interface Movimento {
 	id: string; tipo: "COMPRA" | "PAGAMENTO" | "ESTORNO" | "AJUSTE"; valor_cent: number; forma: string | null;
@@ -16,11 +17,6 @@ const FORMA: Record<string, string> = { DINHEIRO: "dinheiro", PIX: "Pix", DEBITO
 const dataHora = (iso: string) => new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" });
 const reais = (c: number | null) => (c === null ? "" : (c / 100).toFixed(2).replace(".", ","));
 
-/** Link do WhatsApp com a mensagem de cobrança já escrita. */
-function linkCobranca(c: Cliente, loja: string) {
-	const msg = `Olá, ${c.nome.split(" ")[0]}! Aqui é da ${loja}. Passando para lembrar do seu saldo em aberto no fiado: ${brl(c.saldo_cent)}. Qualquer dúvida, é só chamar. Obrigado!`;
-	return `https://wa.me/55${c.telefone}?text=${encodeURIComponent(msg)}`;
-}
 
 export default function Clientes({ me }: { me: Me }) {
 	const loja = me.tenant.nome_fantasia || me.tenant.razao_social;
@@ -31,6 +27,10 @@ export default function Clientes({ me }: { me: Me }) {
 	const [novo, setNovo] = useState(false);
 	const [msg, setMsg] = useState<{ ok: boolean; texto: string } | null>(null);
 	const [recibo, setRecibo] = useState<Recibo | null>(null);
+	const gerente = me.user.papel === "GERENTE";
+	const [modelo, setModelo] = useState<string | null>(me.tenant.fiado_msg_cobranca ?? null);
+	const [editor, setEditor] = useState(false);
+	const [cobrar, setCobrar] = useState<Cliente | null>(null);
 
 	const carregar = () =>
 		api<{ clientes: Cliente[] }>("/clientes?todos=1")
@@ -81,6 +81,11 @@ export default function Clientes({ me }: { me: Me }) {
 							</button>
 						))}
 					</div>
+					{gerente && (
+						<button onClick={() => setEditor(true)} className="rounded px-3 py-2 text-sm ring-1 ring-slate-300 hover:bg-slate-50" title="Texto que vai pelo WhatsApp ao cobrar o fiado">
+							Mensagem de cobrança
+						</button>
+					)}
 					<button onClick={() => (setSel(null), setNovo(true))} className="rounded bg-slate-900 px-3 py-2 text-sm font-semibold text-white">
 						+ Novo cliente
 					</button>
@@ -127,6 +132,7 @@ export default function Clientes({ me }: { me: Me }) {
 						cliente={novo ? null : sel}
 						me={me}
 						loja={loja}
+						onCobrar={setCobrar}
 						onSalvo={(texto, c) => {
 							setMsg({ ok: true, texto });
 							setNovo(false);
@@ -147,13 +153,35 @@ export default function Clientes({ me }: { me: Me }) {
 				)}
 			</aside>
 			{recibo && <ReciboFiado r={recibo} />}
+			{cobrar && (
+				<CobrarWhatsApp
+					me={me}
+					cliente={cobrar}
+					modelo={modelo}
+					onEditarModelo={gerente ? () => (setCobrar(null), setEditor(true)) : undefined}
+					onFechar={() => setCobrar(null)}
+				/>
+			)}
+			{editor && (
+				<EditorMensagemCobranca
+					me={me}
+					modelo={modelo}
+					exemplo={sel && sel.saldo_cent > 0 ? sel : (lista.find((c) => c.ativo && c.saldo_cent > 0) ?? null)}
+					onSalvo={(m) => {
+						setModelo(m);
+						setEditor(false);
+						setMsg({ ok: true, texto: "Mensagem de cobrança salva." });
+					}}
+					onFechar={() => setEditor(false)}
+				/>
+			)}
 		</div>
 	);
 }
 
 function FichaCliente({
-	cliente, me, loja, onSalvo, onRecibo, onFechar,
-}: { cliente: Cliente | null; me: Me; loja: string; onSalvo: (msg: string, c?: Cliente) => void; onRecibo: (r: Recibo) => void; onFechar: () => void }) {
+	cliente, me, loja, onCobrar, onSalvo, onRecibo, onFechar,
+}: { cliente: Cliente | null; me: Me; loja: string; onCobrar: (c: Cliente) => void; onSalvo: (msg: string, c?: Cliente) => void; onRecibo: (r: Recibo) => void; onFechar: () => void }) {
 	const [aba, setAba] = useState<"extrato" | "dados" | "receber" | "ajuste">(cliente ? "extrato" : "dados");
 	const [movs, setMovs] = useState<Movimento[] | null>(null);
 	const [aberta, setAberta] = useState<{ id: string; itens: ItemCompra[] } | null>(null);
@@ -256,9 +284,9 @@ function FichaCliente({
 						</button>
 					))}
 					{cliente.telefone && cliente.saldo_cent > 0 && (
-						<a href={linkCobranca(cliente, loja)} target="_blank" rel="noreferrer" className="rounded bg-emerald-600 px-3 py-1.5 font-medium text-white">
+						<button onClick={() => onCobrar(cliente)} className="rounded bg-emerald-600 px-3 py-1.5 font-medium text-white">
 							Cobrar no WhatsApp
-						</a>
+						</button>
 					)}
 				</div>
 			)}

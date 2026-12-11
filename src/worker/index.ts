@@ -45,7 +45,7 @@ import { transferenciasRoutes } from "./routes/transferencias";
 import { grupoRoutes } from "./routes/grupo";
 import { relatoriosRoutes } from "./routes/relatorios";
 import { ibscbsRoutes } from "./routes/ibscbs";
-import { cupomRoutes, numeracaoRoutes } from "./routes/cupom";
+import { cobrancaFiadoRoutes, cupomRoutes, numeracaoRoutes } from "./routes/cupom";
 import { credenciaisDevNota, devnotaAdmin } from "./fiscal/devnota-admin";
 import type { AppEnv } from "./types";
 
@@ -112,6 +112,7 @@ app.use("/*", async (c, next) => {
 });
 app.route("/tenant/fiscal/ibscbs", ibscbsRoutes);
 app.route("/tenant/cupom", cupomRoutes);
+app.route("/tenant/cobranca-fiado", cobrancaFiadoRoutes);
 app.route("/tenant/numeracao", numeracaoRoutes);
 app.route("/tenant/plano", planoRoutes);
 app.route("/tenant/modulos", modulosRoutes);

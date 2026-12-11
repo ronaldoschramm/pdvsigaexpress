@@ -81,6 +81,16 @@ cupomRoutes.put("/", requireGerente, async (c) => {
 	return c.json({ ok: true });
 });
 
+/** Mensagem de cobrança do fiado pelo WhatsApp (tela Clientes). Montado em /api/tenant/cobranca-fiado. */
+export const cobrancaFiadoRoutes = new Hono<AppEnv>();
+const cobrancaFiadoSchema = z.object({ mensagem: z.string().max(1000, "A mensagem pode ter até 1.000 caracteres") });
+cobrancaFiadoRoutes.put("/", requireGerente, async (c) => {
+	const mensagem = cobrancaFiadoSchema.parse(await c.req.json()).mensagem.replace(/\r\n/g, "\n").trim();
+	await c.env.DB.prepare("UPDATE tenants SET fiado_msg_cobranca = ?2 WHERE id = ?1").bind(c.get("tdb").tenantId, mensagem || null).run();
+	await auditar(c, "FIADO_MSG_COBRANCA", { mensagem });
+	return c.json({ ok: true, mensagem: mensagem || null });
+});
+
 /** Logotipo para o cupom (qualquer operador do caixa precisa dele para imprimir). URL versionada: cache longo. */
 cupomRoutes.get("/logo", async (c) => {
 	const o = await c.env.FILES.get(chaveLogo(c.get("tdb").tenantId));

@@ -230,7 +230,7 @@ export const authRoutes = new Hono<AppEnv>()
 		const tenant = await c
 			.get("tdb")
 			.tenant(
-				"id, slug, cnpj, razao_social, nome_fantasia, uf, regime, ambiente, serie_nfce, chave_pix, municipio, devnota_company_uuid, certificado_validade, (devnota_token_enc IS NOT NULL) AS devnota_configurado, logo_versao, cupom_mensagem, cupom_msg_inicio, cupom_msg_fim, plano, nfce_mes_custom, ie, telefone, logradouro, numero, complemento, bairro, cep, pix_auto_liberado, (pix_auto_liberado = 1 AND EXISTS (SELECT 1 FROM fin_integracoes i WHERE i.tenant_id = tenants.id AND i.provedor = 'ASAAS' AND i.ativo = 1)) AS pix_auto",
+				"id, slug, cnpj, razao_social, nome_fantasia, uf, regime, ambiente, serie_nfce, chave_pix, municipio, devnota_company_uuid, certificado_validade, (devnota_token_enc IS NOT NULL) AS devnota_configurado, logo_versao, cupom_mensagem, cupom_msg_inicio, cupom_msg_fim, fiado_msg_cobranca, plano, nfce_mes_custom, ie, telefone, logradouro, numero, complemento, bairro, cep, pix_auto_liberado, (pix_auto_liberado = 1 AND EXISTS (SELECT 1 FROM fin_integracoes i WHERE i.tenant_id = tenants.id AND i.provedor = 'ASAAS' AND i.ativo = 1)) AS pix_auto",
 			);
 		const t = tenant as { plano?: string; nfce_mes_custom?: number | null } | null;
 		const comFranquia = tenant && { ...tenant, nfceMes: franquiaNfce(t?.plano, t?.nfce_mes_custom) };

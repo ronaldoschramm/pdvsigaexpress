@@ -31,6 +31,8 @@ export interface Me {
 		/** Pix com confirmação automática: liberado pela administração / e com o Asaas da loja ligado. */
 		pix_auto_liberado?: number; pix_auto?: number;
 		logo_versao: string | null; cupom_mensagem: string | null; cupom_msg_inicio: string | null; cupom_msg_fim: string | null;
+		/** Texto da cobrança do fiado pelo WhatsApp; null = padrão. */
+		fiado_msg_cobranca?: string | null;
 		plano?: string;
 		/** NFC-e por mês da loja (plano ou personalizada pela administração). */
 		nfceMes?: number;
