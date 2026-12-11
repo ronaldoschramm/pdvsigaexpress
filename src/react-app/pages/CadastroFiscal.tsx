@@ -31,6 +31,7 @@ export default function CadastroFiscal({ onSalvo }: { onSalvo: () => void }) {
 	const [msg, setMsg] = useState<{ ok: boolean; texto: string } | null>(null);
 	const [msgCert, setMsgCert] = useState<{ ok: boolean; texto: string } | null>(null);
 	const [ocupado, setOcupado] = useState(false);
+	const [arquivoCert, setArquivoCert] = useState<string | null>(null);
 	const form = useRef<HTMLFormElement>(null);
 
 	const carregar = () =>
@@ -106,6 +107,7 @@ export default function CadastroFiscal({ onSalvo }: { onSalvo: () => void }) {
 			const r = await api<{ validade: string | null }>("/tenant/fiscal/certificado", { method: "POST", body: { arquivoBase64, senha: senhaEl.value } });
 			setMsgCert({ ok: true, texto: `Certificado enviado ao ambiente criptografado${r.validade ? ` · válido até ${r.validade.split("-").reverse().join("/")}` : ""}` });
 			el.reset();
+			setArquivoCert(null);
 			await carregar();
 			onSalvo();
 		} catch (err) {
@@ -197,12 +199,37 @@ export default function CadastroFiscal({ onSalvo }: { onSalvo: () => void }) {
 					O arquivo e a senha vão direto para o ambiente criptografado, que guarda o certificado protegido. O PDV não grava nenhum dos dois.
 				</p>
 				{!cadastrado ? (
-					<p className="text-sm text-slate-500">Salve o cadastro fiscal acima antes de enviar o certificado.</p>
+					<p className="rounded bg-amber-50 p-2 text-sm text-amber-900">
+						{sit && !sit.configurada
+							? "O envio do certificado abre quando o ambiente criptografado estiver ligado na plataforma. Fale com o suporte."
+							: "Preencha o cadastro fiscal acima e clique em \"Salvar e cadastrar no ambiente criptografado\". O envio do certificado abre logo depois (o CSC não é necessário para isso)."}
+					</p>
 				) : (
-					<div className="grid grid-cols-2 gap-2">
-						<label className="block text-sm">Arquivo (.pfx ou .p12)<input name="arquivo" type="file" accept=".pfx,.p12" required className="w-full text-sm" /></label>
+					<div className="space-y-2">
+						<label
+							className={`flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed p-6 text-center transition ${
+								arquivoCert ? "border-emerald-500 bg-emerald-50" : "border-sky-400 bg-sky-50 hover:border-sky-600 hover:bg-sky-100"
+							}`}
+						>
+							<span className="text-3xl" aria-hidden>{arquivoCert ? "✅" : "📄"}</span>
+							{arquivoCert ? (
+								<>
+									<span className="font-semibold text-emerald-800">{arquivoCert}</span>
+									<span className="text-xs text-emerald-700">Clique para trocar o arquivo</span>
+								</>
+							) : (
+								<>
+									<span className="font-semibold text-sky-900">Clique aqui para escolher o certificado</span>
+									<span className="text-xs text-sky-800">Arquivo .pfx ou .p12 (certificado A1)</span>
+								</>
+							)}
+							<input
+								name="arquivo" type="file" accept=".pfx,.p12" required className="sr-only"
+								onChange={(e) => setArquivoCert(e.target.files?.[0]?.name ?? null)}
+							/>
+						</label>
 						<label className="block text-sm">Senha do certificado<input name="senha" type="password" autoComplete="off" required className={input} /></label>
-						<button disabled={ocupado} className="col-span-2 rounded bg-slate-900 py-2 font-semibold text-white disabled:opacity-50">
+						<button disabled={ocupado} className="w-full rounded bg-slate-900 py-2 font-semibold text-white disabled:opacity-50">
 							{ocupado ? "Enviando…" : "Enviar certificado"}
 						</button>
 					</div>
