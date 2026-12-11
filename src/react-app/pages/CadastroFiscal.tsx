@@ -23,6 +23,12 @@ export function diasParaVencer(validade: string | null): number | null {
 }
 
 const PENDENCIAS: Record<string, string> = { certificado: "certificado A1", ie: "Inscrição Estadual", csc: "CSC da NFC-e", cadastro: "cadastro", credencial: "credencial da plataforma" };
+/** O api() devolve o 422 sem lançar (o caixa usa isso): aqui a recusa vira erro. */
+function falhou(r: unknown): string | null {
+	const e = r as { erro?: string; detalhes?: string[] };
+	return e?.erro ? (e.detalhes?.length ? `${e.erro}\n${e.detalhes.join("\n")}` : e.erro) : null;
+}
+
 const pend = (l: string[]) => (l.length ? `falta ${l.map((x) => PENDENCIAS[x] ?? x).join(", ")}` : "pronta ✓");
 
 export default function CadastroFiscal({ onSalvo }: { onSalvo: () => void }) {
@@ -78,6 +84,11 @@ export default function CadastroFiscal({ onSalvo }: { onSalvo: () => void }) {
 					municipio: f.municipio, codigoIbge: f.codigoIbge, regimeNormal: f.regimeNormal || null, csc,
 				},
 			});
+			const erro = falhou(r);
+			if (erro) {
+				setMsg({ ok: false, texto: `${erro}\n\nOs dados ficaram salvos no PDV, mas não foram aceitos pelo ambiente criptografado. Corrija e salve de novo.` });
+				return;
+			}
 			setMsg({ ok: true, texto: r.enviadoDevnota ? "Cadastro salvo e enviado ao ambiente criptografado" : (r.aviso ?? "Cadastro salvo") });
 			await carregar();
 			onSalvo();
@@ -105,6 +116,8 @@ export default function CadastroFiscal({ onSalvo }: { onSalvo: () => void }) {
 		setOcupado(true);
 		try {
 			const r = await api<{ validade: string | null }>("/tenant/fiscal/certificado", { method: "POST", body: { arquivoBase64, senha: senhaEl.value } });
+			const erro = falhou(r);
+			if (erro) return setMsgCert({ ok: false, texto: erro });
 			setMsgCert({ ok: true, texto: `Certificado enviado ao ambiente criptografado${r.validade ? ` · válido até ${r.validade.split("-").reverse().join("/")}` : ""}` });
 			el.reset();
 			setArquivoCert(null);

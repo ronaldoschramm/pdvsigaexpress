@@ -82,9 +82,10 @@ export function stmtsNovaLoja(
 	const stmts = [
 		db
 			.prepare(
-				`INSERT INTO tenants (id, slug, cnpj, razao_social, nome_fantasia, uf, regime, ambiente, plano, cobranca, teste_ate, termos_versao, termos_aceito_em, grupo_id)
-				 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'SANDBOX', 'GRATIS', 'GRATIS', NULL, ?8, strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?9)`,
+				`INSERT INTO tenants (id, slug, cnpj, razao_social, nome_fantasia, uf, regime, ambiente, plano, cobranca, teste_ate, termos_versao, termos_aceito_em, grupo_id, emissor)
+				 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'SANDBOX', 'GRATIS', 'GRATIS', NULL, ?8, strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?9, 'ACBR')`,
 			)
+			// emissor padrão: ACBr API (a DevNota fica como opção na tela Lojas da administração)
 			// loja nova começa no Plano Grátis (sem mensalidade, sem NFC-e); para emitir nota, assina um plano
 			.bind(tenantId, slug, d.cnpj, d.razaoSocial, d.nomeFantasia || null, d.uf, d.regime, TERMOS_VERSAO, d.grupoId ?? null),
 		...perfis.map((p) =>

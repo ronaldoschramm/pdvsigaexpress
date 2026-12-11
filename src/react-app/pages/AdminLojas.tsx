@@ -341,8 +341,8 @@ A assinatura deste adicional será CANCELADA no Asaas (a mensalidade em aberto s
 												title="Emissor da NFC-e desta loja"
 												className="mt-1 block rounded-lg bg-white px-2 py-1 text-xs ring-1 ring-slate-200"
 											>
+												<option value="ACBR">Emissor: ACBr API (padrão)</option>
 												<option value="DEVNOTA">Emissor: DevNota</option>
-												<option value="ACBR">Emissor: ACBr API</option>
 											</select>
 											<select
 												value={l.regime === "NORMAL" ? `NORMAL:${l.regime_normal ?? "PRESUMIDO"}` : l.regime}
