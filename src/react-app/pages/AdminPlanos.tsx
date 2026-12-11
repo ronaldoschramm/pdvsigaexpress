@@ -156,7 +156,7 @@ export default function AdminPlanos() {
 								<input type="checkbox" name={`${p.codigo}.relatorios`} defaultChecked={!!p.relatoriosGerenciais} className="mt-0.5 h-4 w-4" />
 								<span>
 									<b>Relatórios gerenciais</b>
-									<span className="block text-xs text-slate-500">Estoque valorizado, devedores, produtos para repor e lucro bruto, sem cobrança à parte. Padrão: ligado nos planos a partir de R$ 29.</span>
+									<span className="block text-xs text-slate-500">Estoque, fiado, clientes e lucro (9 relatórios), sem cobrança à parte. Padrão: ligado nos planos a partir de R$ 29.</span>
 								</span>
 							</label>
 						</fieldset>

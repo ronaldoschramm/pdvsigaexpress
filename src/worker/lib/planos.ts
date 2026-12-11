@@ -11,7 +11,7 @@ export interface Plano {
 	/** Texto extra opcional para o cliente (o resumo com usuários e NFC-e é montado sozinho: resumoPlano). */
 	descricao: string;
 	/**
-	 * Relatórios gerenciais (estoque valorizado, devedores, reposição, lucro), sem cobrança à parte.
+	 * Relatórios gerenciais (estoque, fiado, clientes e lucro), sem cobrança à parte.
 	 * A administração liga em qualquer plano; enquanto não definir, vale a regra do preço (RELATORIOS_PRECO_MIN_CENT).
 	 */
 	relatoriosGerenciais?: boolean;
