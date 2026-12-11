@@ -3,7 +3,7 @@ import AdminNcm from "../components/AdminNcm";
 import AdminCest from "../components/AdminCest";
 import { api, brl, parseCent } from "../lib/api";
 
-interface PlanoCfg { codigo: string; nome: string; precoCent: number; usuarios: number; nfceMes: number; descricao: string }
+interface PlanoCfg { codigo: string; nome: string; precoCent: number; usuarios: number; nfceMes: number; descricao: string; relatoriosGerenciais?: boolean }
 interface AdicionalCfg { codigo: string; nome: string; precoCent: number; testeDias: number; notasMes?: number }
 interface Resposta {
 	planos: PlanoCfg[]; adicionais: AdicionalCfg[]; notaExtraCent: number; pacotesNfce: number[]; validadeCreditosDias: number; atualizadoEm: string | null; atualizadoPor: string | null;
@@ -49,6 +49,7 @@ export default function AdminPlanos() {
 							usuarios: num(`${p.codigo}.usuarios`),
 							nfceMes: num(`${p.codigo}.nfce`),
 							descricao: String(f.get(`${p.codigo}.descricao`) ?? ""),
+							relatoriosGerenciais: f.get(`${p.codigo}.relatorios`) === "on",
 						},
 					]),
 				),
@@ -150,6 +151,13 @@ export default function AdminPlanos() {
 							<label className="block text-sm">
 								Texto extra (opcional, aparece depois do resumo)
 								<textarea name={`${p.codigo}.descricao`} maxLength={200} rows={2} defaultValue={p.descricao} placeholder="Ex.: Ideal para padarias e mercadinhos." className={input} />
+							</label>
+							<label className="flex items-start gap-2 rounded-lg bg-slate-50 px-3 py-2 text-sm">
+								<input type="checkbox" name={`${p.codigo}.relatorios`} defaultChecked={!!p.relatoriosGerenciais} className="mt-0.5 h-4 w-4" />
+								<span>
+									<b>Relatórios gerenciais</b>
+									<span className="block text-xs text-slate-500">Estoque valorizado, devedores, produtos para repor e lucro bruto, sem cobrança à parte. Padrão: ligado nos planos a partir de R$ 29.</span>
+								</span>
 							</label>
 						</fieldset>
 					))}

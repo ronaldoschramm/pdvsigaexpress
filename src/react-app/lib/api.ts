@@ -36,6 +36,8 @@ export interface Me {
 		plano?: string;
 		/** NFC-e por mês da loja (plano ou personalizada pela administração). */
 		nfceMes?: number;
+		/** Relatórios gerenciais liberados no plano da loja. */
+		relatoriosGerenciais?: boolean;
 		ie?: string | null; telefone?: string | null; logradouro?: string | null; numero?: string | null;
 		complemento?: string | null; bairro?: string | null; cep?: string | null;
 	};

@@ -10,7 +10,15 @@ export interface Plano {
 	nfceMes: number;
 	/** Texto extra opcional para o cliente (o resumo com usuários e NFC-e é montado sozinho: resumoPlano). */
 	descricao: string;
+	/**
+	 * Relatórios gerenciais (estoque valorizado, devedores, reposição, lucro), sem cobrança à parte.
+	 * A administração liga em qualquer plano; enquanto não definir, vale a regra do preço (RELATORIOS_PRECO_MIN_CENT).
+	 */
+	relatoriosGerenciais?: boolean;
 }
+
+/** Padrão dos relatórios gerenciais: liberados nos planos a partir de R$ 29. */
+export const RELATORIOS_PRECO_MIN_CENT = 2900;
 
 export type CodigoPlano = "GRATIS" | "BASICO" | "ESSENCIAL" | "COMPLETO" | "PRATA";
 export const CODIGOS_PLANO: CodigoPlano[] = ["GRATIS", "BASICO", "ESSENCIAL", "COMPLETO", "PRATA"];
@@ -114,6 +122,11 @@ export function mesclarTabela(salva: Partial<TabelaPlanos> | null | undefined): 
 	}
 	// Grátis: os usuários acompanham o MEI até a administração definir outro número; preço e NFC-e ficam em 0
 	planos.GRATIS = { ...planos.GRATIS, usuarios: salva?.planos?.GRATIS?.usuarios ?? planos.BASICO.usuarios, precoCent: 0, nfceMes: 0 };
+	// Relatórios gerenciais: o que a administração marcou; sem marcação, pela mensalidade
+	for (const c of CODIGOS_PLANO) {
+		const marcado = salva?.planos?.[c]?.relatoriosGerenciais;
+		planos[c] = { ...planos[c], relatoriosGerenciais: typeof marcado === "boolean" ? marcado : planos[c].precoCent >= RELATORIOS_PRECO_MIN_CENT };
+	}
 	return {
 		planos,
 		notaExtraCent: salva?.notaExtraCent ?? PLANOS_PADRAO.notaExtraCent,
@@ -154,6 +167,9 @@ export function definirTabela(t: TabelaPlanos) {
 
 export const codigoPlano = (p: string | null | undefined): CodigoPlano => (p && (CODIGOS_PLANO as string[]).includes(p) ? (p as CodigoPlano) : "BASICO");
 export const planoDe = (p: string | null | undefined) => tabela.planos[codigoPlano(p)];
+
+/** A loja neste plano vê os relatórios gerenciais. */
+export const temRelatoriosGerenciais = (p: string | null | undefined) => planoDe(p).relatoriosGerenciais === true;
 
 /** NFC-e por mês da loja: a personalizada pela administração (tenants.nfce_mes_custom) ou a do plano. */
 export const franquiaNfce = (plano: string | null | undefined, custom?: number | null) => (codigoPlano(plano) === PLANO_GRATIS ? 0 : custom ?? planoDe(plano).nfceMes);

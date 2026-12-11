@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { api, brl, type Me } from "../lib/api";
 import { criarZip } from "../lib/zip";
 import { MatrizGrade } from "../components/Grade";
+import RelatoriosGerenciais from "./RelatoriosGerenciais";
 
 interface Dados {
 	de: string; ate: string;
@@ -42,6 +43,28 @@ export default function Relatorios({ me }: { me: Me }) {
 	const [erro, setErro] = useState("");
 	/** Modelo com grade aberto na tabela de vendas por tamanho/cor. */
 	const [gradeAberta, setGradeAberta] = useState<string | null>(null);
+	const [aba, setAba] = useState<"vendas" | "gerenciais">("vendas");
+	const abas = (
+		<div className="flex w-fit rounded-xl bg-white p-1 shadow-sm ring-1 ring-slate-200" role="tablist">
+			{(
+				[
+					["vendas", "Vendas"],
+					["gerenciais", "Gerenciais"],
+				] as const
+			).map(([id, rot]) => (
+				<button
+					key={id}
+					role="tab"
+					aria-selected={aba === id}
+					onClick={() => setAba(id)}
+					className={`rounded-lg px-4 py-1.5 text-sm font-medium ${aba === id ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"}`}
+				>
+					{rot}
+					{id === "gerenciais" && !me.tenant.relatoriosGerenciais && <span className="ml-1" aria-label="não incluído no plano">🔒</span>}
+				</button>
+			))}
+		</div>
+	);
 
 	useEffect(() => {
 		setErro("");
@@ -54,6 +77,20 @@ export default function Relatorios({ me }: { me: Me }) {
 	const umDia = periodo.de === periodo.ate;
 	const ticket = r && r.vendas ? Math.round(r.total / r.vendas) : 0;
 
+	if (aba === "gerenciais")
+		return (
+			<div className="h-full overflow-auto p-2 sm:p-4">
+				<div className="mx-auto max-w-6xl space-y-4">
+					<div>
+						<h1 className="text-2xl font-semibold">Relatórios</h1>
+						<p className="text-sm text-slate-500">Estoque, fiado, reposição e lucro da loja.</p>
+						<div className="mt-2">{abas}</div>
+					</div>
+					<RelatoriosGerenciais me={me} />
+				</div>
+			</div>
+		);
+
 	return (
 		<div className="h-full overflow-auto p-2 sm:p-4">
 			<div className="mx-auto max-w-6xl space-y-4">
@@ -61,6 +98,7 @@ export default function Relatorios({ me }: { me: Me }) {
 					<div className="mr-auto">
 						<h1 className="text-2xl font-semibold">Relatórios</h1>
 						<p className="text-sm text-slate-500">Vendas pelo horário de Brasília. Canceladas ficam fora dos totais.</p>
+						<div className="mt-2">{abas}</div>
 					</div>
 					<div className="flex rounded-xl bg-white p-1 shadow-sm ring-1 ring-slate-200">
 						{atalhos().map(([rot, de, ate]) => (

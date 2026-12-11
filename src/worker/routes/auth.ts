@@ -3,7 +3,7 @@ import { ehAdmin, situacaoDaLoja } from "./planos";
 import { modulosDaLoja } from "../lib/modulos";
 import { grupoDoMe } from "./grupo";
 import { modoCadastro } from "../lib/grupo-cadastro";
-import { franquiaNfce } from "../lib/planos";
+import { franquiaNfce, temRelatoriosGerenciais } from "../lib/planos";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
@@ -233,7 +233,7 @@ export const authRoutes = new Hono<AppEnv>()
 				"id, slug, cnpj, razao_social, nome_fantasia, uf, regime, ambiente, serie_nfce, chave_pix, municipio, devnota_company_uuid, certificado_validade, (devnota_token_enc IS NOT NULL) AS devnota_configurado, logo_versao, cupom_mensagem, cupom_msg_inicio, cupom_msg_fim, fiado_msg_cobranca, plano, nfce_mes_custom, ie, telefone, logradouro, numero, complemento, bairro, cep, pix_auto_liberado, (pix_auto_liberado = 1 AND EXISTS (SELECT 1 FROM fin_integracoes i WHERE i.tenant_id = tenants.id AND i.provedor = 'ASAAS' AND i.ativo = 1)) AS pix_auto",
 			);
 		const t = tenant as { plano?: string; nfce_mes_custom?: number | null } | null;
-		const comFranquia = tenant && { ...tenant, nfceMes: franquiaNfce(t?.plano, t?.nfce_mes_custom) };
+		const comFranquia = tenant && { ...tenant, nfceMes: franquiaNfce(t?.plano, t?.nfce_mes_custom), relatoriosGerenciais: temRelatoriosGerenciais(t?.plano) };
 		return c.json({ user: { id: a.userId, nome: a.nome, papel: a.papel, limiteDescontoPct: a.limiteDescontoPct, admin: await ehAdmin(c) }, tenant: comFranquia, cobranca: await situacaoDaLoja(c), modulos: await modulosDaLoja(c.env.DB, a.tenantId), grupo: await grupoDoMe(c), cadastroModo: await modoCadastro(c.env.DB, a.tenantId) });
 	})
 

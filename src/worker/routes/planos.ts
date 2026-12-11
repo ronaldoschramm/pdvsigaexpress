@@ -540,6 +540,7 @@ export const adminRoutes = new Hono<AppEnv>()
 			usuarios: z.number().int().min(1, "Pelo menos 1 usuário").max(100),
 			nfceMes: z.number().int().min(0).max(100_000),
 			descricao: z.string().trim().max(200),
+			relatoriosGerenciais: z.boolean().optional(),
 		});
 		const d = z
 			.object({

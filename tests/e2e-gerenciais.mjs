@@ -1,0 +1,96 @@
+// Relatórios gerenciais (estoque, devedores, repor, lucro) e liberação pelo plano.
+// Rodar com o dev server e o D1 local: node tests/e2e-gerenciais.mjs
+import { execFileSync } from "node:child_process";
+import { rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+const BASE = `${process.env.RAIZ ?? "http://localhost:5173"}/api`;
+const ok = (c, m) => { if (!c) { console.error("FALHOU:", m); process.exitCode = 1; } else console.log("ok -", m); };
+function client() {
+	let cookie = "";
+	return async (path, { method, body } = {}) => {
+		if (path === "/auth/signup" && body) body = { aceiteTermos: true, ...body };
+		const r = await fetch(BASE + path, { method: method ?? (body ? "POST" : "GET"), headers: { ...(body ? { "content-type": "application/json" } : {}), ...(cookie ? { cookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
+		const sc = r.headers.get("set-cookie");
+		if (sc) cookie = sc.split(";")[0];
+		return { status: r.status, json: await r.json().catch(() => null) };
+	};
+}
+const sql = (q) => {
+	const arq = join(tmpdir(), `e2e-gerenciais-${process.pid}.sql`);
+	writeFileSync(arq, q);
+	try {
+		execFileSync(process.platform === "win32" ? "npx.cmd" : "npx", ["wrangler", "d1", "execute", "pdvsigaexpress-db", "--local", "--file", arq], { stdio: "pipe", shell: process.platform === "win32" });
+	} finally {
+		rmSync(arq, { force: true });
+	}
+};
+const sfx = Date.now().toString().slice(-6);
+const G = client();
+await G("/auth/signup", { body: { cnpj: `91234567${sfx}`, razaoSocial: "Mercado Relatório Ltda", nomeFantasia: "Mercado Rel", uf: "SP", nome: "Zé", email: `rel${sfx}@x.test`, senha: "senha1234", pin: "1234" } });
+let me = (await G("/auth/me")).json;
+const T = me.tenant.id;
+ok(me.tenant.plano === "GRATIS" || me.tenant.relatoriosGerenciais === false, `plano inicial (${me.tenant.plano}) sem relatórios: ${me.tenant.relatoriosGerenciais}`);
+let r = await G("/relatorios/gerenciais/estoque");
+ok(r.status === 403, `bloqueado no plano sem relatórios (${r.status})`);
+
+// Plano de R$ 29 e dados de teste
+const dias = (n) => new Date(Date.now() - n * 864e5).toISOString();
+sql(`UPDATE tenants SET plano = 'ESSENCIAL' WHERE id = '${T}';
+INSERT INTO products (id, tenant_id, descricao, preco_cent, unidade, ncm, estoque_milesimos, estoque_minimo_milesimos, custo_cent, categoria) VALUES
+ ('${T}-a', '${T}', 'Arroz 5kg', 3000, 'UN', '10063021', 10000, 5000, 2000, 'Mercearia'),
+ ('${T}-b', '${T}', 'Feijão 1kg', 900, 'UN', '07133399', 2000, 5000, 500, 'Mercearia'),
+ ('${T}-c', '${T}', 'Refrigerante', 800, 'UN', '22021000', -1000, NULL, NULL, 'Bebidas'),
+ ('${T}-d', '${T}', 'Sem controle', 100, 'UN', '22021000', NULL, NULL, 50, 'Bebidas');
+INSERT INTO sales (id, tenant_id, tipo, status, total_cent, desconto_cent, criado_em) VALUES
+ ('${T}-v1', '${T}', 'GERENCIAL', 'GERENCIAL_CONCLUIDA', 3600, 0, '${dias(2)}'),
+ ('${T}-v2', '${T}', 'GERENCIAL', 'CANCELADA', 3000, 0, '${dias(1)}');
+INSERT INTO sale_items (sale_id, tenant_id, seq, product_id, descricao, qtd_milesimos, preco_cent, desconto_cent, unidade, ncm, cfop, csosn_cst) VALUES
+ ('${T}-v1', '${T}', 1, '${T}-a', 'Arroz 5kg', 1000, 3000, 0, 'UN', '10063021', '5102', '102'),
+ ('${T}-v1', '${T}', 2, '${T}-b', 'Feijão 1kg', 1000, 900, 0, 'UN', '07133399', '5102', '102'),
+ ('${T}-v2', '${T}', 1, '${T}-a', 'Arroz 5kg', 1000, 3000, 0, 'UN', '10063021', '5102', '102');
+INSERT INTO stock_moves (id, tenant_id, product_id, tipo, qtd_milesimos, criado_em) VALUES ('${T}-m1', '${T}', '${T}-b', 'VENDA', -30000, '${dias(10)}');
+INSERT INTO customers (id, tenant_id, nome, telefone, saldo_cent, limite_cent) VALUES
+ ('${T}-c1', '${T}', 'Maria', '11988887777', 3000, 3000), ('${T}-c2', '${T}', 'João', NULL, 500, NULL), ('${T}-c3', '${T}', 'Quitado', NULL, 0, NULL);
+INSERT INTO customer_moves (id, tenant_id, customer_id, tipo, valor_cent, criado_em) VALUES
+ ('${T}-f1', '${T}', '${T}-c1', 'COMPRA', 5000, '${dias(45)}'), ('${T}-f2', '${T}', '${T}-c1', 'COMPRA', 2000, '${dias(20)}'),
+ ('${T}-f3', '${T}', '${T}-c1', 'PAGAMENTO', -4000, '${dias(10)}'), ('${T}-f4', '${T}', '${T}-c2', 'COMPRA', 500, '${dias(3)}');`);
+ok(true, "dados de teste gravados");
+me = (await G("/auth/me")).json;
+ok(me.tenant.relatoriosGerenciais === true, "plano de R$ 29 libera os relatórios");
+
+r = (await G("/relatorios/gerenciais/estoque")).json;
+ok(r.totais.produtos === 3, `estoque: só produtos com controle (${r.totais.produtos})`);
+// as vendas gravadas baixam o estoque (gatilho): arroz 10 − 2 = 8, feijão 2 − 1 = 1
+ok(r.totais.valorCusto === 8 * 2000 + 1 * 500, `valor a custo ${r.totais.valorCusto}`);
+ok(r.totais.valorVenda === 8 * 3000 + 1 * 900, `valor a preço de venda (negativo conta zero) ${r.totais.valorVenda}`);
+ok(r.totais.negativos === 1, "aponta o estoque negativo");
+r = (await G("/relatorios/gerenciais/estoque?categoria=Bebidas")).json;
+ok(r.itens.length === 1 && r.itens[0].descricao === "Refrigerante", "filtro de categoria");
+ok((await G("/relatorios/gerenciais/categorias")).json.categorias.join() === "Bebidas,Mercearia", "lista de categorias");
+
+r = (await G("/relatorios/gerenciais/devedores")).json;
+ok(r.totais.clientes === 2 && r.totais.total === 3500, `devedores: 2 clientes, R$ 35 (${r.totais.clientes}, ${r.totais.total})`);
+const maria = r.itens.find((i) => i.nome === "Maria");
+ok(maria.dias === 45 && maria.acimaLimite === true, `Maria: pagou R$ 40 de uma compra de R$ 50, então está em aberto desde a compra de 45 dias, e no limite (${maria.dias})`);
+ok(r.totais.mais30 === 3000, "R$ 30 em aberto há mais de 30 dias");
+
+r = (await G("/relatorios/gerenciais/repor?base=30&cobertura=15")).json;
+const feijao = r.itens.find((i) => i.descricao === "Feijão 1kg");
+// 31 vendidos em 30 dias (30 + 1 da venda), estoque 1, mínimo 5: 1,033 × 15 + 5 − 1 = 19,5 → 20 unidades
+ok(feijao && feijao.abaixoMinimo && feijao.porDia === 1033 && feijao.sugerido === 20000, `feijão: abaixo do mínimo, comprar 20 (${feijao?.porDia}, ${feijao?.sugerido})`);
+ok(!r.itens.some((i) => i.descricao === "Arroz 5kg"), "arroz acima do mínimo e sem venda: fora da lista");
+
+const hoje = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+const de = new Date(Date.now() - 3 * 3600e3 - 7 * 864e5).toISOString().slice(0, 10);
+r = (await G(`/relatorios/gerenciais/lucro?de=${de}&ate=${hoje}`)).json;
+ok(r.totais.receita === 3600, `lucro: receita pelo total pago, sem a cancelada (${r.totais.receita})`);
+ok(r.totais.custo === 2500 && r.totais.lucro === 1100, `custo gravado na venda pelo gatilho (${r.totais.custo})`);
+ok(r.totais.custoAtual === 0, "custo veio da venda, não do custo atual");
+const arroz = r.itens.find((i) => i.descricao === "Arroz 5kg");
+// venda de R$ 39 em itens paga por R$ 36: o desconto de R$ 3 é repartido, arroz fica com 30 × 36/39 = 27,69
+ok(arroz.receita === 2769 && arroz.margemBp === 2777, `arroz: receita 27,69 e margem 27,8% (${arroz.receita}, ${arroz.margemBp})`);
+r = (await G(`/relatorios/gerenciais/lucro?de=${de}&ate=${hoje}&agrupar=categoria`)).json;
+ok(r.itens.length === 1 && r.itens[0].categoria === "Mercearia", "lucro por categoria");
+r = await G(`/relatorios/gerenciais/lucro?de=${hoje}&ate=${de}`);
+ok(r.status === 400 || r.status === 422, `período invertido recusado (${r.status})`);
