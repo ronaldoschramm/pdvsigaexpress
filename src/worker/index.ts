@@ -36,6 +36,7 @@ import { fiscalRoutes } from "./routes/fiscal";
 import { caixaRoutes } from "./routes/caixa";
 import { sincronizarTodas } from "./lib/grupo-cadastro";
 import { cardapioPublicoRoutes, cardapioRoutes, servirCardapio } from "./routes/cardapio";
+import { suporteRoutes } from "./routes/suporte";
 import { transferenciasRoutes } from "./routes/transferencias";
 import { grupoRoutes } from "./routes/grupo";
 import { relatoriosRoutes } from "./routes/relatorios";
@@ -97,8 +98,8 @@ app.route("/publico/cardapio", cardapioPublicoRoutes);
 app.use("/*", requireAuth);
 
 // Loja sem pagar: só a tela do plano (para assinar/pagar), o envio de vendas já feitas e a administração.
-// /api/grupo: o dono do grupo sai de uma filial bloqueada voltando para outra loja.
-const LIBERADO_SEM_PAGAR = ["/api/tenant/plano", "/api/admin", "/api/sales/sync", "/api/grupo"];
+// /api/grupo: o dono do grupo sai de uma filial bloqueada voltando para outra loja. /api/suporte: pedir ajuda.
+const LIBERADO_SEM_PAGAR = ["/api/tenant/plano", "/api/admin", "/api/sales/sync", "/api/grupo", "/api/suporte"];
 app.use("/*", async (c, next) => {
 	if (c.get("auth").bloqueado && !LIBERADO_SEM_PAGAR.some((p) => c.req.path.startsWith(p))) {
 		throw new HTTPException(402, { message: "Loja bloqueada por falta de pagamento. O gerente regulariza em engrenagem › Plano e adicionais." });
@@ -142,6 +143,7 @@ app.route("/relatorios", relatoriosRoutes);
 app.route("/grupo", grupoRoutes);
 app.route("/transferencias", transferenciasRoutes);
 app.route("/cardapio", cardapioRoutes);
+app.route("/suporte", suporteRoutes);
 
 const agoraCron = (c: ScheduledController) => new Date(c.scheduledTime);
 
