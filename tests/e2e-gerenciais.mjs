@@ -54,19 +54,27 @@ INSERT INTO customers (id, tenant_id, nome, telefone, saldo_cent, limite_cent) V
  ('${T}-c1', '${T}', 'Maria', '11988887777', 3000, 3000), ('${T}-c2', '${T}', 'João', NULL, 500, NULL), ('${T}-c3', '${T}', 'Quitado', NULL, 0, NULL);
 INSERT INTO customer_moves (id, tenant_id, customer_id, tipo, valor_cent, criado_em) VALUES
  ('${T}-f1', '${T}', '${T}-c1', 'COMPRA', 5000, '${dias(45)}'), ('${T}-f2', '${T}', '${T}-c1', 'COMPRA', 2000, '${dias(20)}'),
- ('${T}-f3', '${T}', '${T}-c1', 'PAGAMENTO', -4000, '${dias(10)}'), ('${T}-f4', '${T}', '${T}-c2', 'COMPRA', 500, '${dias(3)}');`);
+ ('${T}-f3', '${T}', '${T}-c1', 'PAGAMENTO', -4000, '${dias(10)}'), ('${T}-f4', '${T}', '${T}-c2', 'COMPRA', 500, '${dias(3)}');
+INSERT INTO products (id, tenant_id, descricao, preco_cent, unidade, ncm, estoque_milesimos, custo_cent, categoria, updated_at) VALUES
+ ('${T}-e', '${T}', 'Parado na prateleira', 500, 'UN', '22021000', 5000, 300, 'Bebidas', '${dias(100)}');
+INSERT INTO sales (id, tenant_id, tipo, status, total_cent, desconto_cent, criado_em, customer_id) VALUES
+ ('${T}-s3', '${T}', 'GERENCIAL', 'GERENCIAL_CONCLUIDA', 1000, 0, '${dias(70)}', '${T}-c1'),
+ ('${T}-s4', '${T}', 'GERENCIAL', 'GERENCIAL_CONCLUIDA', 1000, 0, '${dias(65)}', '${T}-c1'),
+ ('${T}-s5', '${T}', 'GERENCIAL', 'GERENCIAL_CONCLUIDA', 1000, 0, '${dias(61)}', '${T}-c1'),
+ ('${T}-s6', '${T}', 'GERENCIAL', 'GERENCIAL_CONCLUIDA', 2000, 0, '${dias(3)}', '${T}-c2'),
+ ('${T}-s7', '${T}', 'GERENCIAL', 'CANCELADA', 9000, 0, '${dias(2)}', '${T}-c2');`);
 ok(true, "dados de teste gravados");
 me = (await G("/auth/me")).json;
 ok(me.tenant.relatoriosGerenciais === true, "plano de R$ 29 libera os relatórios");
 
 r = (await G("/relatorios/gerenciais/estoque")).json;
-ok(r.totais.produtos === 3, `estoque: só produtos com controle (${r.totais.produtos})`);
-// as vendas gravadas baixam o estoque (gatilho): arroz 10 − 2 = 8, feijão 2 − 1 = 1
-ok(r.totais.valorCusto === 8 * 2000 + 1 * 500, `valor a custo ${r.totais.valorCusto}`);
-ok(r.totais.valorVenda === 8 * 3000 + 1 * 900, `valor a preço de venda (negativo conta zero) ${r.totais.valorVenda}`);
+ok(r.totais.produtos === 4, `estoque: só produtos com controle (${r.totais.produtos})`);
+// as vendas gravadas baixam o estoque (gatilho): arroz 10 − 2 = 8, feijão 2 − 1 = 1; mais o produto parado (5 a R$ 3)
+ok(r.totais.valorCusto === 8 * 2000 + 1 * 500 + 5 * 300, `valor a custo ${r.totais.valorCusto}`);
+ok(r.totais.valorVenda === 8 * 3000 + 1 * 900 + 5 * 500, `valor a preço de venda (negativo conta zero) ${r.totais.valorVenda}`);
 ok(r.totais.negativos === 1, "aponta o estoque negativo");
 r = (await G("/relatorios/gerenciais/estoque?categoria=Bebidas")).json;
-ok(r.itens.length === 1 && r.itens[0].descricao === "Refrigerante", "filtro de categoria");
+ok(r.itens.map((i) => i.descricao).sort().join() === "Parado na prateleira,Refrigerante", "filtro de categoria");
 ok((await G("/relatorios/gerenciais/categorias")).json.categorias.join() === "Bebidas,Mercearia", "lista de categorias");
 
 r = (await G("/relatorios/gerenciais/devedores")).json;
@@ -94,3 +102,28 @@ r = (await G(`/relatorios/gerenciais/lucro?de=${de}&ate=${hoje}&agrupar=categori
 ok(r.itens.length === 1 && r.itens[0].categoria === "Mercearia", "lucro por categoria");
 r = await G(`/relatorios/gerenciais/lucro?de=${hoje}&ate=${de}`);
 ok(r.status === 400 || r.status === 422, `período invertido recusado (${r.status})`);
+
+// ----- segunda leva -----
+r = (await G("/relatorios/gerenciais/parados?dias=60")).json;
+ok(r.itens.length === 1 && r.itens[0].descricao === "Parado na prateleira" && r.itens[0].ultima === null, `parados: só o produto sem venda há 100 dias (${r.itens.map((i) => i.descricao)})`);
+ok(r.totais.valorCusto === 1500 && r.totais.nuncaVendidos === 1, `dinheiro parado a custo ${r.totais.valorCusto}`);
+r = (await G("/relatorios/gerenciais/parados?dias=365")).json;
+ok(r.itens.length === 0, "parados: nada sem venda há mais de 365 dias");
+
+r = (await G(`/relatorios/gerenciais/abc?de=${de}&ate=${hoje}`)).json;
+ok(r.itens[0].descricao === "Arroz 5kg" && r.itens[0].classe === "A" && r.itens.at(-1).acumuladoBp === 10000, `curva ABC: arroz é A (${r.itens.map((i) => i.descricao + i.classe)})`);
+ok(r.totais.receita === 3600, `ABC: faturamento sem a cancelada (${r.totais.receita})`);
+
+r = (await G("/relatorios/gerenciais/fiado-idade")).json;
+const mi = r.itens.find((i) => i.nome === "Maria");
+ok(mi.ate30 === 2000 && mi.de31a60 === 1000 && mi.de61a90 === 0 && mi.mais90 === 0, `idade: Maria tem 20 até 30 dias e 10 de 31 a 60 (${JSON.stringify(mi)})`);
+ok(r.totais.ate30 === 2500 && r.totais.de31a60 === 1000 && r.totais.total === 3500, "idade: totais por faixa");
+
+r = (await G(`/relatorios/gerenciais/melhores-clientes?de=${de}&ate=${hoje}`)).json;
+ok(r.itens.length === 1 && r.itens[0].nome === "João" && r.itens[0].total === 2000 && r.itens[0].compras === 1, `melhores: só João no período, sem a cancelada (${JSON.stringify(r.itens)})`);
+ok(r.totais.vendasLoja === 5600, `melhores: vendas da loja no período ${r.totais.vendasLoja}`);
+
+r = (await G("/relatorios/gerenciais/sumidos?dias=45&minimo=3")).json;
+ok(r.itens.length === 1 && r.itens[0].nome === "Maria" && r.itens[0].dias === 61 && r.itens[0].compras === 3, `sumidos: Maria, 3 compras, sumida há 61 dias (${JSON.stringify(r.itens)})`);
+r = (await G("/relatorios/gerenciais/sumidos?dias=90&minimo=3")).json;
+ok(r.itens.length === 0, "sumidos: ninguém sumido há mais de 90 dias");

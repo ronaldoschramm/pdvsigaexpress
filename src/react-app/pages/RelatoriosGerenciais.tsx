@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, brl, type Me } from "../lib/api";
 import { telFmt } from "../lib/clientes";
+import { linkWhatsApp } from "../lib/cobranca-fiado";
 
 /**
  * Relatórios › Gerenciais: estoque valorizado, devedores do fiado, produtos para repor e lucro bruto.
@@ -8,12 +9,17 @@ import { telFmt } from "../lib/clientes";
  * Liberados pelo plano (Administração › Planos › Relatórios gerenciais).
  */
 
-type Id = "estoque" | "devedores" | "repor" | "lucro";
-const RELATORIOS: { id: Id; titulo: string; descricao: string }[] = [
-	{ id: "estoque", titulo: "Estoque valorizado", descricao: "Quanto vale o estoque, a custo e a preço de venda, por produto e por categoria." },
-	{ id: "devedores", titulo: "Devedores do fiado", descricao: "Quem deve, quanto, desde quando e quando pagou pela última vez." },
-	{ id: "repor", titulo: "Produtos para repor", descricao: "O que está abaixo do mínimo ou vai acabar logo, com a quantidade sugerida para comprar." },
-	{ id: "lucro", titulo: "Lucro bruto", descricao: "Venda menos custo, por produto ou por categoria, com a margem de cada um." },
+type Id = "estoque" | "repor" | "parados" | "abc" | "devedores" | "idade" | "melhores" | "sumidos" | "lucro";
+const RELATORIOS: { id: Id; grupo: string; titulo: string; descricao: string }[] = [
+	{ id: "estoque", grupo: "Estoque", titulo: "Estoque valorizado", descricao: "Quanto vale o estoque, a custo e a preço de venda, por produto e por categoria." },
+	{ id: "repor", grupo: "Estoque", titulo: "Produtos para repor", descricao: "O que está abaixo do mínimo ou vai acabar logo, com a quantidade sugerida para comprar." },
+	{ id: "parados", grupo: "Estoque", titulo: "Produtos parados", descricao: "Produtos com estoque que não vendem há 30, 60, 90 ou mais dias, com o dinheiro parado em cada um." },
+	{ id: "abc", grupo: "Estoque", titulo: "Curva ABC", descricao: "Os produtos que fazem 80% do faturamento (A), os do meio (B) e o resto (C): onde nunca pode faltar mercadoria." },
+	{ id: "devedores", grupo: "Fiado", titulo: "Devedores do fiado", descricao: "Quem deve, quanto, desde quando e quando pagou pela última vez." },
+	{ id: "idade", grupo: "Fiado", titulo: "Idade da dívida", descricao: "Quanto do fiado está em aberto há até 30, 31 a 60, 61 a 90 e mais de 90 dias, por cliente." },
+	{ id: "melhores", grupo: "Clientes", titulo: "Melhores clientes", descricao: "Quem mais comprou no período: valor, número de compras e ticket médio." },
+	{ id: "sumidos", grupo: "Clientes", titulo: "Clientes sumidos", descricao: "Clientes que compravam com frequência e não aparecem há algum tempo, para chamar de volta." },
+	{ id: "lucro", grupo: "Lucro", titulo: "Lucro bruto", descricao: "Venda menos custo, por produto ou por categoria, com a margem de cada um." },
 ];
 
 const UN_INTEIRA = ["UN", "CX", "PC"];
@@ -431,8 +437,54 @@ function periodos() {
 	] as const;
 }
 
+type Periodo = { de: string; ate: string };
+const periodoInicial = (): Periodo => ({ de: periodos()[0][1], ate: periodos()[0][2] });
+const fmtD = (s: string) => new Date(`${s}T12:00:00`).toLocaleDateString("pt-BR");
+const periodoTexto = (p: Periodo) => `${fmtD(p.de)} a ${fmtD(p.ate)}`;
+
+function FiltroPeriodo({ periodo, onChange }: { periodo: Periodo; onChange: (p: Periodo) => void }) {
+	return (
+		<>
+			<select
+				value={periodos().find(([, de, ate]) => de === periodo.de && ate === periodo.ate)?.[0] ?? ""}
+				onChange={(e) => {
+					const p = periodos().find(([r]) => r === e.target.value);
+					if (p) onChange({ de: p[1], ate: p[2] });
+				}}
+				className={sel}
+				aria-label="Período"
+			>
+				{periodos().map(([r]) => (
+					<option key={r}>{r}</option>
+				))}
+				<option value="">Outro período</option>
+			</select>
+			<span className="flex items-center gap-1 rounded-xl bg-white px-2 py-1 text-sm shadow-sm ring-1 ring-slate-200">
+				<input type="date" value={periodo.de} max={periodo.ate} onChange={(e) => e.target.value && onChange({ ...periodo, de: e.target.value })} className="rounded px-1 py-0.5" />
+				<span className="text-slate-400">até</span>
+				<input type="date" value={periodo.ate} min={periodo.de} onChange={(e) => e.target.value && onChange({ ...periodo, ate: e.target.value })} className="rounded px-1 py-0.5" />
+			</span>
+		</>
+	);
+}
+
+function SelDias({ rotulo, valor, opcoes, onChange }: { rotulo: string; valor: number; opcoes: number[]; onChange: (n: number) => void }) {
+	return (
+		<label className="text-sm text-slate-600">
+			{rotulo}{" "}
+			<select value={valor} onChange={(e) => onChange(Number(e.target.value))} className={sel}>
+				{opcoes.map((d) => (
+					<option key={d} value={d}>
+						{d} dias
+					</option>
+				))}
+			</select>
+		</label>
+	);
+}
+
 function RelLucro({ me }: { me: Me }) {
-	const [periodo, setPeriodo] = useState(() => ({ de: periodos()[0][1], ate: periodos()[0][2] }));
+	const [periodo, setPeriodo] = useState(periodoInicial);
 	const [agrupar, setAgrupar] = useState<"produto" | "categoria">("produto");
 	const [categoria, setCategoria] = useState("");
 	const { dados, erro, carregando } = useRelatorio<Lucro>(
@@ -445,34 +497,15 @@ function RelLucro({ me }: { me: Me }) {
 		...(t?.semCusto ? [`${t.semCusto} item(ns) vendido(s) de produtos sem custo cadastrado contam com custo zero, o que aumenta o lucro. Informe o custo em Estoque.`] : []),
 		"A receita é o valor pago pelo cliente, já com os descontos. Trocas e devoluções não são descontadas.",
 	];
-	const fmtD = (s: string) => new Date(`${s}T12:00:00`).toLocaleDateString("pt-BR");
 	return (
 		<Moldura
 			me={me}
 			titulo={`Lucro bruto por ${agrupar}`}
 			arquivo={`lucro-bruto-${agrupar}`}
-			filtroTexto={`${fmtD(periodo.de)} a ${fmtD(periodo.ate)}${categoria ? ` · ${categoria}` : ""}`}
+			filtroTexto={`${periodoTexto(periodo)}${categoria ? ` · ${categoria}` : ""}`}
 			filtros={
 				<>
-					<select
-						value={periodos().find(([, de, ate]) => de === periodo.de && ate === periodo.ate)?.[0] ?? ""}
-						onChange={(e) => {
-							const p = periodos().find(([r]) => r === e.target.value);
-							if (p) setPeriodo({ de: p[1], ate: p[2] });
-						}}
-						className={sel}
-						aria-label="Período"
-					>
-						{periodos().map(([r]) => (
-							<option key={r}>{r}</option>
-						))}
-						<option value="">Outro período</option>
-					</select>
-					<span className="flex items-center gap-1 rounded-xl bg-white px-2 py-1 text-sm shadow-sm ring-1 ring-slate-200">
-						<input type="date" value={periodo.de} max={periodo.ate} onChange={(e) => e.target.value && setPeriodo((p) => ({ ...p, de: e.target.value }))} className="rounded px-1 py-0.5" />
-						<span className="text-slate-400">até</span>
-						<input type="date" value={periodo.ate} min={periodo.de} onChange={(e) => e.target.value && setPeriodo((p) => ({ ...p, ate: e.target.value }))} className="rounded px-1 py-0.5" />
-					</span>
+					<FiltroPeriodo periodo={periodo} onChange={setPeriodo} />
 					<select value={agrupar} onChange={(e) => setAgrupar(e.target.value as typeof agrupar)} className={sel} aria-label="Agrupar">
 						<option value="produto">Por produto</option>
 						<option value="categoria">Por categoria</option>
@@ -502,6 +535,319 @@ function RelLucro({ me }: { me: Me }) {
 								linhas: dados.itens,
 								rodape: [...(porCat ? [`${dados.itens.length} categoria(s)`] : [`${dados.itens.length} produto(s)`, "", ""]), brl(t!.receita), brl(t!.custo), brl(t!.lucro), pct(t!.margemBp)],
 							} satisfies Secao<ItemLucro>,
+						]
+					: []
+			}
+			carregando={carregando}
+			erro={erro}
+		/>
+	);
+}
+
+// ---------- Produtos parados ----------
+interface ItemParado { codigo: string | null; descricao: string; categoria: string; unidade: string; estoque: number; custo_cent: number | null; ultima: string | null; dias: number | null; valorCusto: number | null; valorVenda: number }
+interface Parados { dias: number; itens: ItemParado[]; totais: { produtos: number; valorCusto: number; valorVenda: number; nuncaVendidos: number; semCusto: number } }
+
+function RelParados({ me }: { me: Me }) {
+	const [dias, setDias] = useState(60);
+	const [categoria, setCategoria] = useState("");
+	const { dados, erro, carregando } = useRelatorio<Parados>(`/relatorios/gerenciais/parados?dias=${dias}&categoria=${encodeURIComponent(categoria)}`);
+	const t = dados?.totais;
+	const ult = (r: ItemParado) => (r.ultima ? `${dataFmt(r.ultima)} (${r.dias} dias)` : "nunca vendeu");
+	return (
+		<Moldura
+			me={me}
+			titulo="Produtos parados"
+			arquivo="produtos-parados"
+			filtroTexto={`sem venda há mais de ${dias} dias${categoria ? ` · ${categoria}` : ""}`}
+			filtros={
+				<>
+					<SelDias rotulo="Sem venda há mais de" valor={dias} opcoes={[30, 60, 90, 180, 365]} onChange={setDias} />
+					<FiltroCategoria valor={categoria} onChange={setCategoria} />
+				</>
+			}
+			resumo={t ? [["Dinheiro parado (custo)", brl(t.valorCusto)], ["A preço de venda", brl(t.valorVenda)], ["Produtos parados", String(t.produtos)], ["Nunca vendidos", String(t.nuncaVendidos)]] : []}
+			avisos={[
+				...(t?.semCusto ? [`${t.semCusto} produto(s) sem custo cadastrado ficam fora do dinheiro parado.`] : []),
+				"Só entram produtos com controle de estoque e saldo positivo. Para o que nunca vendeu, conta a primeira entrada no estoque.",
+			]}
+			secoes={
+				dados
+					? [
+							{
+								colunas: [
+									{ titulo: "Produto", tela: (r: ItemParado) => r.descricao, csv: (r: ItemParado) => r.descricao },
+									{ titulo: "Categoria", tela: (r: ItemParado) => r.categoria, csv: (r: ItemParado) => r.categoria },
+									{ titulo: "Estoque", tela: (r: ItemParado) => qtdFmt(r.estoque, r.unidade), texto: (r: ItemParado) => qtdFmt(r.estoque, r.unidade), csv: (r: ItemParado) => qtdCsv(r.estoque), direita: true },
+									{ titulo: "Última venda", tela: (r: ItemParado) => (r.ultima ? ult(r) : <span className="text-amber-700">nunca vendeu</span>), texto: ult, csv: (r: ItemParado) => dataFmt(r.ultima) || "nunca", direita: true },
+									{ titulo: "Custo médio", tela: (r: ItemParado) => (r.custo_cent == null ? "" : brl(r.custo_cent)), texto: (r: ItemParado) => (r.custo_cent == null ? "" : brl(r.custo_cent)), csv: (r: ItemParado) => reaisCsv(r.custo_cent), direita: true },
+									{ titulo: "Parado (custo)", tela: (r: ItemParado) => <b>{r.valorCusto == null ? "" : brl(r.valorCusto)}</b>, texto: (r: ItemParado) => (r.valorCusto == null ? "" : brl(r.valorCusto)), csv: (r: ItemParado) => reaisCsv(r.valorCusto), direita: true },
+									{ titulo: "A preço de venda", tela: (r: ItemParado) => brl(r.valorVenda), texto: (r: ItemParado) => brl(r.valorVenda), csv: (r: ItemParado) => reaisCsv(r.valorVenda), direita: true },
+								],
+								linhas: dados.itens,
+								rodape: [`${dados.itens.length} produto(s)`, "", "", "", "", brl(t!.valorCusto), brl(t!.valorVenda)],
+							} satisfies Secao<ItemParado>,
+						]
+					: []
+			}
+			carregando={carregando}
+			erro={erro}
+		/>
+	);
+}
+
+// ---------- Curva ABC ----------
+interface ItemAbc { descricao: string; categoria: string; unidade: string; qtd: number; vendas: number; receita: number; participacaoBp: number; acumuladoBp: number; classe: "A" | "B" | "C" }
+interface Abc { itens: ItemAbc[]; totais: { produtos: number; receita: number; A: { produtos: number; receita: number }; B: { produtos: number; receita: number }; C: { produtos: number; receita: number } } }
+const COR_CLASSE = { A: "bg-emerald-100 text-emerald-800", B: "bg-sky-100 text-sky-800", C: "bg-slate-100 text-slate-600" };
+
+function RelAbc({ me }: { me: Me }) {
+	const [periodo, setPeriodo] = useState(periodoInicial);
+	const [categoria, setCategoria] = useState("");
+	const [classe, setClasse] = useState<"" | "A" | "B" | "C">("");
+	const { dados, erro, carregando } = useRelatorio<Abc>(`/relatorios/gerenciais/abc?de=${periodo.de}&ate=${periodo.ate}&categoria=${encodeURIComponent(categoria)}`);
+	const t = dados?.totais;
+	const linhas = (dados?.itens ?? []).filter((i) => !classe || i.classe === classe);
+	const cls = (k: "A" | "B" | "C") => (t ? `${t[k].produtos} produto(s) · ${brl(t[k].receita)}` : "");
+	return (
+		<Moldura
+			me={me}
+			titulo="Curva ABC"
+			arquivo="curva-abc"
+			filtroTexto={`${periodoTexto(periodo)}${categoria ? ` · ${categoria}` : ""}${classe ? ` · só classe ${classe}` : ""}`}
+			filtros={
+				<>
+					<FiltroPeriodo periodo={periodo} onChange={setPeriodo} />
+					<FiltroCategoria valor={categoria} onChange={setCategoria} />
+					<select value={classe} onChange={(e) => setClasse(e.target.value as typeof classe)} className={sel} aria-label="Classe">
+						<option value="">Classes A, B e C</option>
+						<option value="A">Só classe A</option>
+						<option value="B">Só classe B</option>
+						<option value="C">Só classe C</option>
+					</select>
+				</>
+			}
+			resumo={t ? [["Faturamento", brl(t.receita)], ["Classe A (80%)", cls("A")], ["Classe B (15%)", cls("B")], ["Classe C (5%)", cls("C")]] : []}
+			avisos={t && t.produtos ? [`Classe A: os ${t.A.produtos} produtos que fazem 80% do faturamento. Não deixe faltar; confira preço e estoque deles primeiro.`] : []}
+			secoes={
+				dados
+					? [
+							{
+								colunas: [
+									{ titulo: "Classe", tela: (r: ItemAbc) => <span className={`rounded px-2 py-0.5 text-xs font-bold ${COR_CLASSE[r.classe]}`}>{r.classe}</span>, texto: (r: ItemAbc) => r.classe, csv: (r: ItemAbc) => r.classe },
+									{ titulo: "Produto", tela: (r: ItemAbc) => r.descricao, csv: (r: ItemAbc) => r.descricao },
+									{ titulo: "Categoria", tela: (r: ItemAbc) => r.categoria, csv: (r: ItemAbc) => r.categoria },
+									{ titulo: "Quantidade", tela: (r: ItemAbc) => qtdFmt(r.qtd, r.unidade), texto: (r: ItemAbc) => qtdFmt(r.qtd, r.unidade), csv: (r: ItemAbc) => qtdCsv(r.qtd), direita: true },
+									{ titulo: "Faturamento", tela: (r: ItemAbc) => brl(r.receita), texto: (r: ItemAbc) => brl(r.receita), csv: (r: ItemAbc) => reaisCsv(r.receita), direita: true },
+									{ titulo: "% do total", tela: (r: ItemAbc) => pct(r.participacaoBp), texto: (r: ItemAbc) => pct(r.participacaoBp), csv: (r: ItemAbc) => (r.participacaoBp / 100).toFixed(2).replace(".", ","), direita: true },
+									{ titulo: "% acumulado", tela: (r: ItemAbc) => pct(r.acumuladoBp), texto: (r: ItemAbc) => pct(r.acumuladoBp), csv: (r: ItemAbc) => (r.acumuladoBp / 100).toFixed(2).replace(".", ","), direita: true },
+								],
+								linhas,
+								rodape: ["", `${linhas.length} produto(s)`, "", "", brl(linhas.reduce((s, i) => s + i.receita, 0)), "", ""],
+							} satisfies Secao<ItemAbc>,
+						]
+					: []
+			}
+			carregando={carregando}
+			erro={erro}
+		/>
+	);
+}
+
+// ---------- Idade da dívida ----------
+interface ItemIdade { nome: string; telefone: string | null; saldo_cent: number; ativo: number; ate30: number; de31a60: number; de61a90: number; mais90: number }
+interface Idade { itens: ItemIdade[]; totais: { clientes: number; total: number; ate30: number; de31a60: number; de61a90: number; mais90: number } }
+
+function RelIdade({ me }: { me: Me }) {
+	const { dados, erro, carregando } = useRelatorio<Idade>("/relatorios/gerenciais/fiado-idade");
+	const [ordem, setOrdem] = useState<"total" | "antigo" | "nome">("total");
+	const linhas = useMemo(
+		() =>
+			[...(dados?.itens ?? [])].sort((a, b) =>
+				ordem === "nome" ? a.nome.localeCompare(b.nome) : ordem === "antigo" ? b.mais90 - a.mais90 || b.de61a90 - a.de61a90 || b.de31a60 - a.de31a60 : b.saldo_cent - a.saldo_cent,
+			),
+		[dados, ordem],
+	);
+	const t = dados?.totais;
+	const p = (v: number) => (t && t.total ? ` (${pct(Math.round((v / t.total) * 10000))})` : "");
+	const faixa = (k: "ate30" | "de31a60" | "de61a90" | "mais90", cor = "") => ({
+		tela: (r: ItemIdade) => (r[k] ? <span className={cor}>{brl(r[k])}</span> : <span className="text-slate-300">—</span>),
+		texto: (r: ItemIdade) => (r[k] ? brl(r[k]) : "—"),
+		csv: (r: ItemIdade) => reaisCsv(r[k]),
+		direita: true,
+	});
+	return (
+		<Moldura
+			me={me}
+			titulo="Idade da dívida do fiado"
+			arquivo="fiado-idade-da-divida"
+			filtroTexto="posição de agora"
+			filtros={
+				<select value={ordem} onChange={(e) => setOrdem(e.target.value as typeof ordem)} className={sel} aria-label="Ordem">
+					<option value="total">Maior dívida primeiro</option>
+					<option value="antigo">Dívida mais antiga primeiro</option>
+					<option value="nome">Nome</option>
+				</select>
+			}
+			resumo={t ? [["Até 30 dias", brl(t.ate30) + p(t.ate30)], ["31 a 60 dias", brl(t.de31a60) + p(t.de31a60)], ["61 a 90 dias", brl(t.de61a90) + p(t.de61a90)], ["Mais de 90 dias", brl(t.mais90) + p(t.mais90)]] : []}
+			avisos={[
+				...(t?.mais90 ? [`${brl(t.mais90)} estão em aberto há mais de 90 dias: quanto mais antiga a dívida, menor a chance de receber. Vale cobrar esses clientes primeiro.`] : []),
+				"Cada pagamento quita primeiro a compra mais antiga; a idade conta da data de cada compra ainda em aberto.",
+			]}
+			secoes={
+				dados
+					? [
+							{
+								colunas: [
+									{ titulo: "Cliente", tela: (r: ItemIdade) => <>{r.nome}{!r.ativo && <span className="ml-1 rounded bg-slate-200 px-1 text-xs">inativo</span>}</>, texto: (r: ItemIdade) => r.nome, csv: (r: ItemIdade) => r.nome },
+									{ titulo: "Telefone", tela: (r: ItemIdade) => (r.telefone ? telFmt(r.telefone) : ""), texto: (r: ItemIdade) => (r.telefone ? telFmt(r.telefone) : ""), csv: (r: ItemIdade) => r.telefone ?? "" },
+									{ titulo: "Até 30 dias", ...faixa("ate30") },
+									{ titulo: "31 a 60", ...faixa("de31a60", "text-amber-700") },
+									{ titulo: "61 a 90", ...faixa("de61a90", "text-orange-700") },
+									{ titulo: "Mais de 90", ...faixa("mais90", "font-semibold text-red-700") },
+									{ titulo: "Total", tela: (r: ItemIdade) => <b>{brl(r.saldo_cent)}</b>, texto: (r: ItemIdade) => brl(r.saldo_cent), csv: (r: ItemIdade) => reaisCsv(r.saldo_cent), direita: true },
+								],
+								linhas,
+								rodape: [`${linhas.length} cliente(s)`, "", brl(t!.ate30), brl(t!.de31a60), brl(t!.de61a90), brl(t!.mais90), brl(t!.total)],
+							} satisfies Secao<ItemIdade>,
+						]
+					: []
+			}
+			carregando={carregando}
+			erro={erro}
+		/>
+	);
+}
+
+// ---------- Melhores clientes ----------
+interface ItemMelhor { nome: string; telefone: string | null; compras: number; total: number; ticket: number; ultima: string; saldo_cent: number; participacaoBp: number }
+interface Melhores { itens: ItemMelhor[]; totais: { clientes: number; total: number; compras: number; vendasLoja: number } }
+
+function RelMelhores({ me }: { me: Me }) {
+	const [periodo, setPeriodo] = useState(periodoInicial);
+	const [ordem, setOrdem] = useState<"total" | "compras" | "ticket">("total");
+	const { dados, erro, carregando } = useRelatorio<Melhores>(`/relatorios/gerenciais/melhores-clientes?de=${periodo.de}&ate=${periodo.ate}`);
+	const linhas = useMemo(() => [...(dados?.itens ?? [])].sort((a, b) => b[ordem] - a[ordem]), [dados, ordem]);
+	const t = dados?.totais;
+	return (
+		<Moldura
+			me={me}
+			titulo="Melhores clientes"
+			arquivo="melhores-clientes"
+			filtroTexto={periodoTexto(periodo)}
+			filtros={
+				<>
+					<FiltroPeriodo periodo={periodo} onChange={setPeriodo} />
+					<select value={ordem} onChange={(e) => setOrdem(e.target.value as typeof ordem)} className={sel} aria-label="Ordem">
+						<option value="total">Quem gastou mais</option>
+						<option value="compras">Quem comprou mais vezes</option>
+						<option value="ticket">Maior ticket médio</option>
+					</select>
+				</>
+			}
+			resumo={
+				t
+					? [
+							["Comprado pelos clientes", brl(t.total)],
+							["Clientes", String(t.clientes)],
+							["Ticket médio", t.compras ? brl(Math.round(t.total / t.compras)) : "—"],
+							["Das vendas da loja", t.vendasLoja ? pct(Math.round((t.total / t.vendasLoja) * 10000)) : "—"],
+						]
+					: []
+			}
+			avisos={["Entram só as vendas com o cliente identificado: no fiado ou com o cliente escolhido no caixa. Vendas canceladas ficam fora."]}
+			secoes={
+				dados
+					? [
+							{
+								colunas: [
+									{ titulo: "#", tela: (r: ItemMelhor) => linhas.indexOf(r) + 1, csv: (r: ItemMelhor) => linhas.indexOf(r) + 1, direita: true },
+									{ titulo: "Cliente", tela: (r: ItemMelhor) => r.nome, csv: (r: ItemMelhor) => r.nome },
+									{ titulo: "Telefone", tela: (r: ItemMelhor) => (r.telefone ? telFmt(r.telefone) : ""), texto: (r: ItemMelhor) => (r.telefone ? telFmt(r.telefone) : ""), csv: (r: ItemMelhor) => r.telefone ?? "" },
+									{ titulo: "Compras", tela: (r: ItemMelhor) => r.compras, csv: (r: ItemMelhor) => r.compras, direita: true },
+									{ titulo: "Total comprado", tela: (r: ItemMelhor) => <b>{brl(r.total)}</b>, texto: (r: ItemMelhor) => brl(r.total), csv: (r: ItemMelhor) => reaisCsv(r.total), direita: true },
+									{ titulo: "Ticket médio", tela: (r: ItemMelhor) => brl(r.ticket), texto: (r: ItemMelhor) => brl(r.ticket), csv: (r: ItemMelhor) => reaisCsv(r.ticket), direita: true },
+									{ titulo: "% do total", tela: (r: ItemMelhor) => pct(r.participacaoBp), texto: (r: ItemMelhor) => pct(r.participacaoBp), csv: (r: ItemMelhor) => (r.participacaoBp / 100).toFixed(2).replace(".", ","), direita: true },
+									{ titulo: "Última compra", tela: (r: ItemMelhor) => dataFmt(r.ultima), texto: (r: ItemMelhor) => dataFmt(r.ultima), csv: (r: ItemMelhor) => dataFmt(r.ultima), direita: true },
+									{ titulo: "Deve no fiado", tela: (r: ItemMelhor) => (r.saldo_cent > 0 ? <span className="text-amber-700">{brl(r.saldo_cent)}</span> : ""), texto: (r: ItemMelhor) => (r.saldo_cent > 0 ? brl(r.saldo_cent) : ""), csv: (r: ItemMelhor) => reaisCsv(r.saldo_cent || null), direita: true },
+								],
+								linhas,
+								rodape: ["", `${linhas.length} cliente(s)`, "", String(t!.compras), brl(t!.total), "", "", "", ""],
+							} satisfies Secao<ItemMelhor>,
+						]
+					: []
+			}
+			carregando={carregando}
+			erro={erro}
+		/>
+	);
+}
+
+// ---------- Clientes sumidos ----------
+interface ItemSumido { nome: string; telefone: string | null; compras: number; total: number; ticket: number; porMes: number; ultima: string; dias: number | null; saldo_cent: number }
+interface Sumidos { itens: ItemSumido[]; totais: { clientes: number; total: number } }
+
+function RelSumidos({ me }: { me: Me }) {
+	const [dias, setDias] = useState(45);
+	const [minimo, setMinimo] = useState(3);
+	const { dados, erro, carregando } = useRelatorio<Sumidos>(`/relatorios/gerenciais/sumidos?dias=${dias}&minimo=${minimo}`);
+	const t = dados?.totais;
+	const loja = me.tenant.nome_fantasia || me.tenant.razao_social;
+	const convite = (r: ItemSumido) =>
+		`Olá, ${r.nome.trim().split(/\s+/)[0]}! Aqui é da ${loja}. Faz um tempinho que você não aparece por aqui e sentimos sua falta. Passa aqui pra ver as novidades!`;
+	return (
+		<Moldura
+			me={me}
+			titulo="Clientes sumidos"
+			arquivo="clientes-sumidos"
+			filtroTexto={`sem comprar há mais de ${dias} dias · pelo menos ${minimo} compras`}
+			filtros={
+				<>
+					<SelDias rotulo="Sem comprar há mais de" valor={dias} opcoes={[30, 45, 60, 90, 180]} onChange={setDias} />
+					<label className="text-sm text-slate-600">
+						Com pelo menos{" "}
+						<select value={minimo} onChange={(e) => setMinimo(Number(e.target.value))} className={sel}>
+							{[2, 3, 5, 10].map((n) => (
+								<option key={n} value={n}>
+									{n} compras
+								</option>
+							))}
+						</select>
+					</label>
+				</>
+			}
+			resumo={t ? [["Clientes sumidos", String(t.clientes)], ["Já gastaram na loja", brl(t.total)]] : []}
+			avisos={["Entram só as vendas com o cliente identificado (fiado ou cliente escolhido no caixa). O botão WhatsApp abre uma mensagem de convite pronta, que você pode mudar antes de enviar."]}
+			secoes={
+				dados
+					? [
+							{
+								colunas: [
+									{ titulo: "Cliente", tela: (r: ItemSumido) => r.nome, csv: (r: ItemSumido) => r.nome },
+									{
+										titulo: "Telefone",
+										tela: (r: ItemSumido) =>
+											r.telefone ? (
+												<a href={linkWhatsApp(r.telefone, convite(r))} target="_blank" rel="noreferrer" className="whitespace-nowrap font-medium text-emerald-700 hover:underline" title="Chamar no WhatsApp">
+													{telFmt(r.telefone)} · WhatsApp
+												</a>
+											) : (
+												""
+											),
+										texto: (r: ItemSumido) => (r.telefone ? telFmt(r.telefone) : ""),
+										csv: (r: ItemSumido) => r.telefone ?? "",
+									},
+									{ titulo: "Última compra", tela: (r: ItemSumido) => dataFmt(r.ultima), texto: (r: ItemSumido) => dataFmt(r.ultima), csv: (r: ItemSumido) => dataFmt(r.ultima), direita: true },
+									{ titulo: "Dias sumido", tela: (r: ItemSumido) => <b className={(r.dias ?? 0) > 90 ? "text-red-700" : "text-amber-700"}>{r.dias}</b>, texto: (r: ItemSumido) => String(r.dias ?? ""), csv: (r: ItemSumido) => r.dias, direita: true },
+									{ titulo: "Compras", tela: (r: ItemSumido) => r.compras, csv: (r: ItemSumido) => r.compras, direita: true },
+									{ titulo: "Por mês", tela: (r: ItemSumido) => r.porMes.toLocaleString("pt-BR"), csv: (r: ItemSumido) => String(r.porMes).replace(".", ","), direita: true },
+									{ titulo: "Total gasto", tela: (r: ItemSumido) => brl(r.total), texto: (r: ItemSumido) => brl(r.total), csv: (r: ItemSumido) => reaisCsv(r.total), direita: true },
+									{ titulo: "Ticket médio", tela: (r: ItemSumido) => brl(r.ticket), texto: (r: ItemSumido) => brl(r.ticket), csv: (r: ItemSumido) => reaisCsv(r.ticket), direita: true },
+									{ titulo: "Deve no fiado", tela: (r: ItemSumido) => (r.saldo_cent > 0 ? <span className="text-amber-700">{brl(r.saldo_cent)}</span> : ""), texto: (r: ItemSumido) => (r.saldo_cent > 0 ? brl(r.saldo_cent) : ""), csv: (r: ItemSumido) => reaisCsv(r.saldo_cent || null), direita: true },
+								],
+								linhas: dados.itens,
+								rodape: [`${dados.itens.length} cliente(s)`, "", "", "", "", "", brl(t!.total), "", ""],
+							} satisfies Secao<ItemSumido>,
 						]
 					: []
 			}
@@ -543,16 +889,23 @@ export default function RelatoriosGerenciais({ me }: { me: Me }) {
 
 	return (
 		<div className="space-y-3">
-			<div className="flex flex-wrap gap-2">
-				{RELATORIOS.map((r) => (
-					<button
-						key={r.id}
-						onClick={() => setRel(r.id)}
-						title={r.descricao}
-						className={`rounded-xl px-3 py-2 text-sm font-medium shadow-sm ring-1 ${rel === r.id ? "bg-slate-900 text-white ring-slate-900" : "bg-white text-slate-700 ring-slate-200 hover:ring-slate-300"}`}
-					>
-						{r.titulo}
-					</button>
+			<div className="flex flex-wrap gap-x-5 gap-y-2">
+				{[...new Set(RELATORIOS.map((r) => r.grupo))].map((g) => (
+					<div key={g}>
+						<div className="mb-1 text-xs font-semibold uppercase tracking-wider text-slate-400">{g}</div>
+						<div className="flex flex-wrap gap-2">
+							{RELATORIOS.filter((r) => r.grupo === g).map((r) => (
+								<button
+									key={r.id}
+									onClick={() => setRel(r.id)}
+									title={r.descricao}
+									className={`rounded-xl px-3 py-2 text-sm font-medium shadow-sm ring-1 ${rel === r.id ? "bg-slate-900 text-white ring-slate-900" : "bg-white text-slate-700 ring-slate-200 hover:ring-slate-300"}`}
+								>
+									{r.titulo}
+								</button>
+							))}
+						</div>
+					</div>
 				))}
 			</div>
 			<p className="text-sm text-slate-500">{RELATORIOS.find((r) => r.id === rel)!.descricao}</p>
@@ -565,6 +918,11 @@ export default function RelatoriosGerenciais({ me }: { me: Me }) {
 			{rel === "devedores" && <RelDevedores me={me} />}
 			{rel === "repor" && <RelRepor me={me} />}
 			{rel === "lucro" && <RelLucro me={me} />}
+			{rel === "parados" && <RelParados me={me} />}
+			{rel === "abc" && <RelAbc me={me} />}
+			{rel === "idade" && <RelIdade me={me} />}
+			{rel === "melhores" && <RelMelhores me={me} />}
+			{rel === "sumidos" && <RelSumidos me={me} />}
 		</div>
 	);
 }
