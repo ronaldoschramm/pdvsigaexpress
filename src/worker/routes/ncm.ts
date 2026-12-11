@@ -96,12 +96,18 @@ export const adminNcmRoutes = new Hono<AppEnv>()
 	.post("/atualizar", async (c) => {
 		let json: unknown;
 		try {
-			const r = await fetch(NCM_URL, { headers: { Accept: "application/json", "User-Agent": "Mozilla/5.0 (PDV SigaExpress; tabela NCM)" } });
+			// o Siscomex às vezes não responde a servidores fora do Brasil: sem limite, o botão ficaria girando para sempre
+			const r = await fetch(NCM_URL, {
+				headers: { Accept: "application/json", "User-Agent": "Mozilla/5.0 (PDV SigaExpress; tabela NCM)" },
+				signal: AbortSignal.timeout(30_000),
+			});
 			if (!r.ok) throw new Error(`o Siscomex respondeu ${r.status}`);
 			json = await r.json();
 		} catch (e) {
+			const motivo = (e as Error).name === "TimeoutError" ? "o Siscomex não respondeu em 30 segundos" : (e as Error).message;
+			console.error("ncm: download do Siscomex falhou:", motivo);
 			throw new HTTPException(502, {
-				message: `Não foi possível baixar a tabela do Siscomex (${(e as Error).message}). Baixe o arquivo pelo link "arquivo oficial" e use "Enviar arquivo".`,
+				message: `Não foi possível baixar a tabela do Siscomex (${motivo}). Clique em "baixar arquivo oficial" (vai para a pasta Downloads) e depois em "Enviar arquivo .json".`,
 			});
 		}
 		return c.json(await carregar(c.env.DB, json, "SISCOMEX", c.get("auth").nome));

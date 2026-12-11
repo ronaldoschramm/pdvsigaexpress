@@ -12,6 +12,12 @@ export default function AdminNcm() {
 	const [ocupado, setOcupado] = useState(false);
 	const [msg, setMsg] = useState<{ ok: boolean; texto: string } | null>(null);
 	const arquivo = useRef<HTMLInputElement>(null);
+	const aviso = useRef<HTMLDivElement>(null);
+
+	// a mensagem fica logo acima dos botões e sempre à vista (antes ficava abaixo da área visível)
+	useEffect(() => {
+		if (msg || ocupado) aviso.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+	}, [msg, ocupado]);
 
 	const carregar = () =>
 		api<{ meta: Meta | null; fonte: string }>("/admin/ncm").then((r) => {
@@ -71,6 +77,10 @@ export default function AdminNcm() {
 					</>
 				)}
 			</div>
+			<div ref={aviso}>
+				{ocupado && <p className="rounded-lg bg-sky-50 p-3 text-sm text-sky-900">Atualizando a tabela NCM… pode levar até 1 minuto. Não feche esta tela.</p>}
+				{msg && <p className={`whitespace-pre-line rounded-lg p-3 text-sm font-medium ${msg.ok ? "bg-emerald-50 text-emerald-800" : "bg-red-50 text-red-800"}`}>{msg.ok ? "✓ " : "✗ "}{msg.texto}</p>}
+			</div>
 			<div className="flex flex-wrap items-center gap-2">
 				<button type="button" disabled={ocupado} onClick={doSiscomex} className="rounded-lg bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-500 disabled:opacity-50">
 					{ocupado ? "Atualizando… (pode levar até 1 minuto)" : "Atualizar tabela NCM agora"}
@@ -80,15 +90,14 @@ export default function AdminNcm() {
 					<input ref={arquivo} type="file" accept=".json,application/json" className="sr-only" onChange={(e) => void doArquivo(e.target.files?.[0])} />
 				</label>
 				{fonte && (
-					<a href={fonte} target="_blank" rel="noreferrer" className="text-sm text-slate-500 underline hover:text-slate-800">
-						arquivo oficial
+					<a href={fonte} target="_blank" rel="noreferrer" className="text-sm text-slate-500 underline hover:text-slate-800" title="O arquivo é baixado direto para a pasta Downloads">
+						baixar arquivo oficial (vai para a pasta Downloads)
 					</a>
 				)}
 			</div>
 			<p className="text-xs text-slate-500">
-				Se o botão não conseguir falar com o Siscomex, baixe o arquivo oficial no link acima e use "Enviar arquivo .json". Os produtos já cadastrados não mudam; um NCM que saiu da tabela passa a ser recusado quando o produto for salvo de novo.
+				Se o botão não conseguir falar com o Siscomex: clique em "baixar arquivo oficial" (o arquivo .json vai para a pasta Downloads, sem abrir nada na tela) e depois use "Enviar arquivo .json" escolhendo esse arquivo. Os produtos já cadastrados não mudam; um NCM que saiu da tabela passa a ser recusado quando o produto for salvo de novo.
 			</p>
-			{msg && <p className={`whitespace-pre-line rounded-lg p-3 text-sm ${msg.ok ? "bg-emerald-50 text-emerald-800" : "bg-red-50 text-red-800"}`}>{msg.texto}</p>}
 		</section>
 	);
 }
