@@ -52,6 +52,18 @@ const TEXTO: Record<string, { titulo: string; itens: string[] }> = {
 			"Lista dos orçamentos em aberto, vencidos, vendidos e cancelados",
 		],
 	},
+	CARDAPIO: {
+		titulo: "Cardápio digital",
+		itens: [
+			"Para lanchonete, bar, pizzaria, açaí, padaria, restaurante e confeitaria",
+			"Cardápio no celular do cliente por QR Code na mesa ou link no Instagram e no WhatsApp",
+			"Fotos, categorias (Lanches, Bebidas...) e descrição de cada item",
+			"Preço sempre igual ao do caixa: mudou no PDV, mudou no cardápio",
+			"Promoções aparecem sozinhas; o que acabou no estoque fica como esgotado",
+			"Horário de funcionamento com \"aberto agora\" e botão para pedir pelo WhatsApp",
+			"QR Code pronto para imprimir",
+		],
+	},
 	USUARIOS: {
 		titulo: "Usuário adicional",
 		itens: [

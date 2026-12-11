@@ -957,7 +957,7 @@ ok((await C("/auth/me")).status === 401, "operador desativado perde a sessão na
 			const orig = r.json;
 			ok(r.status === 200 && orig.planos.length === 5 && orig.notaExtraCent === 69 && orig.planos[4].precoCent === 7900 && orig.planos[3].precoCent === 6900 && orig.planos[0].codigo === "GRATIS", "admin vê a tabela de planos (padrão)");
 			const compras0 = orig.adicionais?.find((a) => a.codigo === "COMPRAS");
-			ok(orig.adicionais?.length === 6 && orig.adicionais.find((a) => a.codigo === "USUARIOS")?.precoCent === 990 && compras0?.precoCent === 3900 && compras0.notasMes === 120 && orig.adicionais.find((a) => a.codigo === "ORCAMENTOS")?.notasMes === undefined, "admin vê os adicionais (preço, teste e franquia do Compras)");
+			ok(orig.adicionais?.length === 7 && orig.adicionais.find((a) => a.codigo === "CARDAPIO")?.precoCent === 1900 && orig.adicionais.find((a) => a.codigo === "USUARIOS")?.precoCent === 990 && compras0?.precoCent === 3900 && compras0.notasMes === 120 && orig.adicionais.find((a) => a.codigo === "ORCAMENTOS")?.notasMes === undefined, "admin vê os adicionais (preço, teste e franquia do Compras)");
 			ok((await F("/admin/planos")).status === 403, "gerente comum não vê nem altera os planos");
 			const cfg = (mod = {}) => ({
 				planos: Object.fromEntries(orig.planos.map((p) => [p.codigo, { nome: p.nome, precoCent: p.precoCent, usuarios: p.usuarios, nfceMes: p.nfceMes, descricao: p.descricao, ...(mod[p.codigo] ?? {}) }])),

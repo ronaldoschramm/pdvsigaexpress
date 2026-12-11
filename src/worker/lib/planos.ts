@@ -38,9 +38,9 @@ export interface ConfigModulo {
 	notasMes?: number;
 }
 
-export type CodigoModulo = "FINANCEIRO" | "NOTAS" | "OS" | "COMPRAS" | "COMANDAS" | "ORCAMENTOS" | "USUARIOS";
-export const CODIGOS_MODULO: CodigoModulo[] = ["FINANCEIRO", "NOTAS", "OS", "COMPRAS", "COMANDAS", "ORCAMENTOS", "USUARIOS"];
-export const NOME_MODULO: Record<CodigoModulo, string> = { FINANCEIRO: "Financeiro", NOTAS: "Notas fiscais (NF-e e NFS-e) e Ordem de serviço", OS: "Ordem de serviço", COMPRAS: "Compras", COMANDAS: "Mesas e comandas", ORCAMENTOS: "Orçamentos", USUARIOS: "Usuário adicional" };
+export type CodigoModulo = "FINANCEIRO" | "NOTAS" | "OS" | "COMPRAS" | "COMANDAS" | "ORCAMENTOS" | "USUARIOS" | "CARDAPIO";
+export const CODIGOS_MODULO: CodigoModulo[] = ["FINANCEIRO", "NOTAS", "OS", "COMPRAS", "COMANDAS", "ORCAMENTOS", "USUARIOS", "CARDAPIO"];
+export const NOME_MODULO: Record<CodigoModulo, string> = { FINANCEIRO: "Financeiro", NOTAS: "Notas fiscais (NF-e e NFS-e) e Ordem de serviço", OS: "Ordem de serviço", COMPRAS: "Compras", COMANDAS: "Mesas e comandas", ORCAMENTOS: "Orçamentos", USUARIOS: "Usuário adicional", CARDAPIO: "Cardápio digital" };
 /** Usuário adicional: vendido por quantidade (cada um soma 1 ao limite de usuários do plano), em qualquer plano, sem teste grátis. */
 export const MODULO_USUARIOS: CodigoModulo = "USUARIOS";
 export const MAX_USUARIOS_ADICIONAIS = 50;
@@ -51,7 +51,7 @@ export const modulosDoPlano = (p: string | null | undefined): CodigoModulo[] => 
 export const planosComModulo = (m: CodigoModulo) => CODIGOS_PLANO.filter((p) => MODULOS_DO_PLANO[p]?.includes(m));
 
 /** Adicionais à venda. A Ordem de serviço vem no pacote de Notas (não é vendida separada; cortesias antigas de OS continuam valendo). */
-export const MODULOS_DISPONIVEIS: CodigoModulo[] = ["FINANCEIRO", "NOTAS", "COMPRAS", "COMANDAS", "ORCAMENTOS", "USUARIOS"];
+export const MODULOS_DISPONIVEIS: CodigoModulo[] = ["FINANCEIRO", "NOTAS", "COMPRAS", "COMANDAS", "CARDAPIO", "ORCAMENTOS", "USUARIOS"];
 
 export const PLANOS_PADRAO: TabelaPlanos = {
 	planos: {
@@ -77,6 +77,8 @@ export const PLANOS_PADRAO: TabelaPlanos = {
 		COMANDAS: { precoCent: 1900, testeDias: 7 },
 		/** Orçamento / pré-venda (depósitos, material de construção, autopeças…): finalizado no caixa com O + número. */
 		ORCAMENTOS: { precoCent: 900, testeDias: 7 },
+		/** Cardápio digital: página pública da loja com fotos, categorias e preços (Fase 1: só consulta). */
+		CARDAPIO: { precoCent: 1900, testeDias: 7 },
 		/** Preço de cada usuário a mais (quantidade em tenant_modulos.quantidade). Sem teste grátis. */
 		USUARIOS: { precoCent: 990, testeDias: 0 },
 	},

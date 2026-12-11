@@ -35,6 +35,7 @@ import { salesRoutes } from "./routes/sales";
 import { fiscalRoutes } from "./routes/fiscal";
 import { caixaRoutes } from "./routes/caixa";
 import { sincronizarTodas } from "./lib/grupo-cadastro";
+import { cardapioPublicoRoutes, cardapioRoutes, servirCardapio } from "./routes/cardapio";
 import { transferenciasRoutes } from "./routes/transferencias";
 import { grupoRoutes } from "./routes/grupo";
 import { relatoriosRoutes } from "./routes/relatorios";
@@ -89,6 +90,9 @@ app.get("/publico/planos", (c) => {
 	});
 });
 
+// Cardápio digital: fotos e logotipo da página pública /c/<slug> (sem login)
+app.route("/publico/cardapio", cardapioPublicoRoutes);
+
 // Tudo abaixo exige sessão e roda preso ao tenant da sessão.
 app.use("/*", requireAuth);
 
@@ -137,11 +141,14 @@ app.route("/caixa", caixaRoutes);
 app.route("/relatorios", relatoriosRoutes);
 app.route("/grupo", grupoRoutes);
 app.route("/transferencias", transferenciasRoutes);
+app.route("/cardapio", cardapioRoutes);
 
 const agoraCron = (c: ScheduledController) => new Date(c.scheduledTime);
 
 export default {
-	fetch: app.fetch,
+	/** /c/<slug>: página pública do cardápio (HTML do servidor); o resto é a API. */
+	fetch: (req: Request, env: Env, ctx: ExecutionContext) =>
+		new URL(req.url).pathname.startsWith("/c/") ? servirCardapio(req, env) : app.fetch(req, env, ctx),
 
 	/** Cron: reenvia vendas fiscais pendentes/processando de cada loja ao seu Durable Object. */
 	async scheduled(_ctrl, env, ctx) {

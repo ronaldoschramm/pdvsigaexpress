@@ -13,6 +13,7 @@ import Configuracoes from "./pages/Configuracoes";
 import { diasParaVencer } from "./pages/CadastroFiscal";
 import Operadores from "./pages/Operadores";
 import Relatorios from "./pages/Relatorios";
+import Cardapio from "./pages/Cardapio";
 import Estoque from "./pages/Estoque";
 import Clientes from "./pages/Clientes";
 import Orcamentos from "./pages/Orcamentos";
@@ -33,7 +34,7 @@ import Grupo from "./pages/Grupo";
 import TrocarLoja from "./components/TrocarLoja";
 import { lerFila, sincronizar } from "./lib/fila";
 
-type Tela = "painel" | "orcamentos" | "os" | "comandas" | "compras" | "pdv" | "produtos" | "estoque" | "clientes" | "operadores" | "relatorios" | "financeiro" | "notas" | "config" | "adicionais" | "lojas" | "planos" | "exportar" | "etiquetas" | "grupo";
+type Tela = "painel" | "orcamentos" | "os" | "comandas" | "compras" | "pdv" | "produtos" | "estoque" | "clientes" | "operadores" | "relatorios" | "financeiro" | "notas" | "config" | "adicionais" | "lojas" | "planos" | "exportar" | "etiquetas" | "grupo" | "cardapio";
 
 /** Páginas públicas (abrem sem login) e o link de nova senha do e-mail. */
 export default function App() {
@@ -230,6 +231,7 @@ function AppLogado() {
 							...(me.modulos?.includes("OS") ? [{ id: "os", rotulo: "Ordem de serviço", ativo: tela === "os", onClick: () => setTela("os") }] : []),
 							...(me.modulos?.includes("ORCAMENTOS") ? [{ id: "orcamentos", rotulo: "Orçamentos", ativo: tela === "orcamentos", onClick: () => setTela("orcamentos") }] : []),
 							...(me.modulos?.includes("COMANDAS") ? [{ id: "comandas", rotulo: "Mesas e comandas", ativo: tela === "comandas", onClick: () => setTela("comandas") }] : []),
+							...(gerente && me.modulos?.includes("CARDAPIO") ? [{ id: "cardapio", rotulo: "Cardápio digital", ativo: tela === "cardapio", onClick: () => setTela("cardapio") }] : []),
 							...(me.modulos?.includes("COMPRAS") ? [{ id: "compras", rotulo: "Compras", ativo: tela === "compras", onClick: () => setTela("compras") }] : []),
 						]}
 						rodape={gerente ? { rotulo: "Conhecer e contratar adicionais", onClick: () => setTela("adicionais") } : undefined}
@@ -323,6 +325,8 @@ function AppLogado() {
 					<Produtos modoCadastro={me.cadastroModo ?? "PROPRIO"} />
 				) : tela === "estoque" ? (
 					<Estoque grupo={!!me.grupo} temNotas={!!me.modulos?.includes("NOTAS")} />
+				) : tela === "cardapio" && me.modulos?.includes("CARDAPIO") ? (
+					<Cardapio />
 				) : tela === "orcamentos" && me.modulos?.includes("ORCAMENTOS") ? (
 					<Orcamentos me={me} />
 				) : tela === "clientes" ? (
