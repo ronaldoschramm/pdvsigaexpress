@@ -11,6 +11,18 @@ interface Item { codigo: string; descricao: string; caminho: string | null }
 interface DaLoja { ncm: string; exemplo: string; n: number }
 type Info = { codigo: string; descricao?: string; caminho?: string | null; valido: boolean | null };
 
+/** Lista flutuante presa ao campo: position fixed escapa do painel estreito (que corta o que passa da borda). */
+function posicaoLista(el: HTMLElement | null): React.CSSProperties {
+	if (!el) return {};
+	const r = el.getBoundingClientRect();
+	const largura = Math.min(576, window.innerWidth - 16);
+	const left = Math.max(8, Math.min(r.left, window.innerWidth - largura - 8));
+	const embaixo = window.innerHeight - r.bottom;
+	return embaixo >= 260 || embaixo >= r.top
+		? { position: "fixed", left, top: r.bottom + 4, width: largura, maxHeight: Math.max(160, embaixo - 16) }
+		: { position: "fixed", left, bottom: window.innerHeight - r.top + 4, width: largura, maxHeight: Math.max(160, r.top - 16) };
+}
+
 const fmt = (c: string) => (c.length === 8 ? `${c.slice(0, 4)}.${c.slice(4, 6)}.${c.slice(6)}` : c);
 
 export default function CampoNcm({
@@ -32,6 +44,11 @@ export default function CampoNcm({
 	const campo = useRef<HTMLInputElement>(null);
 
 	const ehCodigo = /^\d{8}$/.test(valor);
+
+	// avisa o formulário (o CampoCest escuta para sugerir os CEST do NCM novo)
+	useEffect(() => {
+		campo.current?.form?.dispatchEvent(new Event("ncm-mudou"));
+	}, [valor]);
 
 	// código completo: confere na tabela e mostra a descrição embaixo
 	useEffect(() => {
@@ -78,8 +95,16 @@ export default function CampoNcm({
 		const fora = (e: MouseEvent) => {
 			if (caixa.current && !caixa.current.contains(e.target as Node)) setAberto(false);
 		};
+		// a lista flutua (position fixed): se a tela rolar, fecha em vez de ficar solta
+		const rolou = (e: Event) => {
+			if (caixa.current && !caixa.current.contains(e.target as Node)) setAberto(false);
+		};
 		document.addEventListener("mousedown", fora);
-		return () => document.removeEventListener("mousedown", fora);
+		window.addEventListener("scroll", rolou, true);
+		return () => {
+			document.removeEventListener("mousedown", fora);
+			window.removeEventListener("scroll", rolou, true);
+		};
 	}, [aberto]);
 
 	function digitar(v: string) {
@@ -94,8 +119,10 @@ export default function CampoNcm({
 		if (readOnly) return;
 		if (!valor) {
 			const desc = (campo.current?.form?.elements.namedItem(campoDescricao) as HTMLInputElement | null)?.value?.trim() ?? "";
-			// as duas primeiras palavras da descrição costumam bastar ("Coca-Cola lata 350ml" → "coca cola")
-			if (desc) setTermo(desc.split(/\s+/).slice(0, 2).join(" "));
+			// a primeira palavra da descrição é o tipo do produto ("Cerveja lata 350ml" → "Cerveja");
+			// as outras (embalagem, medida) quase nunca aparecem na tabela oficial
+			const palavra = desc.split(/\s+/).find((p) => p.replace(/[^\p{L}]/gu, "").length >= 3);
+			if (palavra) setTermo(palavra);
 		}
 		setAberto(true);
 	}
@@ -151,7 +178,7 @@ export default function CampoNcm({
 				</p>
 			)}
 			{aberto && !readOnly && termo.trim().length >= 2 && !/^\d{8}$/.test(termo.trim()) && (
-				<div className="absolute left-0 top-full z-50 mt-1 max-h-80 w-[min(36rem,90vw)] overflow-y-auto rounded-xl bg-white text-left shadow-xl ring-1 ring-slate-200">
+				<div style={posicaoLista(campo.current)} className="z-50 overflow-y-auto rounded-xl bg-white text-left shadow-xl ring-1 ring-slate-200">
 					{!carregada ? (
 						<p className="p-3 text-sm text-slate-500">A tabela NCM ainda não foi carregada pela administração. Digite os 8 dígitos do código.</p>
 					) : buscando && !opcoes.length ? (

@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import AdminNcm from "../components/AdminNcm";
+import AdminCest from "../components/AdminCest";
 import { api, brl, parseCent } from "../lib/api";
 
 interface PlanoCfg { codigo: string; nome: string; precoCent: number; usuarios: number; nfceMes: number; descricao: string }
@@ -236,6 +237,9 @@ export default function AdminPlanos() {
 			</form>
 			<div className="mt-4">
 				<AdminNcm />
+			</div>
+			<div className="mt-4">
+				<AdminCest />
 			</div>
 		</div>
 	);

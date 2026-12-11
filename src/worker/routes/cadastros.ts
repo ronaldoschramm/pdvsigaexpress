@@ -1,5 +1,7 @@
 import { MSG_GRATIS_PRODUCAO, MSG_TESTE_PRODUCAO } from "../lib/cota-nfce";
 import { exigirNcmValido, mensagemNcmInvalido, ncmInvalidos } from "./ncm";
+import { exigirCestValido } from "./cest";
+import { problemaCest } from "../lib/cest";
 import { Hono } from "hono";
 import type { TenantDb } from "../lib/tenant-db";
 import { limiteUsuarios, planoDe, tabelaPlanos } from "../lib/planos";
@@ -168,6 +170,7 @@ export const productRoutes = new Hono<AppEnv>()
 			.parse(await c.req.json());
 		await semCriarNaFilial(c);
 		await exigirNcmValido(c.env.DB, p.ncm);
+		await exigirCestValido(c.env.DB, p.ncm, p.cest);
 		const id = uuid();
 		const tdb = c.get("tdb");
 		const temEstoque = p.estoqueInicialMilesimos !== undefined && p.estoqueInicialMilesimos !== null;
@@ -231,6 +234,11 @@ export const productRoutes = new Hono<AppEnv>()
 				erros.push({ indice, erro: mensagemNcmInvalido([p.ncm]) });
 				continue;
 			}
+			const cestRuim = await problemaCest(c.env.DB, p.ncm, p.cest);
+			if (cestRuim) {
+				erros.push({ indice, erro: cestRuim });
+				continue;
+			}
 			const idEan = (p.ean && porEan.get(p.ean)) || null;
 			const idCodigo = (p.codigo && porCodigo.get(p.codigo)) || null;
 			if (idEan && idCodigo && idEan !== idCodigo) {
@@ -291,6 +299,7 @@ export const productRoutes = new Hono<AppEnv>()
 			.extend({ tamanhos: listaGrade(30, "Tamanho"), cores: listaGrade(30, "Cor"), variantes: z.array(varianteNova).max(200).default([]) })
 			.parse(await c.req.json());
 		await exigirNcmValido(c.env.DB, b.ncm);
+		await exigirCestValido(c.env.DB, b.ncm, b.cest);
 		if (!b.tamanhos.length && !b.cores.length) throw new HTTPException(400, { message: "Informe os tamanhos, as cores ou os dois" });
 		await semCriarNaFilial(c);
 		const gradeId = uuid();
@@ -336,6 +345,7 @@ export const productRoutes = new Hono<AppEnv>()
 			})
 			.parse(await c.req.json());
 		await exigirNcmValido(c.env.DB, b.ncm);
+		await exigirCestValido(c.env.DB, b.ncm, b.cest);
 		const tdb = c.get("tdb");
 		const gradeId = c.req.param("gradeId");
 		const modoG = await vindoDaMatriz(c, "grade_id = ?2", gradeId);
@@ -368,7 +378,10 @@ export const productRoutes = new Hono<AppEnv>()
 	.put("/:id", requireGerente, async (c) => {
 		const p = productSchema.parse(await c.req.json());
 		const modo = await vindoDaMatriz(c, "id = ?2", c.req.param("id"));
-		if (modo !== "MISTO") await exigirNcmValido(c.env.DB, p.ncm);
+		if (modo !== "MISTO") {
+			await exigirNcmValido(c.env.DB, p.ncm);
+			await exigirCestValido(c.env.DB, p.ncm, p.cest);
+		}
 		if (modo === "RECEBE") throw new HTTPException(409, { message: "Este produto vem da matriz e só muda lá. O estoque desta loja você ajusta em Estoque." });
 		if (modo === "MISTO") {
 			// misto: só o preço é desta loja; o resto continua vindo da matriz
