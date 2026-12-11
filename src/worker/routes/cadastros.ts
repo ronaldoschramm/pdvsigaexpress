@@ -426,14 +426,6 @@ export const productRoutes = new Hono<AppEnv>()
 		return c.json({ ok: true });
 	});
 
-export const fiscalProfileRoutes = new Hono<AppEnv>().get("/", async (c) =>
-	c.json({
-		profiles: await c
-			.get("tdb")
-			.all("SELECT id, nome, cfop, csosn_cst, origem, pis_cofins_cst, cest_padrao, padrao FROM fiscal_profiles WHERE tenant_id = ?1 ORDER BY padrao DESC, nome"),
-	}),
-);
-
 const pin = z.string().regex(/^\d{4,6}$/, "PIN de 4 a 6 números");
 const userSchema = z.object({
 	nome: z.string().trim().min(2, "Informe o nome").max(60),

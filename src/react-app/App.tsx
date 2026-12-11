@@ -32,10 +32,11 @@ import TelaCozinha from "./pages/TelaCozinha";
 import TrocarOperador from "./components/TrocarOperador";
 import Grupo from "./pages/Grupo";
 import Suporte from "./pages/Suporte";
+import PerfisFiscais from "./pages/PerfisFiscais";
 import TrocarLoja from "./components/TrocarLoja";
 import { lerFila, sincronizar } from "./lib/fila";
 
-type Tela = "painel" | "orcamentos" | "os" | "comandas" | "compras" | "pdv" | "produtos" | "estoque" | "clientes" | "operadores" | "relatorios" | "financeiro" | "notas" | "config" | "adicionais" | "lojas" | "planos" | "exportar" | "etiquetas" | "grupo" | "cardapio" | "suporte";
+type Tela = "painel" | "orcamentos" | "os" | "comandas" | "compras" | "pdv" | "produtos" | "estoque" | "clientes" | "operadores" | "relatorios" | "financeiro" | "notas" | "config" | "adicionais" | "lojas" | "planos" | "exportar" | "etiquetas" | "grupo" | "cardapio" | "suporte" | "perfis";
 
 /** Páginas públicas (abrem sem login) e o link de nova senha do e-mail. */
 export default function App() {
@@ -250,7 +251,7 @@ function AppLogado() {
 						<div className="text-[11px] capitalize text-slate-500">{me.user.papel.toLowerCase()}</div>
 					</div>
 					<MenuEngrenagem
-						ativo={tela === "operadores" || tela === "config" || tela === "adicionais" || tela === "exportar" || tela === "etiquetas" || tela === "grupo" || tela === "suporte"}
+						ativo={tela === "operadores" || tela === "config" || tela === "adicionais" || tela === "exportar" || tela === "etiquetas" || tela === "grupo" || tela === "suporte" || tela === "perfis"}
 						itens={[
 							...(me.user.papel === "GERENTE" ? [{ rotulo: "Operadores", ativo: tela === "operadores", onClick: () => setTela("operadores") }] : []),
 							{ rotulo: "Trocar operador (F12)", dica: "Outra pessoa vai assumir o caixa. Atalho: F12", destaque: true, onClick: () => setTrocando(true) },
@@ -259,6 +260,7 @@ function AppLogado() {
 							...(me.user.papel === "GERENTE" ? [{ rotulo: "Filiais e grupo de lojas", dica: "Juntar lojas num grupo (grátis): trocar de loja sem novo login e ver a rede somada", ativo: tela === "grupo", onClick: () => setTela("grupo") }] : []),
 							...(me.user.papel === "GERENTE" ? [{ rotulo: "Etiquetas", dica: "Etiquetas de gôndola e de código de barras", ativo: tela === "etiquetas", onClick: () => setTela("etiquetas") }] : []),
 							...(me.user.papel === "GERENTE" ? [{ rotulo: "Exportar dados", dica: "Planilhas para o Excel e \"baixar todos os meus dados\" (.zip)", ativo: tela === "exportar", onClick: () => setTela("exportar") }] : []),
+							...(me.user.papel === "GERENTE" ? [{ rotulo: "Perfis fiscais", dica: "CFOP, CSOSN/CST, origem e PIS/COFINS que os produtos usam", ativo: tela === "perfis", onClick: () => setTela("perfis") }] : []),
 							...(me.user.papel === "GERENTE" ? [{ rotulo: "Configurações", ativo: tela === "config", onClick: () => setTela("config") }] : []),
 							{ rotulo: "Suporte técnico", dica: "Abrir um chamado e acompanhar a resposta da Sigacerto (com número de atendimento)", ativo: tela === "suporte", onClick: () => setTela("suporte") },
 						]}
@@ -349,6 +351,8 @@ function AppLogado() {
 					<Notas key={nfeAbrir ?? ""} abrir={nfeAbrir} temFinanceiro={!!me.modulos?.includes("FINANCEIRO")} />
 				) : tela === "suporte" ? (
 					<Suporte me={me} />
+				) : tela === "perfis" && me.user.papel === "GERENTE" ? (
+					<PerfisFiscais />
 				) : tela === "etiquetas" ? (
 					<Etiquetas me={me} />
 				) : tela === "exportar" ? (
