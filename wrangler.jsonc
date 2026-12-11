@@ -36,7 +36,12 @@
 		"ASAAS_URL": "https://api.asaas.com/v3",
 		"EMAIL_FROM": "naoresponda@sigacerto.com.br",
 		// Suporte técnico: chamados vão para o CRM (secret SUPORTE_CRM_TOKEN = SUPPORT_INTEGRATION_TOKEN do CRM)
-		"SUPORTE_CRM_URL": "https://crm.sigacerto.com.br"
+		"SUPORTE_CRM_URL": "https://crm.sigacerto.com.br",
+		// Assistente de IA do suporte (planos de R$ 29 ou mais): projeto bot/sigagacerto_chatbot_livre.
+		// Secret SUPORTE_CHATBOT_SECRET = PDV_SUPORTE_SECRET do chatbot (mesmo valor nos dois).
+		"SUPORTE_CHATBOT_URL": "https://sigacerto-chatbot-livre.pages.dev",
+		// Caixa que recebe os chamados por e-mail (planos pagos)
+		"SUPORTE_EMAIL": "contato@sigacerto.com.br"
 	}
 	// Secrets (wrangler secret put / .dev.vars):
 	//   SECRETS_KEY   base64 de 32 bytes (AES-GCM)
