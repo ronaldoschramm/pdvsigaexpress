@@ -2,9 +2,33 @@ import { useEffect, useState } from "react";
 import { api, brl, type SituacaoCobranca } from "../lib/api";
 import NotasAvulsas from "../components/NotasAvulsas";
 
-export interface Plano { codigo: string; nome: string; precoCent: number; usuarios: number; nfceMes: number; descricao: string; inclui?: string[] }
+export interface Plano { codigo: string; nome: string; precoCent: number; usuarios: number; nfceMes: number; descricao: string; inclui?: string[]; relatoriosGerenciais?: boolean }
 
 const NOME_INCLUSO: Record<string, string> = { FINANCEIRO: "Financeiro", NOTAS: "Notas (NF-e, NFS-e e OS)", COMPRAS: "Compras" };
+/** Os relatórios gerenciais (Relatórios › Gerenciais), liberados por plano em Administração › Planos. */
+const RELATORIOS_GERENCIAIS: [string, string][] = [
+	["Estoque valorizado", "quanto vale o estoque a custo e a preço de venda"],
+	["Kardex do produto", "cada entrada e saída, com o saldo depois de cada uma"],
+	["Produtos para repor", "lista de compras pela média de vendas"],
+	["Produtos parados", "o que não vende há 30, 60, 90 dias ou mais"],
+	["Curva ABC", "os produtos que fazem 80% do faturamento"],
+	["Devedores do fiado", "quem deve, quanto e desde quando"],
+	["Idade da dívida", "fiado separado em até 30, 60, 90 e mais de 90 dias"],
+	["Melhores clientes", "quem mais compra, com ticket médio"],
+	["Clientes sumidos", "quem parou de comprar, com convite pelo WhatsApp"],
+	["Lucro bruto", "lucro e margem por produto e por categoria"],
+];
+
+/** "a partir do Plano MEI Básico" quando todos os planos acima do mais barato com relatórios também têm; senão, a lista. */
+function planosComRelatorios(planos: Plano[]): string {
+	const com = planos.filter((p) => p.relatoriosGerenciais);
+	const min = Math.min(...com.map((p) => p.precoCent));
+	const contiguo = planos.every((p) => (p.precoCent >= min) === !!p.relatoriosGerenciais);
+	if (contiguo) return `a partir do ${com.find((p) => p.precoCent === min)!.nome}`;
+	const nomes = com.map((p) => p.nome);
+	return `no${nomes.length > 1 ? "s planos" : ""} ${nomes.length > 1 ? nomes.slice(0, -1).join(", ") + " e " + nomes[nomes.length - 1] : nomes[0]}`;
+}
+
 /** Funções que vêm em todos os planos (o que muda entre eles é usuários e notas fiscais por mês). */
 const EM_TODOS = [
 	"Caixa (PDV) rápido pelo teclado: dinheiro, Pix, débito, crédito e fiado",
@@ -208,6 +232,11 @@ export default function PlanoLoja({ onMudou }: { onMudou?: () => void }) {
 							<li>✓ {p.nfceMes ? `${p.nfceMes} ${p.inclui?.length ? "notas fiscais (NFC-e, NF-e ou NFS-e)" : "NFC-e"} por mês` : "Sem NFC-e (só cupom gerencial e Treino)"}</li>
 							{p.nfceMes > 0 && <li>✓ Notas avulsas por Pix quando a franquia acabar</li>}
 							<li>✓ Caixa, estoque, clientes e relatórios (veja abaixo)</li>
+							{p.relatoriosGerenciais ? (
+								<li className="font-medium text-emerald-700">✓ {RELATORIOS_GERENCIAIS.length} relatórios gerenciais</li>
+							) : (
+								<li className="text-slate-400">✗ Sem relatórios gerenciais</li>
+							)}
 							{p.inclui?.length ? <li className="font-medium text-emerald-700">+ {listaInclusos(p.inclui)} incluídos</li> : null}
 							{p.descricao ? <li className="text-xs text-slate-500">{p.descricao}</li> : null}
 						</ul>
@@ -219,6 +248,21 @@ export default function PlanoLoja({ onMudou }: { onMudou?: () => void }) {
 					</div>
 				))}
 			</div>
+			{d.planos.some((p) => p.relatoriosGerenciais) && (
+				<details open className="rounded-xl bg-emerald-50/60 p-3 text-sm ring-1 ring-emerald-200">
+					<summary className="cursor-pointer font-semibold">
+						{RELATORIOS_GERENCIAIS.length} relatórios gerenciais, sem custo extra, {planosComRelatorios(d.planos)}
+					</summary>
+					<ul className="mt-2 grid gap-1 text-slate-600 sm:grid-cols-2">
+						{RELATORIOS_GERENCIAIS.map(([n, t]) => (
+							<li key={n}>
+								✓ <b className="font-medium text-slate-800">{n}</b>: {t}
+							</li>
+						))}
+					</ul>
+					<p className="mt-2 text-xs text-slate-500">Em Relatórios › Gerenciais, com impressão em PDF e planilha para o Excel. Só o gerente vê.</p>
+				</details>
+			)}
 			<details open className="rounded-xl bg-slate-50 p-3 text-sm ring-1 ring-slate-200">
 				<summary className="cursor-pointer font-semibold">O que vem em todos os planos</summary>
 				<ul className="mt-2 grid gap-1 text-slate-600 sm:grid-cols-2">
