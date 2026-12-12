@@ -3,6 +3,7 @@ import { api, brl, type Me } from "../lib/api";
 import { criarZip } from "../lib/zip";
 import { MatrizGrade } from "../components/Grade";
 import RelatoriosGerenciais from "./RelatoriosGerenciais";
+import { kardexPendente } from "../lib/kardex";
 
 interface Dados {
 	de: string; ate: string;
@@ -43,7 +44,7 @@ export default function Relatorios({ me }: { me: Me }) {
 	const [erro, setErro] = useState("");
 	/** Modelo com grade aberto na tabela de vendas por tamanho/cor. */
 	const [gradeAberta, setGradeAberta] = useState<string | null>(null);
-	const [aba, setAba] = useState<"vendas" | "gerenciais">("vendas");
+	const [aba, setAba] = useState<"vendas" | "gerenciais">(() => (kardexPendente() ? "gerenciais" : "vendas"));
 	const abas = (
 		<div className="flex w-fit rounded-xl bg-white p-1 shadow-sm ring-1 ring-slate-200" role="tablist">
 			{(

@@ -127,3 +127,24 @@ r = (await G("/relatorios/gerenciais/sumidos?dias=45&minimo=3")).json;
 ok(r.itens.length === 1 && r.itens[0].nome === "Maria" && r.itens[0].dias === 61 && r.itens[0].compras === 3, `sumidos: Maria, 3 compras, sumida há 61 dias (${JSON.stringify(r.itens)})`);
 r = (await G("/relatorios/gerenciais/sumidos?dias=90&minimo=3")).json;
 ok(r.itens.length === 0, "sumidos: ninguém sumido há mais de 90 dias");
+
+// ----- Kardex -----
+sql(`INSERT INTO stock_moves (id, tenant_id, product_id, tipo, qtd_milesimos, motivo, criado_em) VALUES
+ ('${T}-k1', '${T}', '${T}-a', 'COMPRA', 4000, 'NF-e 55 · Atacado', '${dias(20)}'),
+ ('${T}-k2', '${T}', '${T}-a', 'AJUSTE', -500, 'Inventário', '${dias(15)}');
+UPDATE products SET estoque_milesimos = estoque_milesimos + 3500 WHERE tenant_id = '${T}' AND id = '${T}-a';`);
+r = await G(`/relatorios/gerenciais/kardex/produtos?q=arr`);
+ok(r.json.produtos.length === 1 && r.json.produtos[0].id === `${T}-a`, `kardex: busca "arr" acha o arroz (${r.json.produtos.map((p) => p.descricao)})`);
+ok((await G(`/relatorios/gerenciais/kardex/produtos?q=Sem controle`)).json.produtos.length === 0, "kardex: produto sem controle e sem movimento fica fora da busca");
+await G(`/estoque/${T}-a/entrada`, { body: { qtdMilesimos: 2000, motivo: "Reposição" } });
+r = (await G(`/relatorios/gerenciais/kardex?produto=${T}-a&de=${de}&ate=${hoje}`)).json;
+// antes do período: 10 iniciais + 4 da compra − 0,5 do ajuste = 13,5; no período: 2 vendas (uma depois cancelada, mas cadastrada já cancelada) e a entrada de 2
+ok(r.saldoAnterior === 13500, `kardex: saldo anterior 13,5 (${r.saldoAnterior})`);
+ok(r.totais.entradas === 2000 && r.totais.saidas === 2000 && r.totais.saldoFinal === 13500, `kardex: entradas, saídas e saldo final (${JSON.stringify(r.totais)})`);
+ok(r.totais.saldoFinal === r.produto.estoque, "kardex: saldo final bate com o estoque de agora");
+const ent = r.movimentos.find((m) => m.tipo === "ENTRADA");
+ok(ent && ent.usuario === "Zé" && ent.documento === "Reposição" && ent.saldo === 13500, `kardex: entrada com usuário, motivo e saldo (${JSON.stringify(ent)})`);
+ok(r.movimentos.filter((m) => m.tipo === "VENDA").every((m) => m.documento === "Cupom gerencial"), "kardex: venda sem NFC-e aparece como cupom gerencial");
+r = (await G(`/relatorios/gerenciais/kardex?produto=${T}-a&de=${new Date(Date.now() - 3 * 3600e3 - 30 * 864e5).toISOString().slice(0, 10)}&ate=${hoje}`)).json;
+ok(r.saldoAnterior === 10000 && r.movimentos.length === 5 && r.movimentos[1].saldo === 13500, `kardex 30 dias: começa em 10 e passa por compra e ajuste (${r.movimentos.map((m) => m.tipo + ":" + m.saldo)})`);
+ok((await G(`/relatorios/gerenciais/kardex?produto=nao-existe&de=${de}&ate=${hoje}`)).status === 404, "kardex: produto de outra loja ou inexistente dá 404");

@@ -1,3 +1,4 @@
+import { CHAVE_KARDEX, kardexPendente } from "../lib/kardex";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, brl, type Me } from "../lib/api";
 import { telFmt } from "../lib/clientes";
@@ -9,9 +10,10 @@ import { linkWhatsApp } from "../lib/cobranca-fiado";
  * Liberados pelo plano (Administração › Planos › Relatórios gerenciais).
  */
 
-type Id = "estoque" | "repor" | "parados" | "abc" | "devedores" | "idade" | "melhores" | "sumidos" | "lucro";
+type Id = "estoque" | "kardex" | "repor" | "parados" | "abc" | "devedores" | "idade" | "melhores" | "sumidos" | "lucro";
 const RELATORIOS: { id: Id; grupo: string; titulo: string; descricao: string }[] = [
 	{ id: "estoque", grupo: "Estoque", titulo: "Estoque valorizado", descricao: "Quanto vale o estoque, a custo e a preço de venda, por produto e por categoria." },
+	{ id: "kardex", grupo: "Estoque", titulo: "Kardex do produto", descricao: "Todas as entradas e saídas de um produto no período, com o saldo depois de cada movimento." },
 	{ id: "repor", grupo: "Estoque", titulo: "Produtos para repor", descricao: "O que está abaixo do mínimo ou vai acabar logo, com a quantidade sugerida para comprar." },
 	{ id: "parados", grupo: "Estoque", titulo: "Produtos parados", descricao: "Produtos com estoque que não vendem há 30, 60, 90 ou mais dias, com o dinheiro parado em cada um." },
 	{ id: "abc", grupo: "Estoque", titulo: "Curva ABC", descricao: "Os produtos que fazem 80% do faturamento (A), os do meio (B) e o resto (C): onde nunca pode faltar mercadoria." },
@@ -544,6 +546,157 @@ function RelLucro({ me }: { me: Me }) {
 	);
 }
 
+// ---------- Kardex ----------
+interface ProdutoBusca { id: string; codigo: string | null; ean: string | null; descricao: string; unidade: string; estoque: number | null; ativo: number }
+interface MovKardex { criado_em: string; tipo: string; documento: string; usuario: string | null; entrada: number; saida: number; saldo: number }
+interface Kardex {
+	produto: { id: string; codigo: string | null; descricao: string; unidade: string; estoque: number | null; ativo: number };
+	saldoAnterior: number; movimentos: MovKardex[]; totais: { entradas: number; saidas: number; saldoFinal: number; movimentos: number; semControle: boolean };
+}
+const TIPO_MOV: Record<string, string> = {
+	VENDA: "Venda", CANCELAMENTO: "Venda cancelada", DEVOLUCAO: "Devolução do cliente", COMPRA: "Compra", ENTRADA: "Entrada manual",
+	AJUSTE: "Ajuste / inventário", PERDA: "Perda", TRANSFERENCIA: "Transferência entre lojas",
+};
+const dataHoraFmt = (iso: string) => new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+
+function BuscaProduto({ onEscolher }: { onEscolher: (p: ProdutoBusca) => void }) {
+	const [q, setQ] = useState("");
+	const [lista, setLista] = useState<ProdutoBusca[]>([]);
+	const [aberta, setAberta] = useState(false);
+	useEffect(() => {
+		if (q.trim().length < 2) return;
+		let vivo = true;
+		const t = setTimeout(() => {
+			api<{ produtos: ProdutoBusca[] }>(`/relatorios/gerenciais/kardex/produtos?q=${encodeURIComponent(q.trim())}`)
+				.then((r) => vivo && (setLista(r.produtos), setAberta(true)))
+				.catch(() => vivo && setLista([]));
+		}, 250);
+		return () => {
+			vivo = false;
+			clearTimeout(t);
+		};
+	}, [q]);
+	const visiveis = q.trim().length < 2 ? [] : lista;
+	return (
+		<div className="relative">
+			<input
+				value={q}
+				onChange={(e) => setQ(e.target.value)}
+				onFocus={() => setAberta(true)}
+				onKeyDown={(e) => {
+					if (e.key === "Enter" && visiveis[0]) {
+						onEscolher(visiveis[0]);
+						setQ("");
+						setAberta(false);
+					}
+					if (e.key === "Escape") setAberta(false);
+				}}
+				placeholder="Buscar produto por nome, código ou código de barras…"
+				className={`${sel} w-80 max-w-full`}
+				aria-label="Produto"
+			/>
+			{aberta && visiveis.length > 0 && (
+				<ul className="absolute z-20 mt-1 max-h-72 w-96 max-w-[90vw] overflow-auto rounded-xl bg-white text-sm shadow-lg ring-1 ring-slate-200">
+					{visiveis.map((p) => (
+						<li key={p.id}>
+							<button
+								type="button"
+								onMouseDown={(e) => e.preventDefault()}
+								onClick={() => {
+									onEscolher(p);
+									setQ("");
+									setAberta(false);
+								}}
+								className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left hover:bg-slate-50"
+							>
+								<span className="min-w-0">
+									<span className="block truncate">{p.descricao}{!p.ativo && <span className="ml-1 rounded bg-slate-200 px-1 text-xs">inativo</span>}</span>
+									<span className="block text-xs text-slate-400">{[p.codigo, p.ean].filter(Boolean).join(" · ")}</span>
+								</span>
+								<span className="shrink-0 tabular-nums text-slate-500">{p.estoque == null ? "sem controle" : qtdFmt(p.estoque, p.unidade)}</span>
+							</button>
+						</li>
+					))}
+				</ul>
+			)}
+			{aberta && q.trim().length >= 2 && visiveis.length === 0 && (
+				<p className="absolute z-20 mt-1 w-80 rounded-xl bg-white px-3 py-2 text-sm text-slate-500 shadow-lg ring-1 ring-slate-200">Nenhum produto com controle de estoque encontrado.</p>
+			)}
+		</div>
+	);
+}
+
+function RelKardex({ me }: { me: Me }) {
+	const [produto, setProduto] = useState<{ id: string; descricao: string; unidade: string } | null>(() => {
+		const j = sessionStorage.getItem(CHAVE_KARDEX);
+		sessionStorage.removeItem(CHAVE_KARDEX);
+		try {
+			return j ? (JSON.parse(j) as { id: string; descricao: string; unidade: string }) : null;
+		} catch {
+			return null;
+		}
+	});
+	const [periodo, setPeriodo] = useState(periodoInicial);
+	const url = produto ? `/relatorios/gerenciais/kardex?produto=${encodeURIComponent(produto.id)}&de=${periodo.de}&ate=${periodo.ate}` : null;
+	const { dados, erro, carregando } = useRelatorio<Kardex>(url ?? "/relatorios/gerenciais/categorias");
+	const k = url ? (dados as Kardex | null) : null;
+	const un = k?.produto.unidade ?? produto?.unidade ?? "UN";
+	const t = k?.totais;
+	type Linha = MovKardex & { anterior?: boolean };
+	const linhas: Linha[] = k ? [{ criado_em: "", tipo: "", documento: "", usuario: null, entrada: 0, saida: 0, saldo: k.saldoAnterior, anterior: true }, ...k.movimentos] : [];
+	const q = (m: number) => (m ? qtdFmt(m, un) : "");
+	return (
+		<div className="space-y-3">
+			<div className="flex flex-wrap items-center gap-2">
+				<BuscaProduto onEscolher={(p) => setProduto({ id: p.id, descricao: p.descricao, unidade: p.unidade })} />
+				{produto && (
+					<span className="rounded-xl bg-emerald-50 px-3 py-2 text-sm text-emerald-900 ring-1 ring-emerald-200">
+						<b>{produto.descricao}</b>
+						{k?.produto.codigo ? ` · cód. ${k.produto.codigo}` : ""}
+					</span>
+				)}
+			</div>
+			{!produto ? (
+				<p className="rounded-2xl bg-white py-12 text-center text-slate-400 shadow-sm ring-1 ring-slate-200">Busque um produto acima para ver as entradas e saídas dele.</p>
+			) : (
+				<Moldura
+					me={me}
+					titulo={`Kardex · ${produto.descricao}`}
+					arquivo={`kardex-${produto.descricao.normalize("NFD").replace(/[^\w]+/g, "-").toLowerCase().slice(0, 40)}`}
+					filtroTexto={`${periodoTexto(periodo)}${k?.produto.codigo ? ` · cód. ${k.produto.codigo}` : ""}`}
+					filtros={<FiltroPeriodo periodo={periodo} onChange={setPeriodo} />}
+					resumo={t && k ? [["Saldo anterior", qtdFmt(k.saldoAnterior, un)], ["Entradas", qtdFmt(t.entradas, un)], ["Saídas", qtdFmt(t.saidas, un)], ["Saldo no fim do período", qtdFmt(t.saldoFinal, un)]] : []}
+					avisos={[
+						...(t?.semControle ? ["Este produto está sem controle de estoque agora: o saldo é contado a partir de zero e só mostra os movimentos que ficaram registrados."] : []),
+						...(k && k.produto.estoque != null && periodo.ate >= iso(new Date()) && t?.saldoFinal !== k.produto.estoque ? [`O estoque de agora é ${qtdFmt(k.produto.estoque, un)}.`] : []),
+					]}
+					secoes={
+						k
+							? [
+									{
+										colunas: [
+											{ titulo: "Data", tela: (r: Linha) => (r.anterior ? "" : dataHoraFmt(r.criado_em)), csv: (r: Linha) => (r.anterior ? "" : dataHoraFmt(r.criado_em)) },
+											{ titulo: "Movimento", tela: (r: Linha) => (r.anterior ? <i className="text-slate-500">Saldo anterior</i> : TIPO_MOV[r.tipo] ?? r.tipo), texto: (r: Linha) => (r.anterior ? "Saldo anterior" : TIPO_MOV[r.tipo] ?? r.tipo), csv: (r: Linha) => (r.anterior ? "Saldo anterior" : TIPO_MOV[r.tipo] ?? r.tipo) },
+											{ titulo: "Documento / motivo", tela: (r: Linha) => r.documento, csv: (r: Linha) => r.documento },
+											{ titulo: "Usuário", tela: (r: Linha) => r.usuario ?? "", csv: (r: Linha) => r.usuario ?? "" },
+											{ titulo: "Entrada", tela: (r: Linha) => <span className="text-emerald-700">{q(r.entrada)}</span>, texto: (r: Linha) => q(r.entrada), csv: (r: Linha) => (r.entrada ? qtdCsv(r.entrada) : ""), direita: true },
+											{ titulo: "Saída", tela: (r: Linha) => <span className="text-red-700">{q(r.saida)}</span>, texto: (r: Linha) => q(r.saida), csv: (r: Linha) => (r.saida ? qtdCsv(r.saida) : ""), direita: true },
+											{ titulo: "Saldo", tela: (r: Linha) => <b className={r.saldo < 0 ? "text-red-700" : ""}>{qtdFmt(r.saldo, un)}</b>, texto: (r: Linha) => qtdFmt(r.saldo, un), csv: (r: Linha) => qtdCsv(r.saldo), direita: true },
+										],
+										linhas,
+										rodape: [`${t!.movimentos} movimento(s)`, "", "", "", qtdFmt(t!.entradas, un), qtdFmt(t!.saidas, un), qtdFmt(t!.saldoFinal, un)],
+									} satisfies Secao<Linha>,
+								]
+							: []
+					}
+					carregando={carregando || (!!url && !k && !erro)}
+					erro={erro}
+				/>
+			)}
+		</div>
+	);
+}
+
 // ---------- Produtos parados ----------
 interface ItemParado { codigo: string | null; descricao: string; categoria: string; unidade: string; estoque: number; custo_cent: number | null; ultima: string | null; dias: number | null; valorCusto: number | null; valorVenda: number }
 interface Parados { dias: number; itens: ItemParado[]; totais: { produtos: number; valorCusto: number; valorVenda: number; nuncaVendidos: number; semCusto: number } }
@@ -858,8 +1011,9 @@ function RelSumidos({ me }: { me: Me }) {
 }
 
 /** Aba Gerenciais da tela Relatórios. */
+
 export default function RelatoriosGerenciais({ me }: { me: Me }) {
-	const [rel, setRel] = useState<Id>("estoque");
+	const [rel, setRel] = useState<Id>(() => (kardexPendente() ? "kardex" : "estoque"));
 	const [popup, setPopup] = useState(false);
 	useEffect(() => {
 		const f = () => setPopup(true);
@@ -917,6 +1071,7 @@ export default function RelatoriosGerenciais({ me }: { me: Me }) {
 			{rel === "estoque" && <RelEstoque me={me} />}
 			{rel === "devedores" && <RelDevedores me={me} />}
 			{rel === "repor" && <RelRepor me={me} />}
+			{rel === "kardex" && <RelKardex me={me} />}
 			{rel === "lucro" && <RelLucro me={me} />}
 			{rel === "parados" && <RelParados me={me} />}
 			{rel === "abc" && <RelAbc me={me} />}

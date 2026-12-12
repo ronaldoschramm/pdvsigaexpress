@@ -68,8 +68,13 @@ function AppLogado() {
 			setNfeAbrir((e as CustomEvent<string>).detail);
 			setTela("notas");
 		};
+		const kardex = () => setTela("relatorios");
 		window.addEventListener("abrir-nfe", abrir);
-		return () => window.removeEventListener("abrir-nfe", abrir);
+		window.addEventListener("abrir-kardex", kardex);
+		return () => {
+			window.removeEventListener("abrir-nfe", abrir);
+			window.removeEventListener("abrir-kardex", kardex);
+		};
 	}, []);
 	const [trocando, setTrocando] = useState(false);
 	const [avisoLoja, setAvisoLoja] = useState<{ erro: boolean; texto: string } | null>(null);

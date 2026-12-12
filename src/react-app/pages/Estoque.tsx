@@ -1,3 +1,4 @@
+import { abrirKardex } from "../lib/kardex";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, brl, parseCent, parseQtd } from "../lib/api";
 import { MatrizGrade } from "../components/Grade";
@@ -415,7 +416,12 @@ function Ajuste({ p, onFechar, onSalvo }: { p: ProdutoEstoque; onFechar: () => v
 
 				{movs && movs.length > 0 && (
 					<div>
-						<h3 className="mb-1 text-sm font-semibold text-slate-700">Últimos movimentos</h3>
+						<div className="mb-1 flex items-center justify-between gap-2">
+							<h3 className="text-sm font-semibold text-slate-700">Últimos movimentos</h3>
+							<button type="button" onClick={() => abrirKardex({ id: p.id, descricao: p.descricao, unidade: p.unidade })} className="text-sm font-medium text-emerald-700 hover:underline">
+								Ver Kardex completo
+							</button>
+						</div>
 						<ul className="max-h-56 divide-y divide-slate-100 overflow-y-auto rounded-xl text-sm ring-1 ring-slate-200">
 							{movs.map((m, i) => (
 								<li key={i} className="flex items-center justify-between gap-3 px-3 py-2">

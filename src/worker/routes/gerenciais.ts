@@ -51,6 +51,7 @@ async function devedoresComExtrato(tdb: AppEnv["Variables"]["tdb"]) {
 	return clientes.map((cl) => ({ cliente: cl, movs: porCliente.get(cl.id) ?? [] }));
 }
 
+const KARDEX_MAX = 5000;
 const diasSchema = (padrao: number) => z.coerce.number().int().min(7).max(730).default(padrao);
 
 export const gerenciaisRoutes = new Hono<AppEnv>()
@@ -311,4 +312,67 @@ export const gerenciaisRoutes = new Hono<AppEnv>()
 			return { ...l, dias: diasDesde(l.ultima, agora), ticket: Math.round(l.total / l.compras), porMes: Math.round((l.compras / meses) * 10) / 10 };
 		});
 		return c.json({ dias: q.dias, minimo: q.minimo, itens, totais: { clientes: itens.length, total: itens.reduce((s, i) => s + i.total, 0) } });
+	})
+	/** Kardex: busca de produtos que têm (ou tiveram) controle de estoque. */
+	.get("/kardex/produtos", async (c) => {
+		const q = (c.req.query("q") ?? "").trim().slice(0, 60);
+		if (q.length < 2) return c.json({ produtos: [] });
+		const digitos = q.replace(/\D/g, "");
+		const produtos = await c.get("tdb").all(
+			`SELECT p.id, p.codigo, p.ean, p.descricao, p.unidade, p.estoque_milesimos AS estoque, p.ativo
+			   FROM products p
+			  WHERE p.tenant_id = ?1 AND p.servico = 0
+			    AND (p.estoque_milesimos IS NOT NULL OR EXISTS (SELECT 1 FROM stock_moves m WHERE m.tenant_id = p.tenant_id AND m.product_id = p.id))
+			    AND (p.descricao LIKE ?2 ESCAPE '\\' OR p.codigo = ?3 OR (?4 <> '' AND p.ean = ?4))
+			  ORDER BY p.ativo DESC, p.descricao LIMIT 20`,
+			`%${q.replace(/[\\%_]/g, (x) => `\\${x}`)}%`, q, digitos,
+		);
+		return c.json({ produtos });
+	})
+
+	/**
+	 * Kardex de um produto no período: saldo anterior, cada entrada e saída com o saldo depois dela, e os totais.
+	 * O saldo anterior sai do estoque de agora menos o que se moveu desde o início do período.
+	 */
+	.get("/kardex", async (c) => {
+		const { de, ate } = periodoSchema.parse(c.req.query());
+		const id = z.string().min(1).max(80).parse(c.req.query("produto"));
+		const [ini, fim] = limites(de, ate);
+		const tdb = c.get("tdb");
+		const produto = await tdb.first<{ id: string; codigo: string | null; ean: string | null; descricao: string; unidade: string; estoque: number | null; custo_cent: number | null; ativo: number }>(
+			"SELECT id, codigo, ean, descricao, unidade, estoque_milesimos AS estoque, custo_cent, ativo FROM products WHERE tenant_id = ?1 AND id = ?2",
+			id,
+		);
+		if (!produto) throw new HTTPException(404, { message: "Produto não encontrado" });
+		const [desdeIni, movs] = await Promise.all([
+			tdb.first<{ q: number }>("SELECT COALESCE(SUM(qtd_milesimos), 0) AS q FROM stock_moves WHERE tenant_id = ?1 AND product_id = ?2 AND criado_em >= ?3", id, ini),
+			tdb.all<{ criado_em: string; tipo: string; qtd_milesimos: number; motivo: string | null; usuario: string | null; nota: string | null }>(
+				`SELECT m.criado_em, m.tipo, m.qtd_milesimos, m.motivo, u.nome AS usuario,
+				        CASE WHEN m.tipo IN ('VENDA','CANCELAMENTO','DEVOLUCAO') THEN
+				          (SELECT 'NFC-e ' || f.numero FROM fiscal_docs f WHERE f.tenant_id = m.tenant_id AND f.sale_id = m.ref ORDER BY f.numero DESC LIMIT 1) END AS nota
+				   FROM stock_moves m LEFT JOIN users u ON u.tenant_id = m.tenant_id AND u.id = m.user_id
+				  WHERE m.tenant_id = ?1 AND m.product_id = ?2 AND m.criado_em >= ?3 AND m.criado_em < ?4
+				  ORDER BY m.criado_em, m.rowid LIMIT ${KARDEX_MAX + 1}`,
+				id, ini, fim,
+			),
+		]);
+		if (movs.length > KARDEX_MAX) throw new HTTPException(422, { message: `Mais de ${KARDEX_MAX.toLocaleString("pt-BR")} movimentos no período: escolha um período menor` });
+		const saldoAnterior = (produto.estoque ?? 0) - (desdeIni?.q ?? 0);
+		let saldo = saldoAnterior;
+		const movimentos = movs.map((m) => {
+			saldo += m.qtd_milesimos;
+			const venda = m.tipo === "VENDA" || m.tipo === "CANCELAMENTO" || m.tipo === "DEVOLUCAO";
+			const documento = [m.nota, m.motivo].filter(Boolean).join(" · ") || (venda ? "Cupom gerencial" : "");
+			return {
+				criado_em: m.criado_em, tipo: m.tipo, documento, usuario: m.usuario,
+				entrada: m.qtd_milesimos > 0 ? m.qtd_milesimos : 0, saida: m.qtd_milesimos < 0 ? -m.qtd_milesimos : 0, saldo,
+			};
+		});
+		return c.json({
+			de, ate, produto, saldoAnterior, movimentos,
+			totais: {
+				entradas: movimentos.reduce((s, m) => s + m.entrada, 0), saidas: movimentos.reduce((s, m) => s + m.saida, 0), saldoFinal: saldo,
+				movimentos: movimentos.length, semControle: produto.estoque == null,
+			},
+		});
 	});
