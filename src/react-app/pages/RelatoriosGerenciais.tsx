@@ -1,5 +1,5 @@
 import { CHAVE_KARDEX, kardexPendente } from "../lib/kardex";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, brl, type Me } from "../lib/api";
 import { telFmt } from "../lib/clientes";
 import { linkWhatsApp } from "../lib/cobranca-fiado";
@@ -559,68 +559,139 @@ const TIPO_MOV: Record<string, string> = {
 };
 const dataHoraFmt = (iso: string) => new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
 
-function BuscaProduto({ onEscolher }: { onEscolher: (p: ProdutoBusca) => void }) {
+const semAcento = (t: string) => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+
+/** Combo de produtos: a lista toda ao abrir, filtrada enquanto digita; setas escolhem e Enter abre o Kardex. */
+function BuscaProduto({ atual, onEscolher }: { atual: string | null; onEscolher: (p: ProdutoBusca) => void }) {
+	const [todos, setTodos] = useState<ProdutoBusca[] | null>(null);
+	const [erroLista, setErroLista] = useState(false);
 	const [q, setQ] = useState("");
-	const [lista, setLista] = useState<ProdutoBusca[]>([]);
 	const [aberta, setAberta] = useState(false);
+	const [marcado, setMarcado] = useState(0);
+	const listaRef = useRef<HTMLUListElement>(null);
 	useEffect(() => {
-		if (q.trim().length < 2) return;
 		let vivo = true;
-		const t = setTimeout(() => {
-			api<{ produtos: ProdutoBusca[] }>(`/relatorios/gerenciais/kardex/produtos?q=${encodeURIComponent(q.trim())}`)
-				.then((r) => vivo && (setLista(r.produtos), setAberta(true)))
-				.catch(() => vivo && setLista([]));
-		}, 250);
+		api<{ produtos: ProdutoBusca[] }>("/relatorios/gerenciais/kardex/produtos")
+			.then((r) => vivo && setTodos(r.produtos))
+			.catch(() => vivo && setErroLista(true));
 		return () => {
 			vivo = false;
-			clearTimeout(t);
 		};
-	}, [q]);
-	const visiveis = q.trim().length < 2 ? [] : lista;
+	}, []);
+	const filtrados = useMemo(() => {
+		if (!todos) return [];
+		const t = semAcento(q.trim());
+		if (!t) return todos;
+		const palavras = t.split(/\s+/);
+		const dig = q.replace(/\D/g, "");
+		return todos.filter((p) => {
+			const d = semAcento(p.descricao);
+			return palavras.every((w) => d.includes(w)) || semAcento(p.codigo ?? "") === t || (dig.length >= 3 && (p.ean ?? "").includes(dig));
+		});
+	}, [todos, q]);
+	const visiveis = filtrados.slice(0, 300);
+	const escolher = (p: ProdutoBusca) => {
+		onEscolher(p);
+		setQ("");
+		setAberta(false);
+	};
+	const mover = (n: number) => {
+		const k = Math.max(0, Math.min(visiveis.length - 1, marcado + n));
+		setMarcado(k);
+		listaRef.current?.children[k]?.scrollIntoView({ block: "nearest" });
+	};
 	return (
 		<div className="relative">
-			<input
-				value={q}
-				onChange={(e) => setQ(e.target.value)}
-				onFocus={() => setAberta(true)}
-				onKeyDown={(e) => {
-					if (e.key === "Enter" && visiveis[0]) {
-						onEscolher(visiveis[0]);
-						setQ("");
-						setAberta(false);
-					}
-					if (e.key === "Escape") setAberta(false);
-				}}
-				placeholder="Buscar produto por nome, código ou código de barras…"
-				className={`${sel} w-80 max-w-full`}
-				aria-label="Produto"
-			/>
-			{aberta && visiveis.length > 0 && (
-				<ul className="absolute z-20 mt-1 max-h-72 w-96 max-w-[90vw] overflow-auto rounded-xl bg-white text-sm shadow-lg ring-1 ring-slate-200">
-					{visiveis.map((p) => (
-						<li key={p.id}>
-							<button
-								type="button"
-								onMouseDown={(e) => e.preventDefault()}
-								onClick={() => {
-									onEscolher(p);
-									setQ("");
-									setAberta(false);
-								}}
-								className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left hover:bg-slate-50"
-							>
-								<span className="min-w-0">
-									<span className="block truncate">{p.descricao}{!p.ativo && <span className="ml-1 rounded bg-slate-200 px-1 text-xs">inativo</span>}</span>
-									<span className="block text-xs text-slate-400">{[p.codigo, p.ean].filter(Boolean).join(" · ")}</span>
-								</span>
-								<span className="shrink-0 tabular-nums text-slate-500">{p.estoque == null ? "sem controle" : qtdFmt(p.estoque, p.unidade)}</span>
-							</button>
-						</li>
-					))}
-				</ul>
-			)}
-			{aberta && q.trim().length >= 2 && visiveis.length === 0 && (
-				<p className="absolute z-20 mt-1 w-80 rounded-xl bg-white px-3 py-2 text-sm text-slate-500 shadow-lg ring-1 ring-slate-200">Nenhum produto com controle de estoque encontrado.</p>
+			<div className="flex w-96 max-w-full items-center gap-1 rounded-xl bg-white text-sm shadow-sm ring-1 ring-slate-200 focus-within:ring-2 focus-within:ring-emerald-500">
+				<input
+					value={q}
+					onChange={(e) => {
+						setQ(e.target.value);
+						setMarcado(0);
+						setAberta(true);
+					}}
+					onFocus={() => setAberta(true)}
+					onClick={() => setAberta(true)}
+					onBlur={() => setAberta(false)}
+					onKeyDown={(e) => {
+						if (e.key === "ArrowDown") {
+							e.preventDefault();
+							if (!aberta) setAberta(true);
+							else mover(1);
+						} else if (e.key === "ArrowUp") {
+							e.preventDefault();
+							mover(-1);
+						} else if (e.key === "PageDown") {
+							e.preventDefault();
+							mover(10);
+						} else if (e.key === "PageUp") {
+							e.preventDefault();
+							mover(-10);
+						} else if (e.key === "Enter" && aberta && visiveis[marcado]) {
+							e.preventDefault();
+							escolher(visiveis[marcado]);
+						} else if (e.key === "Escape") setAberta(false);
+					}}
+					placeholder={atual ? `${atual} · trocar de produto…` : "Escolha ou digite o produto (nome, código ou código de barras)"}
+					className="min-w-0 flex-1 bg-transparent px-3 py-2 outline-none"
+					aria-label="Produto"
+					role="combobox"
+					aria-expanded={aberta}
+					aria-controls="kardex-lista"
+				/>
+				<button
+					type="button"
+					tabIndex={-1}
+					onMouseDown={(e) => {
+						e.preventDefault();
+						setAberta((a) => !a);
+					}}
+					className="px-3 py-2 text-slate-500 hover:text-slate-800"
+					aria-label="Mostrar todos os produtos"
+				>
+					▾
+				</button>
+			</div>
+			{aberta && (
+				<div className="absolute z-20 mt-1 w-[32rem] max-w-[92vw] overflow-hidden rounded-xl bg-white text-sm shadow-lg ring-1 ring-slate-200">
+					{!todos ? (
+						<p className="px-3 py-2 text-slate-500">{erroLista ? "Não foi possível carregar os produtos." : "Carregando produtos…"}</p>
+					) : visiveis.length === 0 ? (
+						<p className="px-3 py-2 text-slate-500">{todos.length ? "Nenhum produto encontrado." : "Nenhum produto com controle de estoque."}</p>
+					) : (
+						<>
+							<ul id="kardex-lista" ref={listaRef} role="listbox" className="max-h-80 overflow-auto">
+								{visiveis.map((p, k) => (
+									<li key={p.id} role="option" aria-selected={k === marcado}>
+										<button
+											type="button"
+											onMouseDown={(e) => e.preventDefault()}
+											onMouseEnter={() => setMarcado(k)}
+											onClick={() => escolher(p)}
+											className={`flex w-full items-center justify-between gap-3 px-3 py-2 text-left ${k === marcado ? "bg-emerald-50" : ""}`}
+										>
+											<span className="min-w-0">
+												<span className="block truncate">
+													{p.descricao}
+													{!p.ativo && <span className="ml-1 rounded bg-slate-200 px-1 text-xs">inativo</span>}
+												</span>
+												<span className="block text-xs text-slate-400">{[p.codigo && `cód. ${p.codigo}`, p.ean].filter(Boolean).join(" · ")}</span>
+											</span>
+											<span className={`shrink-0 tabular-nums ${p.estoque != null && p.estoque < 0 ? "text-red-700" : "text-slate-500"}`}>
+												{p.estoque == null ? "sem controle" : qtdFmt(p.estoque, p.unidade)}
+											</span>
+										</button>
+									</li>
+								))}
+							</ul>
+							<p className="border-t border-slate-100 px-3 py-1.5 text-xs text-slate-400">
+								{filtrados.length > visiveis.length
+									? `Mostrando ${visiveis.length} de ${filtrados.length} produtos: digite para filtrar.`
+									: `${filtrados.length} produto(s) · ↑↓ para escolher, Enter para abrir`}
+							</p>
+						</>
+					)}
+				</div>
 			)}
 		</div>
 	);
@@ -648,7 +719,7 @@ function RelKardex({ me }: { me: Me }) {
 	return (
 		<div className="space-y-3">
 			<div className="flex flex-wrap items-center gap-2">
-				<BuscaProduto onEscolher={(p) => setProduto({ id: p.id, descricao: p.descricao, unidade: p.unidade })} />
+				<BuscaProduto atual={produto?.descricao ?? null} onEscolher={(p) => setProduto({ id: p.id, descricao: p.descricao, unidade: p.unidade })} />
 				{produto && (
 					<span className="rounded-xl bg-emerald-50 px-3 py-2 text-sm text-emerald-900 ring-1 ring-emerald-200">
 						<b>{produto.descricao}</b>
@@ -657,7 +728,7 @@ function RelKardex({ me }: { me: Me }) {
 				)}
 			</div>
 			{!produto ? (
-				<p className="rounded-2xl bg-white py-12 text-center text-slate-400 shadow-sm ring-1 ring-slate-200">Busque um produto acima para ver as entradas e saídas dele.</p>
+				<p className="rounded-2xl bg-white py-12 text-center text-slate-400 shadow-sm ring-1 ring-slate-200">Escolha um produto na lista acima (ou digite parte do nome) para ver as entradas e saídas dele.</p>
 			) : (
 				<Moldura
 					me={me}

@@ -52,6 +52,7 @@ async function devedoresComExtrato(tdb: AppEnv["Variables"]["tdb"]) {
 }
 
 const KARDEX_MAX = 5000;
+const KARDEX_LISTA_MAX = 5000;
 const diasSchema = (padrao: number) => z.coerce.number().int().min(7).max(730).default(padrao);
 
 export const gerenciaisRoutes = new Hono<AppEnv>()
@@ -313,18 +314,17 @@ export const gerenciaisRoutes = new Hono<AppEnv>()
 		});
 		return c.json({ dias: q.dias, minimo: q.minimo, itens, totais: { clientes: itens.length, total: itens.reduce((s, i) => s + i.total, 0) } });
 	})
-	/** Kardex: busca de produtos que têm (ou tiveram) controle de estoque. */
+	/** Kardex: produtos que têm (ou tiveram) controle de estoque. Sem "q", a lista toda (a tela filtra enquanto digita). */
 	.get("/kardex/produtos", async (c) => {
 		const q = (c.req.query("q") ?? "").trim().slice(0, 60);
-		if (q.length < 2) return c.json({ produtos: [] });
 		const digitos = q.replace(/\D/g, "");
 		const produtos = await c.get("tdb").all(
 			`SELECT p.id, p.codigo, p.ean, p.descricao, p.unidade, p.estoque_milesimos AS estoque, p.ativo
 			   FROM products p
 			  WHERE p.tenant_id = ?1 AND p.servico = 0
 			    AND (p.estoque_milesimos IS NOT NULL OR EXISTS (SELECT 1 FROM stock_moves m WHERE m.tenant_id = p.tenant_id AND m.product_id = p.id))
-			    AND (p.descricao LIKE ?2 ESCAPE '\\' OR p.codigo = ?3 OR (?4 <> '' AND p.ean = ?4))
-			  ORDER BY p.ativo DESC, p.descricao LIMIT 20`,
+			    AND (?3 = '' OR p.descricao LIKE ?2 ESCAPE '\\' OR p.codigo = ?3 OR (?4 <> '' AND p.ean = ?4))
+			  ORDER BY p.ativo DESC, p.descricao COLLATE NOCASE LIMIT ${KARDEX_LISTA_MAX}`,
 			`%${q.replace(/[\\%_]/g, (x) => `\\${x}`)}%`, q, digitos,
 		);
 		return c.json({ produtos });

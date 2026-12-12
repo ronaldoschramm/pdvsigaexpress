@@ -136,6 +136,8 @@ UPDATE products SET estoque_milesimos = estoque_milesimos + 3500 WHERE tenant_id
 r = await G(`/relatorios/gerenciais/kardex/produtos?q=arr`);
 ok(r.json.produtos.length === 1 && r.json.produtos[0].id === `${T}-a`, `kardex: busca "arr" acha o arroz (${r.json.produtos.map((p) => p.descricao)})`);
 ok((await G(`/relatorios/gerenciais/kardex/produtos?q=Sem controle`)).json.produtos.length === 0, "kardex: produto sem controle e sem movimento fica fora da busca");
+r = (await G(`/relatorios/gerenciais/kardex/produtos`)).json.produtos;
+ok(r.length === 4 && !r.some((p) => p.descricao === "Sem controle") && r[0].descricao === "Arroz 5kg", `kardex: lista toda para o combo, em ordem alfabética (${r.map((p) => p.descricao)})`);
 await G(`/estoque/${T}-a/entrada`, { body: { qtdMilesimos: 2000, motivo: "Reposição" } });
 r = (await G(`/relatorios/gerenciais/kardex?produto=${T}-a&de=${de}&ate=${hoje}`)).json;
 // antes do período: 10 iniciais + 4 da compra − 0,5 do ajuste = 13,5; no período: 2 vendas (uma depois cancelada, mas cadastrada já cancelada) e a entrada de 2
